@@ -56,8 +56,17 @@ struct AudioOverloadNotice: Equatable, Sendable {
 
 /// Device enumeration and selection.
 ///
-/// macOS: CoreAudio HAL enumeration; input/output devices are set on
-/// the engine's I/O audio units (kAudioOutputUnitProperty_CurrentDevice).
+/// macOS: CoreAudio HAL enumeration. A single device (or the same
+/// device for input and output) is set directly on the engine's
+/// I/O audio units (kAudioOutputUnitProperty_CurrentDevice) and
+/// read back, because AVAudioEngine silently ignores a non-default
+/// input device: its input node stays bound to the internal
+/// CADefaultDeviceAggregate and delivers no level. When input and
+/// output are different devices, a private aggregate device
+/// wrapping both (Ardour's CoreAudio backend does the same) is
+/// created and both I/O nodes point at it, so one clock domain
+/// drives capture and playback. Every set is verified by reading
+/// the current device back; failures are reported, never silent.
 /// iOS: AVAudioSession inputs/routes; output follows the system route
 /// (Apple does not allow forcing an output device).
 enum AudioDeviceManager {
@@ -104,13 +113,110 @@ enum AudioDeviceManager {
         return String(id)
     }
 
-    static func setDevice(_ deviceID: UInt32?, on node: AVAudioIONode) {
-        guard let deviceID, let unit = node.audioUnit else { return }
+    /// Point an I/O node's audio unit at a device. Returns the
+    /// OSStatus instead of discarding it: AVAudioEngine can
+    /// accept the call yet keep the node on the default-device
+    /// aggregate, so callers must also verify with
+    /// `currentDevice(on:)` and report a mismatch.
+    @discardableResult
+    static func setDevice(_ deviceID: UInt32?,
+                          on node: AVAudioIONode) -> OSStatus {
+        guard let deviceID, let unit = node.audioUnit else {
+            return OSStatus(paramErr)
+        }
         var id = AudioDeviceID(deviceID)
-        AudioUnitSetProperty(
+        return AudioUnitSetProperty(
             unit, kAudioOutputUnitProperty_CurrentDevice,
             kAudioUnitScope_Global, 0,
             &id, UInt32(MemoryLayout<AudioDeviceID>.size))
+    }
+
+    /// The device an I/O node's audio unit is actually bound to,
+    /// read back from the unit (nil when unreadable / unbound).
+    static func currentDevice(on node: AVAudioIONode) -> UInt32? {
+        guard let unit = node.audioUnit else { return nil }
+        var id = AudioDeviceID(0)
+        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        guard AudioUnitGetProperty(
+            unit, kAudioOutputUnitProperty_CurrentDevice,
+            kAudioUnitScope_Global, 0,
+            &id, &size) == noErr, id != 0 else { return nil }
+        return id
+    }
+
+    /// Persistent device UID (kAudioDevicePropertyDeviceUID),
+    /// required to reference sub-devices of an aggregate.
+    static func deviceUID(_ deviceID: UInt32?) -> String? {
+        guard let deviceID else { return nil }
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyDeviceUID,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain)
+        var uid: CFString? = nil
+        var size = UInt32(MemoryLayout<CFString?>.size)
+        let status = withUnsafeMutablePointer(to: &uid) { pointer in
+            AudioObjectGetPropertyData(
+                AudioDeviceID(deviceID), &address, 0, nil,
+                &size, pointer)
+        }
+        guard status == noErr, let uid else { return nil }
+        return uid as String
+    }
+
+    /// Create a private aggregate device wrapping a separate
+    /// input and output device (Ardour CoreAudio backend logic).
+    /// The output device is the main sub-device / clock source
+    /// and is listed first, so the aggregate's output channels
+    /// start with the output device's channels (the main mixer
+    /// feeds aggregate channels 1-2); the input device follows,
+    /// so its input channels are offset by however many input
+    /// channels the output device has. Drift compensation is on
+    /// for the input device only: the clock source must not
+    /// drift-compensate against itself. Private, so it never
+    /// appears in Audio MIDI Setup or other apps. Returns the
+    /// aggregate device id, or nil with the OSStatus.
+    /// The caller owns it and must destroyAggregate it.
+    static func createPrivateAggregate(inputID: UInt32,
+                                       outputID: UInt32)
+        -> (deviceID: UInt32?, status: OSStatus) {
+        guard let inputUID = deviceUID(inputID),
+              let outputUID = deviceUID(outputID) else {
+            return (nil, OSStatus(paramErr))
+        }
+        let description: [String: Any] = [
+            kAudioAggregateDeviceNameKey: "InstPro Monitor",
+            kAudioAggregateDeviceUIDKey:
+                "com.instpro.monitor.aggregate."
+                + UUID().uuidString,
+            kAudioAggregateDeviceIsPrivateKey: true,
+            kAudioAggregateDeviceIsStackedKey: false,
+            kAudioAggregateDeviceMainSubDeviceKey: outputUID,
+            kAudioAggregateDeviceSubDeviceListKey: [
+                [
+                    kAudioSubDeviceUIDKey: outputUID,
+                    kAudioSubDeviceDriftCompensationKey: false,
+                ],
+                [
+                    kAudioSubDeviceUIDKey: inputUID,
+                    kAudioSubDeviceDriftCompensationKey: true,
+                ],
+            ],
+        ]
+        var aggregateID = AudioDeviceID(0)
+        let status = AudioHardwareCreateAggregateDevice(
+            description as CFDictionary, &aggregateID)
+        guard status == noErr, aggregateID != 0 else {
+            return (nil, status)
+        }
+        return (aggregateID, status)
+    }
+
+    /// Destroy a private aggregate created above. Best-effort:
+    /// called from teardown, where there is nothing useful to
+    /// do with a failure beyond not leaking the next one.
+    static func destroyAggregate(_ deviceID: UInt32) {
+        AudioHardwareDestroyAggregateDevice(
+            AudioDeviceID(deviceID))
     }
 
     /// Ask the device for an I/O buffer size while monitoring
@@ -217,6 +323,64 @@ enum AudioDeviceManager {
             AudioDeviceID(deviceID), &address, 0, nil,
             UInt32(MemoryLayout<Float64>.size), &value)
         return nominalSampleRate(deviceID)
+    }
+
+    /// Bring input and output devices to one nominal sample
+    /// rate before they are wrapped in an aggregate (mismatched
+    /// rates make the aggregate resample or fail to start).
+    /// An explicit preference is requested from both. Following
+    /// the device, the input device's actual rate wins and the
+    /// output is moved to it; if the output cannot run at that
+    /// rate, the input is moved to the output's rate instead;
+    /// if neither can follow the other, the first rate both
+    /// advertise is requested from both. Returns the input
+    /// device's actual rate afterwards (read back, not assumed).
+    @discardableResult
+    static func alignSampleRates(inputID: UInt32?,
+                                 outputID: UInt32?,
+                                 preferredHertz: Double?) -> Double? {
+        guard let inputID, let outputID, inputID != outputID else {
+            if let preferredHertz {
+                return setNominalSampleRate(
+                    inputID ?? outputID, hertz: preferredHertz)
+            }
+            return nominalSampleRate(inputID ?? outputID)
+        }
+        if let preferredHertz {
+            setNominalSampleRate(inputID, hertz: preferredHertz)
+            setNominalSampleRate(outputID, hertz: preferredHertz)
+            return nominalSampleRate(inputID)
+        }
+        let inputRate = nominalSampleRate(inputID)
+        let outputRate = nominalSampleRate(outputID)
+        if let inputRate, let outputRate,
+           abs(inputRate - outputRate) < 1 {
+            return inputRate
+        }
+        if let inputRate,
+           supportsSampleRate(outputID, hertz: inputRate) {
+            setNominalSampleRate(outputID, hertz: inputRate)
+            if let moved = nominalSampleRate(outputID),
+               abs(moved - inputRate) < 1 {
+                return inputRate
+            }
+        }
+        if let outputRate,
+           supportsSampleRate(inputID, hertz: outputRate) {
+            setNominalSampleRate(inputID, hertz: outputRate)
+            if let moved = nominalSampleRate(inputID),
+               abs(moved - outputRate) < 1 {
+                return moved
+            }
+        }
+        for hertz in [48000.0, 44100, 96000, 88200, 192000, 32000]
+        where supportsSampleRate(inputID, hertz: hertz)
+            && supportsSampleRate(outputID, hertz: hertz) {
+            setNominalSampleRate(inputID, hertz: hertz)
+            setNominalSampleRate(outputID, hertz: hertz)
+            break
+        }
+        return nominalSampleRate(inputID)
     }
 
     private static func coreAudioDevices() -> [AudioDeviceInfo] {
@@ -748,6 +912,15 @@ final class LiveAudioController: ObservableObject {
     }
 
     private var engine: AVAudioEngine?
+    #if os(macOS)
+    /// Private aggregate wrapping separate input/output devices
+    /// for the current engine; destroyed in teardownEngine.
+    private var aggregateDeviceID: UInt32?
+    /// Aggregate input channels belonging to the output device
+    /// sit before the input device's channels (sub-device list
+    /// order); channel selection is offset by this many.
+    private var inputChannelOffset = 0
+    #endif
     private var inputMixer: AVAudioMixerNode?
     private var gateMixer: AVAudioMixerNode?
     private var gateOpen: Double = 0
@@ -924,14 +1097,10 @@ final class LiveAudioController: ObservableObject {
         #if os(macOS)
         let input = inputDevices.first { $0.id == selectedInputID }
         let output = outputDevices.first { $0.id == selectedOutputID }
-        if let hertz = sampleRatePreference.hertz {
-            AudioDeviceManager.setNominalSampleRate(
-                input?.coreAudioID, hertz: hertz)
-            if output?.id != input?.id {
-                AudioDeviceManager.setNominalSampleRate(
-                    output?.coreAudioID, hertz: hertz)
-            }
-        }
+        AudioDeviceManager.alignSampleRates(
+            inputID: input?.coreAudioID,
+            outputID: output?.coreAudioID,
+            preferredHertz: sampleRatePreference.hertz)
         actualInputBufferFrames = AudioDeviceManager.setBufferFrameSize(
             input?.coreAudioID,
             frames: UInt32(bufferSize.rawValue), input: true)
@@ -1017,6 +1186,15 @@ final class LiveAudioController: ObservableObject {
         }
         monitorPDCNode = nil
         engine = nil
+        #if os(macOS)
+        // The engine is stopped above; only then is it safe to
+        // destroy the private aggregate it was bound to.
+        if let aggregateDeviceID {
+            AudioDeviceManager.destroyAggregate(aggregateDeviceID)
+            self.aggregateDeviceID = nil
+        }
+        inputChannelOffset = 0
+        #endif
         inputMixer = nil
         gateMixer = nil
     }
@@ -1145,42 +1323,141 @@ final class LiveAudioController: ObservableObject {
         let outputDevice = outputDevices.first {
             $0.id == selectedOutputID
         }
-        // Sample rate first (changing it can reset the buffer),
-        // then the I/O buffer size; both best-effort with the
-        // actual values read back for display.
-        if let hertz = sampleRatePreference.hertz {
-            AudioDeviceManager.setNominalSampleRate(
-                inputDevice?.coreAudioID, hertz: hertz)
-            if outputDevice?.id != inputDevice?.id {
-                AudioDeviceManager.setNominalSampleRate(
-                    outputDevice?.coreAudioID, hertz: hertz)
+        // Sample rates aligned first (changing a rate can reset
+        // the buffer; an aggregate needs one rate), then the
+        // device binding, then the I/O buffer size. Every
+        // binding is read back: AVAudioEngine silently keeps a
+        // non-default input on its default-device aggregate, so
+        // an unverified set is exactly the "device selectable,
+        // no level / no sound" bug. A mismatch fails the start
+        // with a reported error instead of running silently.
+        AudioDeviceManager.alignSampleRates(
+            inputID: inputDevice?.coreAudioID,
+            outputID: outputDevice?.coreAudioID,
+            preferredHertz: sampleRatePreference.hertz)
+        if let inputID = inputDevice?.coreAudioID,
+           let outputID = outputDevice?.coreAudioID,
+           inputID != outputID {
+            // Separate input/output devices: wrap both in a
+            // private aggregate and point both I/O nodes at it
+            // (one clock domain; Ardour CoreAudio logic).
+            let aggregate = AudioDeviceManager
+                .createPrivateAggregate(inputID: inputID,
+                                        outputID: outputID)
+            guard let aggregateID = aggregate.deviceID else {
+                failStart("audio-aggregate-device-create-failed: "
+                    + "status \(aggregate.status)")
+                return
             }
-        }
-        if let inputDevice {
-            AudioDeviceManager.setDevice(inputDevice.coreAudioID,
-                                         on: input)
+            aggregateDeviceID = aggregateID
+            // Output sub-device is listed first, so its input
+            // channels precede the input device's channels.
+            inputChannelOffset = outputDevice?.inputChannels ?? 0
+            let inputStatus = AudioDeviceManager.setDevice(
+                aggregateID, on: input)
+            let outputStatus = AudioDeviceManager.setDevice(
+                aggregateID, on: engine.outputNode)
+            let boundInput = AudioDeviceManager
+                .currentDevice(on: input)
+            let boundOutput = AudioDeviceManager
+                .currentDevice(on: engine.outputNode)
+            guard inputStatus == noErr, outputStatus == noErr,
+                  boundInput == aggregateID,
+                  boundOutput == aggregateID else {
+                failStart("audio-aggregate-device-bind-failed: "
+                    + "input status \(inputStatus) bound "
+                    + "\(boundInput.map { String($0) } ?? "none"), "
+                    + "output status \(outputStatus) bound "
+                    + "\(boundOutput.map { String($0) } ?? "none"), "
+                    + "expected aggregate \(aggregateID)")
+                return
+            }
             actualInputBufferFrames = AudioDeviceManager
                 .setBufferFrameSize(
-                    inputDevice.coreAudioID,
+                    aggregateID,
                     frames: UInt32(bufferSize.rawValue), input: true)
-        }
-        if let outputDevice {
-            AudioDeviceManager.setDevice(outputDevice.coreAudioID,
-                                         on: engine.outputNode)
             actualOutputBufferFrames = AudioDeviceManager
                 .setBufferFrameSize(
+                    aggregateID,
+                    frames: UInt32(bufferSize.rawValue),
+                    input: false)
+        } else {
+            // One device for both directions (or only one side
+            // selected): bind it directly, still verified.
+            inputChannelOffset = 0
+            if let inputDevice {
+                let status = AudioDeviceManager.setDevice(
+                    inputDevice.coreAudioID, on: input)
+                let bound = AudioDeviceManager
+                    .currentDevice(on: input)
+                guard status == noErr,
+                      bound == inputDevice.coreAudioID else {
+                    failStart("audio-input-device-bind-failed: "
+                        + "status \(status) bound "
+                        + "\(bound.map { String($0) } ?? "none") "
+                        + "expected "
+                        + "\(inputDevice.coreAudioID.map { String($0) } ?? "none")")
+                    return
+                }
+                actualInputBufferFrames = AudioDeviceManager
+                    .setBufferFrameSize(
+                        inputDevice.coreAudioID,
+                        frames: UInt32(bufferSize.rawValue),
+                        input: true)
+            }
+            if let outputDevice {
+                let status = AudioDeviceManager.setDevice(
                     outputDevice.coreAudioID,
-                    frames: UInt32(bufferSize.rawValue), input: false)
+                    on: engine.outputNode)
+                let bound = AudioDeviceManager
+                    .currentDevice(on: engine.outputNode)
+                guard status == noErr,
+                      bound == outputDevice.coreAudioID else {
+                    failStart("audio-output-device-bind-failed: "
+                        + "status \(status) bound "
+                        + "\(bound.map { String($0) } ?? "none") "
+                        + "expected "
+                        + "\(outputDevice.coreAudioID.map { String($0) } ?? "none")")
+                    return
+                }
+                actualOutputBufferFrames = AudioDeviceManager
+                    .setBufferFrameSize(
+                        outputDevice.coreAudioID,
+                        frames: UInt32(bufferSize.rawValue),
+                        input: false)
+            }
         }
         #endif
 
-        // Real channel selection: route only the chosen device
-        // channel into the graph. 0 (mono mix) clears the map.
+        // Real channel selection, after the device binding and
+        // before any connect: route only the chosen device
+        // channel into the graph. On an aggregate the input
+        // device's channels start after the output device's
+        // input channels, and mono mix maps exactly the input
+        // device's channels (a nil map would also mix in the
+        // output device's inputs). Direct binding keeps the
+        // old behavior: 0 (mono mix) clears the map.
         let hardwareChannels = Int(input.inputFormat(forBus: 0).channelCount)
-        if inputChannel >= 1, inputChannel <= hardwareChannels {
+        #if os(macOS)
+        let channelOffset = inputChannelOffset
+        let deviceInputChannels = inputDevices.first {
+            $0.id == selectedInputID
+        }?.inputChannels ?? hardwareChannels
+        #else
+        let channelOffset = 0
+        let deviceInputChannels = hardwareChannels
+        #endif
+        if inputChannel >= 1,
+           inputChannel <= deviceInputChannels,
+           channelOffset + inputChannel <= hardwareChannels {
             input.auAudioUnit.channelMap = [
-                NSNumber(value: inputChannel - 1),
+                NSNumber(value: channelOffset + inputChannel - 1),
             ]
+        } else if channelOffset > 0, deviceInputChannels > 0,
+                  channelOffset + deviceInputChannels
+                    <= hardwareChannels {
+            input.auAudioUnit.channelMap = (0..<deviceInputChannels)
+                .map { NSNumber(value: channelOffset + $0) }
         } else {
             input.auAudioUnit.channelMap = nil
         }
@@ -1316,7 +1593,13 @@ final class LiveAudioController: ObservableObject {
         // real-time thread); analysis drains it on its queue.
         analysisRing.clear()
         pitchTracker.reset()
-        let selectedChannel = inputChannel
+        // Tap-side extraction index includes the aggregate
+        // offset: if the channel map took effect the buffer is
+        // already single-channel and the ring falls back to a
+        // mono mix; if it did not, this picks the right
+        // aggregate channel instead of the output device's.
+        let selectedChannel = inputChannel >= 1
+            ? channelOffset + inputChannel : 0
         input.installTap(onBus: 0, bufferSize: 512,
                          format: inputFormat) { [weak self] buffer, _ in
             self?.processTap(buffer, selectedChannel: selectedChannel)

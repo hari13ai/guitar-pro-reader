@@ -1,5 +1,8 @@
 import Foundation
 import AVFoundation
+#if os(macOS)
+import CoreAudio
+#endif
 
 /// Lock-protected peak holder for the master meter tap
 /// (written on the audio render thread, read on main).
@@ -186,6 +189,14 @@ final class PlaybackController: ObservableObject {
     }
 
     private var engine = AVAudioEngine()
+    /// macOS output device chosen by the user (nil = system
+    /// default). Saved across graph rebuilds: buildGraph creates
+    /// a fresh AVAudioEngine, which would otherwise silently
+    /// fall back to the default output (the "output device
+    /// selected, no sound" bug), so every new engine and every
+    /// engine start re-applies and read-back-verifies it.
+    private var selectedOutputDeviceID: UInt32?
+    private var configurationChangeObserver: NSObjectProtocol?
     private var player = AVAudioPlayerNode()
     private var previewPlayer = AVAudioPlayerNode()
     private var session: RenderSession?
@@ -321,7 +332,30 @@ final class PlaybackController: ObservableObject {
 
     init() {
         buildGraph()
+        #if os(macOS)
+        // The engine posts this when its I/O device changes
+        // under it (default-device switch, device unplugged,
+        // aggregate rebind). The observer is registered once
+        // and identity-checks the posting engine, so graph
+        // rebuilds (fresh engine objects) need no re-register.
+        configurationChangeObserver = NotificationCenter.default
+            .addObserver(
+                forName: .AVAudioEngineConfigurationChange,
+                object: nil, queue: .main) { [weak self] note in
+                guard let changed = note.object as? AVAudioEngine
+                else { return }
+                Task { @MainActor in
+                    guard let self, changed === self.engine else {
+                        return
+                    }
+                    self.handleEngineConfigurationChange()
+                }
+            }
+        #endif
     }
+    // No deinit observer removal: the closure captures self
+    // weakly and identity-checks the engine, and this
+    // controller lives for the app's lifetime.
 
     /// Hosted Audio Units (PluginHost): master effect chain
     /// after the premix player, plus one plugin channel per
@@ -626,6 +660,13 @@ final class PlaybackController: ObservableObject {
             }
             peakBox.update(peak)
         }
+        #if os(macOS)
+        // A fresh engine starts on the system default output;
+        // re-apply the user's selected device (verified by
+        // read-back, failure lands in engineError) so a graph
+        // rebuild never silently reroutes playback.
+        applySelectedOutputDevice(reportFailure: false)
+        #endif
     }
 
     /// Full reset for a newly loaded score: stop, drop buffers, rebuild
@@ -1039,21 +1080,97 @@ final class PlaybackController: ObservableObject {
     }
 
     /// macOS output device selection for the playback engine.
+    /// Changing the device on a running engine is unreliable
+    /// (the set can be silently ignored or stop the engine), so
+    /// the engine is stopped first, the device set and verified
+    /// by read-back, then prepared and restarted if it was
+    /// running. The selection is saved so graph rebuilds and
+    /// later engine starts re-apply it.
     func setOutputDevice(_ deviceID: UInt32?) {
         #if os(macOS)
+        selectedOutputDeviceID = deviceID
         let wasRunning = engine.isRunning
-        AudioDeviceManager.setDevice(deviceID, on: engine.outputNode)
-        // Changing the output device can stop the engine; bring it
-        // back so playback sound continues on the new device.
-        if wasRunning, !engine.isRunning {
-            if startEngineIfNeeded(), isPlaying, !isPaused {
-                playAllPlayers()
-            } else if isPlaying {
-                failPlayback(engineError ?? "audio-engine-start")
-            }
+        if wasRunning { engine.stop() }
+        // Verified here for immediate feedback; the restart
+        // below re-applies and re-verifies before starting, so
+        // its result is the one that decides playback.
+        applySelectedOutputDevice(reportFailure: true)
+        engine.prepare()
+        guard wasRunning else { return }
+        if startEngineIfNeeded() {
+            if isPlaying, !isPaused { playAllPlayers() }
+        } else if isPlaying, !isPaused {
+            failPlayback(engineError ?? "audio-engine-start")
         }
         #endif
     }
+
+    #if os(macOS)
+    /// Apply the saved output device to the current engine and
+    /// verify by reading the bound device back. No selection
+    /// (system default) always succeeds. Failure is reported
+    /// in engineError, never silent. Call only while the
+    /// engine is stopped; setting a device on a running engine
+    /// is the unreliable path this replaces.
+    @discardableResult
+    private func applySelectedOutputDevice(
+        reportFailure: Bool) -> Bool {
+        guard let deviceID = selectedOutputDeviceID else {
+            return true
+        }
+        let status = AudioDeviceManager.setDevice(
+            deviceID, on: engine.outputNode)
+        let bound = AudioDeviceManager.currentDevice(
+            on: engine.outputNode)
+        guard status == noErr, bound == deviceID else {
+            reportEngineFailure(
+                "audio-output-device-bind-failed: "
+                    + "status \(status) bound "
+                    + "\(bound.map { String($0) } ?? "none") "
+                    + "expected \(deviceID)",
+                notify: reportFailure)
+            return false
+        }
+        return true
+    }
+
+    /// AVAudioEngineConfigurationChange: the I/O device changed
+    /// under the engine (system default switched, device
+    /// unplugged, aggregate rebound). If the bound device
+    /// drifted from the selection, stop, re-apply, prepare and
+    /// restart; if it still matches but the change stopped the
+    /// engine mid-playback, just restart. A change caused by
+    /// our own setOutputDevice lands in the matching branch
+    /// with the engine running, so it is a no-op, not a loop.
+    private func handleEngineConfigurationChange() {
+        let bound = AudioDeviceManager.currentDevice(
+            on: engine.outputNode)
+        if bound == selectedOutputDeviceID
+            || selectedOutputDeviceID == nil {
+            if isPlaying, !isPaused, !engine.isRunning {
+                if startEngineIfNeeded() {
+                    playAllPlayers()
+                } else {
+                    failPlayback(engineError
+                        ?? "audio-engine-start")
+                }
+            }
+            return
+        }
+        let wasRunning = engine.isRunning
+            || (isPlaying && !isPaused)
+        if engine.isRunning { engine.stop() }
+        applySelectedOutputDevice(reportFailure: true)
+        engine.prepare()
+        guard wasRunning else { return }
+        if startEngineIfNeeded() {
+            if isPlaying, !isPaused { playAllPlayers() }
+        } else if isPlaying, !isPaused {
+            failPlayback(engineError
+                ?? "audio-output-device-bind-failed")
+        }
+    }
+    #endif
 
     /// - Parameter keepTransportState: plugin graph rebuild only:
     ///   leave isPlaying/isPaused untouched so observers (follow
@@ -1139,6 +1256,15 @@ final class PlaybackController: ObservableObject {
             reportEngineFailure(
                 "audio-session: \(error.localizedDescription)",
                 notify: reportFailure)
+            return false
+        }
+        #endif
+        #if os(macOS)
+        if !engine.isRunning,
+           !applySelectedOutputDevice(
+               reportFailure: reportFailure) {
+            // Never start on the wrong device silently: the
+            // bind failure is already in engineError.
             return false
         }
         #endif
