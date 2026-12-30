@@ -216,7 +216,7 @@ enum ExportService {
                 pitchClass: track.tuning[index] + track.capo,
                 preferFlats: flat)
             drawText(name, size: 9, bold: false,
-                     at: CGPoint(x: originX + layout.leftMargin - 20,
+                     at: CGPoint(x: originX + layout.leftMargin - 52,
                                  y: pdfY(tabTopLayout
                                          + Double(index)
                                          * layout.stringSpacing) - 3),

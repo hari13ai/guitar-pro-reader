@@ -40,6 +40,17 @@ struct LibraryEntry: Codable, Equatable, Identifiable, Sendable {
     var importedAt: Date
     var lastOpenedAt: Date?
     var favorite: Bool
+    /// User folder (mySongBook-style); nil = unfiled. Optional so
+    /// pre-folder library.json files decode unchanged.
+    var folderID: String? = nil
+}
+
+/// User-created library folder; entries reference it by id, so
+/// renaming never touches entries and deleting unfiles them.
+struct LibraryFolder: Codable, Equatable, Identifiable, Sendable {
+    var id: String
+    var name: String
+    var createdAt: Date
 }
 
 enum LibraryFilter: String, CaseIterable {
@@ -60,6 +71,7 @@ enum LibrarySortOrder: String, CaseIterable, Sendable {
 @MainActor
 final class LibraryStore: ObservableObject {
     @Published private(set) var entries: [LibraryEntry] = []
+    @Published private(set) var folders: [LibraryFolder] = []
     @Published var sortOrder: LibrarySortOrder = .title {
         didSet {
             UserDefaults.standard.set(sortOrder.rawValue,
@@ -106,6 +118,9 @@ final class LibraryStore: ObservableObject {
     private var indexURL: URL {
         rootURL.appendingPathComponent("library.json")
     }
+    private var foldersURL: URL {
+        rootURL.appendingPathComponent("folders.json")
+    }
     private var statesURL: URL {
         rootURL.appendingPathComponent("states.json")
     }
@@ -113,6 +128,7 @@ final class LibraryStore: ObservableObject {
     init() {
         ensureDirectories()
         loadIndex()
+        loadFolders()
         loadStates()
         // Saved preferences win over defaults; assigning in init
         // does not fire didSet, so nothing is written back.
@@ -336,9 +352,11 @@ final class LibraryStore: ObservableObject {
             if let index = entries.firstIndex(where: { $0.id == entry.id }) {
                 let favorite = entries[index].favorite
                 let lastOpened = entries[index].lastOpenedAt
+                let folderID = entries[index].folderID
                 entries[index] = entry
                 entries[index].favorite = favorite
                 entries[index].lastOpenedAt = lastOpened
+                entries[index].folderID = folderID
             } else {
                 entries.append(entry)
             }
@@ -391,6 +409,64 @@ final class LibraryStore: ObservableObject {
         states[hash] = nil
         saveIndex()
         saveStates()
+    }
+
+    // MARK: Folders
+
+    private func loadFolders() {
+        guard let data = try? Data(contentsOf: foldersURL),
+              let decoded = try? JSONDecoder().decode(
+                [LibraryFolder].self, from: data) else { return }
+        folders = decoded
+    }
+
+    private func saveFolders() {
+        ensureDirectories()
+        if let data = try? JSONEncoder().encode(folders) {
+            try? data.write(to: foldersURL, options: .atomic)
+        }
+    }
+
+    @discardableResult
+    func createFolder(name: String) -> LibraryFolder? {
+        let trimmed = name.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return nil }
+        let folder = LibraryFolder(id: UUID().uuidString,
+                                   name: trimmed, createdAt: Date())
+        folders.append(folder)
+        saveFolders()
+        return folder
+    }
+
+    func renameFolder(id: String, name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty,
+              let index = folders.firstIndex(where: { $0.id == id })
+        else { return }
+        folders[index].name = trimmed
+        saveFolders()
+    }
+
+    /// Deletes the folder only; its songs become unfiled.
+    func deleteFolder(id: String) {
+        folders.removeAll { $0.id == id }
+        for index in entries.indices
+        where entries[index].folderID == id {
+            entries[index].folderID = nil
+        }
+        saveFolders()
+        saveIndex()
+    }
+
+    func moveEntry(hash: String, toFolder folderID: String?) {
+        guard let index = entries.firstIndex(where: { $0.id == hash })
+        else { return }
+        entries[index].folderID = folderID
+        saveIndex()
+    }
+
+    func entries(inFolder folderID: String?) -> [LibraryEntry] {
+        entries.filter { $0.folderID == folderID }
     }
 
     // MARK: Search / grouping

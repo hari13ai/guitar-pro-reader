@@ -68,7 +68,7 @@ check("发送" not in loc.split("DAW terminology glossary")[1]
 # track section follows selection, PDC inside track section.
 order = [panels.index("language.t(.pluginTrackChannel)"),
          panels.index("trackInstrumentView\n            trackEffectChainView"),
-         panels.index("pdcLine\n            sectionDivider"),
+         panels.index("pdcLine"),
          panels.index("language.t(.pluginMasterBus)"),
          panels.index("chainView(kind: .master,"),
          panels.index("language.t(.pluginMonitorChannel)"),

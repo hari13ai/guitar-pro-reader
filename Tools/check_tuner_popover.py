@@ -1,0 +1,27 @@
+#!/usr/bin/env python3
+"""Tuner popover: transport-row switch, arc gauge, color scale."""
+import pathlib, sys
+root = pathlib.Path(__file__).resolve().parent.parent
+panels = (root / "Sources/GPApp/Panels.swift").read_text()
+content = (root / "Sources/GPApp/ContentView.swift").read_text()
+loc = (root / "Sources/GPApp/Localization.swift").read_text()
+checks = {
+    "popover view exists": "struct TunerPopoverView" in panels,
+    "old panel tuner removed": "tunerView" not in panels
+        and "PanelSection(title: language.t(.tuner))" not in panels,
+    "transport tuningfork button": '"tuningfork"' in content
+        and ".popover(isPresented: $showTuner" in content,
+    "arc gauge canvas": "Canvas" in panels and "stride(from: -50" in panels,
+    "color scale": all(x in panels for x in
+                       ["...5: return Theme.playGreen", "...15:",
+                        "...30:", "Theme.judgeRed"]),
+    "in-tune glow": "shadow(color: inTune" in panels,
+    "flat sharp indicators": "♭" in panels and "♯" in panels,
+    "big note": "size: 68" in panels,
+    "needle smoothing": "spring(response: 0.28" in panels,
+    "string chips": "stringChips" in panels,
+    "tip localized": ".tipTuner:" in loc,
+}
+for name, ok in checks.items():
+    print(("PASS " if ok else "FAIL ") + name)
+sys.exit(0 if all(checks.values()) else 1)

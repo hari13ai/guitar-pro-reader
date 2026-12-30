@@ -340,6 +340,144 @@ struct MSButton: View {
     }
 }
 
+
+/// Right-click / double-click numeric entry (Logic Pro double-clicks
+/// a value, Ableton click-types; here both open the same popover).
+/// Return commits with range clamping, Esc cancels. Attached to the
+/// number label of every adjustable value so typing is always one
+/// right-click away; the catcher only covers the label, never the
+/// slider/fader drag surface.
+struct NumericEntryModifier: ViewModifier {
+    @Binding var value: Double
+    var range: ClosedRange<Double>
+    var format: String = "%.2f"
+    /// Display scale: percent-style labels edit 0...150 while the
+    /// stored value is 0...1.5 (scale 100).
+    var scale: Double = 1
+    var onCommit: (() -> Void)? = nil
+    /// False for steppers/pickers/faders whose own controls must
+    /// keep left-clicks: right-click then opens a one-item menu.
+    var directRightClick: Bool = true
+    @EnvironmentObject private var language: LanguageStore
+    @State private var showing = false
+    @State private var draft = ""
+    @FocusState private var focused: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .contentShape(Rectangle())
+            .overlay(directRightClick
+                     ? AnyView(RightClickCatcher { open() })
+                     : AnyView(Color.clear.allowsHitTesting(false)))
+            .contextMenu {
+                Button(language.t(.numericEntry)) { open() }
+            }
+            .onTapGesture(count: 2) { open() }
+            .hoverTip(language.t(.numericEntryHint))
+            .popover(isPresented: $showing, arrowEdge: .bottom) {
+                VStack(alignment: .leading, spacing: LayoutGrid.gap) {
+                    Text(language.t(.numericEntry))
+                        .font(.caption.bold())
+                        .foregroundStyle(Theme.text)
+                    TextField("", text: $draft)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 120)
+                        .focused($focused)
+                        .onSubmit { commit() }
+                        .onExitCommand { showing = false }
+                    Text(String(format: format,
+                                range.lowerBound * scale)
+                         + " – "
+                         + String(format: format,
+                                  range.upperBound * scale))
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(Theme.secondaryText)
+                }
+                .padding(LayoutGrid.gap)
+                .onAppear { focused = true }
+            }
+    }
+
+    private func open() {
+        draft = String(format: format, value * scale)
+        showing = true
+    }
+
+    private func commit() {
+        // Accept "12", "12.5", "12,5", "80%", "-6dB", "L30"/"R30".
+        var text = draft.trimmingCharacters(in: .whitespaces)
+        var sign = 1.0
+        if text.hasPrefix("L") || text.hasPrefix("l") {
+            sign = -1; text.removeFirst()
+        } else if text.hasPrefix("R") || text.hasPrefix("r") {
+            text.removeFirst()
+        } else if text == "C" || text == "c" {
+            text = "0"
+        }
+        text = text.replacingOccurrences(of: ",", with: ".")
+            .replacingOccurrences(of: "%", with: "")
+            .replacingOccurrences(of: "dB", with: "")
+            .replacingOccurrences(of: "ms", with: "")
+            .trimmingCharacters(in: .whitespaces)
+        if let parsed = Double(text), parsed.isFinite {
+            let clamped = min(range.upperBound,
+                              max(range.lowerBound,
+                                  sign * parsed / scale))
+            value = clamped
+            onCommit?()
+        }
+        showing = false
+    }
+}
+
+/// Transparent NSView that reports right-mouse-down only; left
+/// clicks fall through via hitTest returning nil for them is not
+/// possible, so it forwards left events to the next responder.
+private struct RightClickCatcher: NSViewRepresentable {
+    var action: () -> Void
+    func makeNSView(context: Context) -> CatcherView {
+        let view = CatcherView()
+        view.action = action
+        return view
+    }
+    func updateNSView(_ view: CatcherView, context: Context) {
+        view.action = action
+    }
+    final class CatcherView: NSView {
+        var action: (() -> Void)?
+        override func rightMouseDown(with event: NSEvent) { action?() }
+        override func mouseDown(with event: NSEvent) {
+            // Forward so double-click / button taps underneath work.
+            nextResponder?.mouseDown(with: event)
+        }
+    }
+}
+
+extension View {
+    func numericEntry(value: Binding<Double>,
+                      range: ClosedRange<Double>,
+                      format: String = "%.2f",
+                      scale: Double = 1,
+                      directRightClick: Bool = true,
+                      onCommit: (() -> Void)? = nil) -> some View {
+        modifier(NumericEntryModifier(value: value, range: range,
+                                      format: format, scale: scale,
+                                      onCommit: onCommit,
+                                      directRightClick: directRightClick))
+    }
+    func numericEntryInt(value: Binding<Int>,
+                         range: ClosedRange<Int>,
+                         directRightClick: Bool = false,
+                         onCommit: (() -> Void)? = nil) -> some View {
+        numericEntry(
+            value: Binding(get: { Double(value.wrappedValue) },
+                           set: { value.wrappedValue = Int($0.rounded()) }),
+            range: Double(range.lowerBound)...Double(range.upperBound),
+            format: "%.0f", directRightClick: directRightClick,
+            onCommit: onCommit)
+    }
+}
+
 struct LabeledSlider: View {
     var label: String
     @Binding var value: Double
@@ -383,6 +521,11 @@ struct LabeledSlider: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
                 .frame(width: LayoutGrid.valueColumn, alignment: .trailing)
+                .numericEntry(value: Binding(
+                    get: { displayValue },
+                    set: { localValue = $0; value = $0 }),
+                    range: range, format: format,
+                    onCommit: onCommit)
         }
         .frame(height: LayoutGrid.smallControl)
     }
@@ -563,6 +706,10 @@ struct TonePanel: View {
                         .font(.caption2)
                         .foregroundStyle(Theme.secondaryText)
                 }
+                // Single-channel AU instrument / Audio FX for
+                // the selected track, same PluginHost as the
+                // right inspector (synced both ways).
+                PluginPanelSection(store: store, scope: .trackOnly)
             }
             .padding(Theme.panelPadding)
         }
@@ -636,11 +783,19 @@ struct TonePanel: View {
 /// appears; slot state (bypass, preset fullState) persists
 /// per song via PluginHost.
 struct PluginPanelSection: View {
+    /// Full inspector (track + Output + Monitor) or the
+    /// tone page's single-channel card (selected track's
+    /// AU instrument / Audio FX only, GP sound panel +
+    /// Logic channel strip style). Both observe the same
+    /// PluginHost, so edits stay in sync either way.
+    enum Scope { case full, trackOnly }
+    var scope: Scope = .full
     @ObservedObject var store: DocumentStore
     @ObservedObject private var plugins: PluginHost
     @EnvironmentObject private var language: LanguageStore
 
-    init(store: DocumentStore) {
+    init(store: DocumentStore, scope: Scope = .full) {
+        self.scope = scope
         _store = ObservedObject(wrappedValue: store)
         _plugins = ObservedObject(wrappedValue: store.plugins)
     }
@@ -676,6 +831,7 @@ struct PluginPanelSection: View {
             trackInstrumentView
             trackEffectChainView
             pdcLine
+            if scope == .full {
             sectionDivider
             // Section 2 — Master Bus: inserts on the whole
             // premix, not on any single track.
@@ -692,6 +848,7 @@ struct PluginPanelSection: View {
                 trackName: nil, color: Theme.secondaryText)
             chainView(kind: .monitor,
                       title: language.t(.pluginMonitorChain))
+            }
         }
         .onAppear { plugins.scanIfNeeded() }
     }
@@ -973,6 +1130,11 @@ struct PluginPanelSection: View {
                                 .lineLimit(1)
                                 .frame(width: LayoutGrid.valueColumn,
                                        alignment: .trailing)
+                                .numericEntry(value: Binding(
+                                    get: { Double(parameter.value) },
+                                    set: { parameter.value = Float($0) }),
+                                    range: Double(parameter.minValue)
+                                        ... Double(parameter.maxValue))
                         }
                         .frame(height: LayoutGrid.smallControl)
                     }
@@ -1146,8 +1308,11 @@ struct EditPanel: View {
                 .labelsHidden()
                 Stepper("\(language.t(.tempoBpm)) \(Int(newTempo))",
                         value: $newTempo, in: 20...400, step: 1)
+                    .numericEntry(value: $newTempo, range: 20...400,
+                                  format: "%.0f", directRightClick: false)
                 Stepper("\(language.t(.barsCount)) \(newBars)",
                         value: $newBars, in: 1...256)
+                    .numericEntryInt(value: $newBars, range: 1...256)
             }
             .hoverTip(language.bilingual(.timeSignature))
             Button(language.t(.createBlank)) {
@@ -1180,12 +1345,21 @@ struct EditPanel: View {
                                 get: { note.fret },
                                 set: { store.setSelectedNoteFret($0) }),
                             in: 0...36)
+                        .numericEntryInt(value: Binding(
+                            get: { note.fret },
+                            set: { store.setSelectedNoteFret($0) }),
+                            range: 0...36)
                     Stepper("\(language.t(.string)): \(note.string)",
                             value: Binding(
                                 get: { note.string },
                                 set: { store.setSelectedNoteString($0) }),
                             in: 1...(store.selectedTrack?.stringCount
                                      ?? 6))
+                        .numericEntryInt(value: Binding(
+                            get: { note.string },
+                            set: { store.setSelectedNoteString($0) }),
+                            range: 1...(store.selectedTrack?.stringCount
+                                        ?? 6))
                 }
             } else {
                 Text(language.t(.selectNoteHint))
@@ -1487,6 +1661,11 @@ struct EditPanel: View {
                         get: { store.score.tempo },
                         set: { store.setTempo($0) }),
                     in: 30...300, step: 1)
+                .numericEntry(value: Binding(
+                    get: { store.score.tempo },
+                    set: { store.setTempo($0) }),
+                    range: 30...300, format: "%.0f",
+                    directRightClick: false)
         }
     }
 
@@ -1650,6 +1829,16 @@ struct AudioSettingsControls: View {
         }
         .pickerStyle(.menu)
         .hoverTip(language.t(.tipBufferSize))
+        .numericEntry(value: Binding(
+            get: { Double(live.bufferSize.rawValue) },
+            set: { typed in
+                let nearest = AudioBufferSize.allCases.min {
+                    abs(Double($0.rawValue) - typed)
+                        < abs(Double($1.rawValue) - typed)
+                }
+                if let nearest { live.userSetBufferSize(nearest) }
+            }), range: 64...1024, format: "%.0f",
+            directRightClick: false)
         Picker(language.t(.sampleRate),
                selection: Binding(
                 get: { live.sampleRatePreference },
@@ -1849,82 +2038,246 @@ struct LivePanel: View {
                                   format: "%.2fs",
                                   onCommit: { live.restartIfMonitoring() })
                 }
-                FeedbackPanel(store: store, live: live)
-                PanelSection(title: language.t(.tuner)) {
-                    tunerView
-                    Text(language.t(.tunerHint))
-                        .font(.caption2)
-                        .foregroundStyle(Theme.secondaryText)
-                    Text(language.t(.standardTuning))
-                        .font(.caption2)
-                        .foregroundStyle(Theme.secondaryText)
-                }
             }
             .padding(Theme.panelPadding)
         }
         .onAppear { live.refreshDevices() }
     }
 
-    private var tunerView: some View {
-        let frequency = live.detectedFrequency
-        let midi = frequency.map { 69 + 12 * log2($0 / 440) }
-        let nearest = midi.map { Int($0.rounded()) }
-        let cents = midi.flatMap { value in
-            nearest.map { Int(((value - Double($0)) * 100).rounded()) }
-        }
+}
+
+/// Popover tuner (transport-row tuning-fork button), styled after
+/// professional pedal/strobe tuners (TC Electronic / Peterson):
+/// big note name, arc gauge -50...+50 cents with tick scale,
+/// needle with color scale (green <=5, amber <=15, orange <=30,
+/// red beyond), flat/sharp side indicators, in-tune green glow,
+/// nearest-string chips. Needle motion is spring-smoothed so it
+/// glides like a physical needle instead of jittering per frame.
+struct TunerPopoverView: View {
+    @ObservedObject var store: DocumentStore
+    @ObservedObject var live: LiveAudioController
+    @EnvironmentObject private var language: LanguageStore
+    @State private var displayedCents: Double = 0
+    @State private var hasSignal = false
+
+    private var reading: (note: String, cents: Int,
+                          frequency: Double, nearest: Int)? {
+        guard let frequency = live.detectedFrequency,
+              frequency > 0 else { return nil }
+        let midi = 69 + 12 * log2(frequency / 440)
+        let nearest = Int(midi.rounded())
+        let cents = Int(((midi - Double(nearest)) * 100).rounded())
         let flat = PitchName.preferFlats(score: store.score)
-        let stringNames: [(Int, String)] = [
-            (40, "6"), (45, "5"), (50, "4"), (55, "3"), (59, "2"), (64, "1"),
-        ]
-        let nearestString = nearest.flatMap { pitch in
-            stringNames.min { abs($0.0 - pitch) < abs($1.0 - pitch) }
+        return (PitchName.name(pitch: nearest, preferFlats: flat),
+                cents, frequency, nearest)
+    }
+
+    private func color(forCents cents: Double) -> Color {
+        switch abs(cents) {
+        case ...5: return Theme.playGreen
+        case ...15: return Theme.judgeAmber
+        case ...30: return Color(red: 0.92, green: 0.48, blue: 0.20)
+        default: return Theme.judgeRed
         }
-        return VStack(spacing: 4) {
-            Text(nearest.map {
-                PitchName.name(pitch: $0, preferFlats: flat)
-            } ?? "—")
-                .font(.system(size: 40, weight: .bold, design: .rounded))
-                .foregroundStyle(
-                    cents.map { abs($0) <= 5 } == true
-                        ? Theme.playGreen : Theme.text)
-            Text(frequency.map {
-                String(format: "%.1f Hz", $0)
-            } ?? language.t(.tunerHint))
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(Theme.secondaryText)
-            if let cents {
-                Text((cents == 0 || abs(cents) <= 5)
-                     ? language.t(.inTune)
-                     : "\(cents > 0 ? "+" : "")\(cents) "
-                        + language.t(.cents))
-                    .font(.caption.bold())
-                    .foregroundStyle(abs(cents) <= 5
-                                     ? Theme.playGreen : Theme.chord)
-                // Cents needle
-                GeometryReader { geometry in
-                    let width = geometry.size.width.isFinite
-                        ? max(0, geometry.size.width) : 0
-                    ZStack(alignment: .leading) {
-                        RoundedRectangle(cornerRadius: 3)
-                            .fill(Theme.panel)
-                            .frame(height: 8)
-                        RoundedRectangle(cornerRadius: 3)
-                            .fill(abs(cents) <= 5 ? Theme.playGreen : Theme.chord)
-                            .frame(width: 6, height: 14)
-                            .offset(x: width / 2
-                                    + CGFloat(max(-50, min(50, cents)))
-                                        / 50 * (width / 2 - 4) - 3)
-                    }
-                }
-                .frame(height: 16)
-            }
-            if let nearestString {
-                Text("\(language.t(.string)) \(nearestString.1)")
-                    .font(.caption)
+    }
+
+    var body: some View {
+        let current = reading
+        let inTune = current.map { abs($0.cents) <= 5 } == true
+        VStack(spacing: 10) {
+            HStack {
+                Image(systemName: "tuningfork")
+                    .foregroundStyle(inTune ? Theme.playGreen
+                                     : Theme.secondaryText)
+                Text(language.t(.tuner))
+                    .font(.headline)
+                    .foregroundStyle(Theme.text)
+                Spacer()
+                Text("A4 = 440 Hz")
+                    .font(.caption.monospacedDigit())
                     .foregroundStyle(Theme.secondaryText)
             }
+            // Flat / note / sharp row (TC-style side indicators)
+            HStack(alignment: .center, spacing: 16) {
+                Text("♭")
+                    .font(.system(size: 30, weight: .bold))
+                    .foregroundStyle(
+                        current.map { $0.cents < -5 } == true
+                            ? color(forCents: displayedCents)
+                            : Theme.secondaryText.opacity(0.35))
+                Text(current?.note ?? "—")
+                    .font(.system(size: 68, weight: .bold,
+                                  design: .rounded))
+                    .foregroundStyle(inTune ? Theme.playGreen
+                                     : Theme.text)
+                    .shadow(color: inTune
+                            ? Theme.playGreen.opacity(0.85) : .clear,
+                            radius: inTune ? 18 : 0)
+                    .frame(minWidth: 110)
+                Text("♯")
+                    .font(.system(size: 30, weight: .bold))
+                    .foregroundStyle(
+                        current.map { $0.cents > 5 } == true
+                            ? color(forCents: displayedCents)
+                            : Theme.secondaryText.opacity(0.35))
+            }
+            gauge(inTune: inTune)
+                .frame(height: 118)
+            // Cents + frequency readout
+            HStack(spacing: 14) {
+                Text(current.map {
+                    abs($0.cents) <= 5
+                        ? language.t(.inTune)
+                        : "\($0.cents > 0 ? "+" : "")\($0.cents) "
+                            + language.t(.cents)
+                } ?? language.t(.tunerHint))
+                    .font(.title3.bold().monospacedDigit())
+                    .foregroundStyle(current == nil
+                                     ? Theme.secondaryText
+                                     : color(forCents: displayedCents))
+                if let current {
+                    Text(String(format: "%.1f Hz", current.frequency))
+                        .font(.callout.monospacedDigit())
+                        .foregroundStyle(Theme.secondaryText)
+                }
+            }
+            stringChips(nearest: current?.nearest)
+            if !live.isMonitoring {
+                Button(language.t(.startMonitor)) { live.start() }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Theme.playGreen)
+            }
+            Text(language.t(.standardTuning))
+                .font(.caption2)
+                .foregroundStyle(Theme.secondaryText)
         }
-        .frame(maxWidth: .infinity)
+        .padding(18)
+        .frame(width: 340)
+        .background(Theme.controlBar)
+        .onAppear { live.refreshDevices() }
+        .onChange(of: live.detectedFrequency) { _ in
+            if let current = reading {
+                hasSignal = true
+                withAnimation(.spring(response: 0.28,
+                                      dampingFraction: 0.72)) {
+                    displayedCents = Double(
+                        max(-50, min(50, current.cents)))
+                }
+            } else {
+                hasSignal = false
+                withAnimation(.easeOut(duration: 0.4)) {
+                    displayedCents = 0
+                }
+            }
+        }
+    }
+
+    /// Arc gauge: ticks every 5 cents, labels every 25, colored
+    /// in-tune zone at center, spring-smoothed needle.
+    private func gauge(inTune: Bool) -> some View {
+        Canvas { context, size in
+            let center = CGPoint(x: size.width / 2,
+                                 y: size.height - 8)
+            let radius = min(size.width / 2 - 26,
+                             size.height - 30)
+            func point(cents: Double, r: CGFloat) -> CGPoint {
+                // -50 cents = -62°, +50 = +62° from vertical
+                let angle = (cents / 50 * 62 - 90) * .pi / 180
+                return CGPoint(x: center.x + r * cos(angle),
+                               y: center.y + r * sin(angle))
+            }
+            // Scale arc
+            var arc = Path()
+            arc.addArc(center: center, radius: radius,
+                       startAngle: .degrees(-152),
+                       endAngle: .degrees(-28), clockwise: false)
+            context.stroke(arc,
+                           with: .color(Theme.hairline),
+                           lineWidth: 2)
+            // In-tune zone (+-5 cents)
+            var zone = Path()
+            zone.addArc(center: center, radius: radius,
+                        startAngle: .degrees(-96.2),
+                        endAngle: .degrees(-83.8),
+                        clockwise: false)
+            context.stroke(zone,
+                           with: .color(Theme.playGreen
+                                        .opacity(inTune ? 1 : 0.45)),
+                           lineWidth: 6)
+            // Ticks + labels
+            for cents in stride(from: -50, through: 50, by: 5) {
+                let major = cents % 25 == 0
+                let inner = point(cents: Double(cents),
+                                  r: radius - (major ? 14 : 8))
+                let outer = point(cents: Double(cents), r: radius)
+                var tick = Path()
+                tick.move(to: inner)
+                tick.addLine(to: outer)
+                context.stroke(
+                    tick,
+                    with: .color(cents == 0 ? Theme.playGreen
+                                 : Theme.secondaryText
+                                     .opacity(major ? 0.9 : 0.45)),
+                    lineWidth: major ? 2.5 : 1.2)
+                if major {
+                    let labelPos = point(cents: Double(cents),
+                                         r: radius - 27)
+                    context.draw(
+                        Text(cents > 0 ? "+\(cents)" : "\(cents)")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundColor(Theme.secondaryText),
+                        at: labelPos)
+                }
+            }
+            // Needle
+            if hasSignal {
+                let tip = point(cents: displayedCents,
+                                r: radius - 4)
+                var needle = Path()
+                needle.move(to: center)
+                needle.addLine(to: tip)
+                context.stroke(
+                    needle,
+                    with: .color(color(forCents: displayedCents)),
+                    lineWidth: 3.5)
+                context.fill(
+                    Path(ellipseIn: CGRect(
+                        x: center.x - 7, y: center.y - 7,
+                        width: 14, height: 14)),
+                    with: .color(color(forCents: displayedCents)))
+            } else {
+                context.fill(
+                    Path(ellipseIn: CGRect(
+                        x: center.x - 7, y: center.y - 7,
+                        width: 14, height: 14)),
+                    with: .color(Theme.secondaryText.opacity(0.4)))
+            }
+        }
+    }
+
+    /// Standard-tuning string chips; nearest string lights up.
+    private func stringChips(nearest: Int?) -> some View {
+        let strings: [(Int, String)] = [
+            (40, "6 E"), (45, "5 A"), (50, "4 D"),
+            (55, "3 G"), (59, "2 B"), (64, "1 E"),
+        ]
+        let active = nearest.flatMap { pitch in
+            strings.min { abs($0.0 - pitch) < abs($1.0 - pitch) }?.0
+        }
+        return HStack(spacing: 6) {
+            ForEach(strings, id: \.0) { string in
+                Text(string.1)
+                    .font(.caption.bold().monospacedDigit())
+                    .foregroundStyle(string.0 == active
+                                     ? Color.black
+                                     : Theme.secondaryText)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(string.0 == active
+                                ? Theme.playGreen : Theme.panel)
+                    .cornerRadius(Theme.controlRadius)
+            }
+        }
     }
 }
 
@@ -2594,6 +2947,10 @@ struct MixerPanel: View {
                 .foregroundStyle(Theme.secondaryText)
                 .lineLimit(1)
                 .frame(width: 40, alignment: .leading)
+                .numericEntry(value: Binding(
+                    get: { value }, set: { onChange($0) }),
+                    range: -1...1, format: "%.0f", scale: 100,
+                    onCommit: onCommit)
         }
         .frame(maxWidth: .infinity)
     }
@@ -2610,6 +2967,10 @@ struct MixerPanel: View {
                           onChange: onChange, onCommit: onCommit)
                 .frame(width: LayoutGrid.control)
                 .accessibilityLabel(accessibility)
+                .numericEntry(value: Binding(
+                    get: { value }, set: { onChange($0) }),
+                    range: range, format: "%.0f", scale: 100,
+                    directRightClick: false, onCommit: onCommit)
             VerticalLevelMeter(target: levelTarget,
                                active: playback.isPlaying)
                 .frame(width: LayoutGrid.gap)
@@ -2864,6 +3225,8 @@ struct SettingsPanel: View {
             Text(valueText)
                 .font(.caption.monospacedDigit())
                 .frame(width: LayoutGrid.valueColumn, alignment: .trailing)
+                .numericEntry(value: value, range: range,
+                              onCommit: onCommit)
         }
         .hoverTip(tip)
     }
@@ -2997,6 +3360,8 @@ struct ScalePanel: View {
                                 + "\(store.transpose > 0 ? "+" : "")"
                                 + "\(store.transpose)",
                                 value: $store.transpose, in: -12...12)
+                            .numericEntryInt(value: $store.transpose,
+                                             range: -12...12)
                             .onChange(of: store.transpose) { _ in
                                 store.scheduleRestartIfPlaying()
                             }
@@ -3006,6 +3371,8 @@ struct ScalePanel: View {
                                    : "\(store.capoSimulation) "
                                        + language.t(.capoFret)),
                                 value: $store.capoSimulation, in: 0...12)
+                            .numericEntryInt(value: $store.capoSimulation,
+                                             range: 0...12)
                             .onChange(of: store.capoSimulation) { _ in
                                 store.scheduleRestartIfPlaying()
                             }
@@ -3050,6 +3417,12 @@ struct PracticePanel: View {
                                  + "\(Int((store.speed * 100).rounded()))%")
                                 .font(.caption.monospacedDigit())
                                 .foregroundStyle(Theme.secondaryText)
+                                .numericEntry(value: $store.speed,
+                                              range: 0.3...1.5, format: "%.0f",
+                                              scale: 100,
+                                              onCommit: {
+                                    store.scheduleRestartIfPlaying()
+                                })
                             Slider(value: $store.speed, in: 0.3...1.5) { editing in
                                 if !editing {
                                     store.scheduleRestartIfPlaying()
@@ -3065,10 +3438,16 @@ struct PracticePanel: View {
                                     + "\(Int(store.trainerStep))%",
                                     value: $store.trainerStep,
                                     in: 1...20, step: 1)
+                                .numericEntry(value: $store.trainerStep,
+                                              range: 1...20, format: "%.0f",
+                                              directRightClick: false)
                             Stepper("\(language.t(.trainerTarget)) "
                                     + "\(Int(store.trainerTarget))%",
                                     value: $store.trainerTarget,
                                     in: 50...150, step: 5)
+                                .numericEntry(value: $store.trainerTarget,
+                                              range: 50...150, format: "%.0f",
+                                              directRightClick: false)
                         }
                     }
                     PanelSection(title: language.t(.loopRange)) {
@@ -3087,10 +3466,18 @@ struct PracticePanel: View {
                                     + "\(store.loopStartMeasure + 1)",
                                     value: $store.loopStartMeasure,
                                     in: 0...max(0, store.score.measureCount - 1))
+                                .numericEntryInt(value: Binding(
+                                    get: { store.loopStartMeasure + 1 },
+                                    set: { store.loopStartMeasure = $0 - 1 }),
+                                    range: 1...max(1, store.score.measureCount))
                             Stepper("\(language.t(.loopTo)) "
                                     + "\(store.loopEndMeasure + 1)",
                                     value: $store.loopEndMeasure,
                                     in: 0...max(0, store.score.measureCount - 1))
+                                .numericEntryInt(value: Binding(
+                                    get: { store.loopEndMeasure + 1 },
+                                    set: { store.loopEndMeasure = $0 - 1 }),
+                                    range: 1...max(1, store.score.measureCount))
                         }
                         Toggle(language.t(.repeatExpand),
                                isOn: $store.repeatExpand)
@@ -3111,6 +3498,16 @@ struct PracticePanel: View {
                                 Spacer()
                                 Text("\(Int(store.backing.offsetMs)) ms")
                                     .monospacedDigit()
+                                    .numericEntry(value: Binding(
+                                        get: { store.backing.offsetMs },
+                                        set: { store.backing.offsetMs = $0 }),
+                                        range: -10000...10000,
+                                        format: "%.0f",
+                                        onCommit: {
+                                        if store.playback.isPlaying {
+                                            store.syncBackingToPlayback()
+                                        }
+                                    })
                             }
                             Slider(value: Binding(
                                 get: { store.backing.offsetMs },
@@ -3139,8 +3536,14 @@ struct PracticePanel: View {
                                 .font(.caption2)
                                 .foregroundStyle(Theme.secondaryText)
                             HStack {
-                                Text(language.t(.backingVolume))
+                                Text(language.t(.backingVolume)
+                                     + " \(Int((store.backing.volume * 100).rounded()))%")
                                     .foregroundStyle(Theme.secondaryText)
+                                    .numericEntry(value: Binding(
+                                        get: { store.backing.volume },
+                                        set: { store.backing.volume = $0 }),
+                                        range: 0...1, format: "%.0f",
+                                        scale: 100)
                                 Slider(value: Binding(
                                     get: { store.backing.volume },
                                     set: { store.backing.volume = $0 }),

@@ -662,7 +662,7 @@ struct ScoreCanvasView: View, Equatable {
                 context.draw(
                     Text(name).font(.system(size: 11, design: .monospaced))
                         .foregroundColor(Theme.secondaryText),
-                    at: CGPoint(x: layout.leftMargin - 18,
+                    at: CGPoint(x: layout.leftMargin - 36,
                                 y: system.y + layout.staffTopPadding
                                     + CGFloat(index)
                                         * layout.stringSpacing),
@@ -691,7 +691,7 @@ struct ScoreCanvasView: View, Equatable {
                 context.draw(
                     Text(clef).font(.system(size: 20, weight: .bold, design: .serif))
                         .foregroundColor(Theme.secondaryText),
-                    at: CGPoint(x: layout.leftMargin - 20,
+                    at: CGPoint(x: layout.leftMargin - 16,
                                 y: staffTop + 14), anchor: .center)
             }
             // Tab lines
@@ -705,13 +705,21 @@ struct ScoreCanvasView: View, Equatable {
                                lineWidth: 0.8)
             }
             if system.firstMeasure == 0 {
-                context.draw(
-                    Text("TAB").font(.system(size: 11, weight: .bold))
-                        .foregroundColor(Theme.secondaryText),
-                    at: CGPoint(x: layout.leftMargin - 18,
-                                y: tabTop + CGFloat(stringCount - 1)
-                                    * layout.stringSpacing / 2),
-                    anchor: .trailing)
+                // GP-style vertical T/A/B in its own column between
+                // the tuning names and the staff lines.
+                let tabHeight = CGFloat(max(1, stringCount - 1))
+                    * layout.stringSpacing
+                for (offset, letter) in ["T", "A", "B"].enumerated() {
+                    context.draw(
+                        Text(letter)
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundColor(Theme.secondaryText),
+                        at: CGPoint(
+                            x: layout.leftMargin - 16,
+                            y: tabTop + tabHeight
+                                * CGFloat(offset + 1) / 4),
+                        anchor: .center)
+                }
             }
         }
 

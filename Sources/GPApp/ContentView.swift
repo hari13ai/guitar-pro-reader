@@ -42,7 +42,7 @@ struct FolderDocument: FileDocument {
 /// options live here, not scattered in the inspector above;
 /// scale + transpose/capo sit inside the chords tab.
 enum BottomTab: String, CaseIterable {
-    case mixer, tone, instrument, edit, chords, settings
+    case mixer, tone, instrument, follow, edit, chords, settings
 }
 
 /// Logic-style layout:
@@ -267,7 +267,9 @@ struct ContentView: View {
     @State private var pendingMusicXmlLosses: [MusicXMLLoss] = []
     @State private var showMusicXmlConfirm = false
     @State private var showTrackList = true
+    @State private var showTuner = false
     @State private var showInspector = true
+    @State private var inspectorTab = 0  // 0 plugins, 1 library
     @State private var showInspectorSheet = false
     @State private var bottomTab: BottomTab = .mixer
     @State private var bottomPanelOpen = false
@@ -940,6 +942,19 @@ struct ContentView: View {
                          isOn: store.countIn) {
                 store.countIn.toggle()
             }
+            // Tuner popover (GP/Logic-style floating tuner): the
+            // switch lives in the transport row, not buried in
+            // the instrument panel.
+            chromeButton(systemName: "tuningfork",
+                         label: language.t(.tuner),
+                         help: language.t(.tipTuner),
+                         isOn: showTuner) {
+                showTuner.toggle()
+            }
+            .popover(isPresented: $showTuner,
+                     arrowEdge: .bottom) {
+                TunerPopoverView(store: store, live: store.live)
+            }
         }
     }
 
@@ -965,6 +980,12 @@ struct ContentView: View {
                 store.speed = 1.0
                 store.scheduleRestartIfPlaying()
             }
+            .numericEntry(value: $store.speed, range: 0.3...1.5,
+                          format: "%.0f", scale: 100,
+                          directRightClick: false,
+                          onCommit: {
+                store.scheduleRestartIfPlaying()
+            })
         }
     }
 
@@ -985,6 +1006,9 @@ struct ContentView: View {
                 label: language.t(.zoom)) {
                 store.zoom = 1.0
             }
+            .numericEntry(value: $store.zoom, range: 0.5...2.5,
+                          format: "%.0f", scale: 100,
+                          directRightClick: false)
             chromeButton(systemName: "location",
                          label: language.t(.follow),
                          isOn: store.followPlayback) {
@@ -1286,6 +1310,16 @@ struct ContentView: View {
                         store.commitTrackVolume(trackIndex: index)
                     })
                     .controlSize(.mini)
+                    .numericEntry(value: Binding(
+                        get: { store.effectiveTrackVolume(
+                            trackIndex: index) },
+                        set: { store.setTrackVolume(
+                            $0, trackIndex: index) }),
+                        range: 0...1.2, format: "%.0f", scale: 100,
+                        directRightClick: false,
+                        onCommit: {
+                        store.commitTrackVolume(trackIndex: index)
+                    })
             }
         }
         .padding(.horizontal, LayoutGrid.gap)
@@ -1337,6 +1371,14 @@ struct ContentView: View {
             .padding(.horizontal, 12)
             .frame(height: LayoutGrid.control)
             .background(Theme.controlBar)
+            Picker("", selection: $inspectorTab) {
+                Text(language.t(.pluginTab)).tag(0)
+                Text(language.t(.library)).tag(1)
+            }
+            .pickerStyle(.segmented).labelsHidden()
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            .background(Theme.controlBar)
+            .hoverTip(language.t(.tipLibraryTab))
             hairline
             // Selected-track summary + plugin sections:
             // single track channel (Instrument + Insert FX,
@@ -1346,13 +1388,17 @@ struct ContentView: View {
             // stay in the bottom panel's Tone (Source) tab.
             ScrollView {
                 VStack(alignment: .leading, spacing: LayoutGrid.gap) {
-                    inspectorSummary
-                        .panelCard()
-                    PluginPanelSection(store: store)
-                    Text(language.t(.toneInBottomHint))
-                        .font(.caption2)
-                        .foregroundStyle(Theme.secondaryText)
-                        .fixedSize(horizontal: false, vertical: true)
+                    if inspectorTab == 1 {
+                        LibraryPanelView(store: store)
+                    } else {
+                        inspectorSummary
+                            .panelCard()
+                        PluginPanelSection(store: store)
+                        Text(language.t(.toneInBottomHint))
+                            .font(.caption2)
+                            .foregroundStyle(Theme.secondaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, LayoutGrid.gap)
@@ -1474,6 +1520,9 @@ struct ContentView: View {
         case .instrument:
             return (language.t(.liveTab), "waveform",
                     language.t(.tipTabPractice))
+        case .follow:
+            return (language.t(.followTab), "target",
+                    language.t(.tipTabFollow))
         case .edit:
             return (language.t(.editTab), "square.and.pencil",
                     language.t(.tipTabEdit))
@@ -1545,6 +1594,8 @@ struct ContentView: View {
             TonePanel(store: store) { showLibraryImporter = true }
         case .instrument:
             PracticePanel(store: store, live: store.live)
+        case .follow:
+            FollowPanel(store: store, live: store.live)
         case .edit:
             EditPanel(store: store)
         case .chords:

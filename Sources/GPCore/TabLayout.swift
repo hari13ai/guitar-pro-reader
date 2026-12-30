@@ -162,7 +162,11 @@ public enum TabLayoutEngine: Sendable {
         // 48: rhythm stems (+26) and lyrics (+28) plus the
         // crescendo/decrescendo hairpin lane at tabBottom + 40.
         let systemBottomPadding = 48.0
-        let leftMargin = 48.0
+        // Score-head reserve (GP layout): tuning-name column and a
+        // separate TAB-letter column left of the staff lines, so
+        // neither lands on the other. Tuning names right-align at
+        // leftMargin-36, TAB letters center at leftMargin-16.
+        let leftMargin = 76.0
         let track = score.tracks[safe: trackIndex]
         let stringCount = track?.stringCount ?? 6
         let staffHeight = staffTopPadding

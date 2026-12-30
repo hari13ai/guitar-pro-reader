@@ -135,7 +135,7 @@ enum LKey: String, CaseIterable {
     case tipSaveScore, tipTrackSelect
     case tipTrackList, tipFingering, tipBottomPanel, tipFocusMode
     case tipInspector, tipGoToStart, tipPlay, tipPause, tipStop
-    case tipPlayFromSelection, tipLoop, tipMetronome, tipCountIn
+    case tipPlayFromSelection, tipLoop, tipMetronome, tipCountIn, tipTuner
     case tipScoreCanvas
     case tipCloseInspector, tipExpandPanel, tipCollapsePanel
     case tipTabMixer, tipTabEdit, tipTabChords, tipTabScale
@@ -158,6 +158,7 @@ enum LKey: String, CaseIterable {
     case tipPluginLatency, tipPluginPDC
     // Audio interface settings (buffer / sample rate / latency)
     case audioSettingsTitle, bufferSize, tipBufferSize
+    case numericEntry, numericEntryHint
     case sampleRate, tipSampleRate, sampleRateFollow
     case currentSampleRate, actualBuffer, estimatedLatency
     case samplesUnit, bufferBalanced, sampleRateDeviceHint
@@ -181,6 +182,10 @@ enum LKey: String, CaseIterable {
     case librarySort, sortImported, libraryGroupByArtist
     case tipLibrarySort, tipLibraryGroup, libraryTotal
     case toneSourceTab, tipTabTone, toneInBottomHint
+    case pluginTab, newFolder, folderName, renameFolder
+    case deleteFolder, moveToFolder, unfiled, libraryDropHint
+    case tipLibraryTab, tipNewFolder
+    case followTab, tipTabFollow
 }
 
 @MainActor
@@ -631,6 +636,17 @@ final class LanguageStore: ObservableObject {
                              "Speed, loop and the speed trainer live here; interface monitoring and the tuner are on the right."),
         .displayOptions: ("谱面显示", "Score Display"),
         .library: ("曲库", "Library"),
+        .pluginTab: ("插件", "Plugins"),
+        .newFolder: ("新建文件夹", "New Folder"),
+        .folderName: ("文件夹名称", "Folder name"),
+        .renameFolder: ("重命名文件夹", "Rename Folder"),
+        .deleteFolder: ("删除文件夹", "Delete Folder"),
+        .moveToFolder: ("移动到文件夹", "Move to Folder"),
+        .unfiled: ("未分类", "Unfiled"),
+        .libraryDropHint: ("把谱子文件或文件夹拖到这里导入；打开过的曲目会自动保存在曲库。单击或双击曲目快速打开并恢复该曲状态。",
+                           "Drop score files or folders here to import; opened songs are saved automatically. Click or double-click a song to open it and restore its state."),
+        .tipLibraryTab: ("曲库：打开过的曲目、拖入导入、文件夹整理", "Library: opened songs, drag-in import, folders"),
+        .tipNewFolder: ("新建曲库文件夹", "Create a library folder"),
         .librarySearch: ("搜索标题或艺人", "Search title or artist"),
         .libraryAll: ("全部", "All"),
         .libraryFavorites: ("收藏", "Favorites"),
@@ -773,13 +789,16 @@ final class LanguageStore: ObservableObject {
         .tipMetronome: ("节拍器：播放时叠加节拍点击声", "Metronome: add click sounds during playback"),
         .tipCountIn: ("预备拍：正式播放前先数一小节", "Count-in: one bar of clicks before playback starts"),
         .tipCloseInspector: ("关闭检查器", "Close the inspector"),
+        .tipTuner: ("调音器：弹出浮窗，拨弦看音名与音分偏差，准音绿光。需先开启监听。", "Tuner: popover showing note name and cents deviation, green glow when in tune. Start the monitor first."),
         .tipExpandPanel: ("展开底部面板", "Expand the bottom panel"),
         .tipCollapsePanel: ("收起底部面板", "Collapse the bottom panel"),
         .tipTabMixer: ("混音台 Mixer：每轨通道条的推子、声像、静音 / 独奏、电平表与插入插件状态", "Mixer: channel-strip fader, pan, mute / solo, meter and insert status per track"),
         .tipTabEdit: ("编辑：改选中音符的品位、弦、时值与技巧", "Edit: change the selected note's fret, string, duration and techniques"),
         .tipTabChords: ("和弦：当前和弦指法图、和弦库试听、音阶叠加与移调/变调夹", "Chords: current chord diagram, chord library preview, scale overlay, transpose and capo"),
         .tipTabScale: ("音阶：把音阶叠加到指板 / 键盘上，含移调与变调夹", "Scale: overlay a scale on the fretboard / piano, with transpose and capo"),
-        .tipTabPractice: ("监听 Monitor：速度、循环、速度训练、声卡监听与跟弹判定", "Monitor: speed, loop, speed trainer, interface monitoring and note feedback"),
+        .tipTabPractice: ("监听 Monitor：速度、循环、速度训练与声卡监听", "Monitor: speed, loop, speed trainer and interface monitoring"),
+        .followTab: ("跟弹", "Play Along"),
+        .tipTabFollow: ("跟弹 Play Along：判定开关、Wait 模式、判定容差、准确率与连对", "Play Along: judging on/off, wait mode, tolerance, accuracy and streak"),
         .tipTabSettings: ("设置与说明：语言、外观、快捷键与采样许可", "Settings and help: language, appearance, shortcuts and sample licenses"),
         .tipMute: ("静音这一轨（M）", "Mute this track (M)"),
         .tipSolo: ("独奏这一轨，只听它（S）", "Solo this track — hear only it (S)"),
@@ -825,6 +844,8 @@ final class LanguageStore: ObservableObject {
                         "Plugin delay compensation (PDC): delays lower-latency channels with a delay line so they align with the highest-latency channel. On by default; off lets each channel sound at its own plugin latency, which can flam. The monitor chain aligns too, so large compensation makes live monitoring feel late — turn it off here if so."),
         .audioSettingsTitle: ("音频（外接声卡）", "Audio (Interface)"),
         .bufferSize: ("缓冲区大小", "Buffer Size"),
+        .numericEntry: ("输入数值", "Enter Value"),
+        .numericEntryHint: ("右键或双击数字直接输入，回车确认，Esc 取消", "Right-click or double-click a number to type a value; Return confirms, Esc cancels"),
         .tipBufferSize: ("声卡 I/O 缓冲：越小延迟越低、CPU 负担越重，太小会爆音。256 为平衡档（默认）；64/128 适合监听练琴，512/1024 适合混音或电脑吃力时。设备可能拒绝或取整，下方显示实际值。", "Interface I/O buffer: smaller means lower latency but more CPU load, and too small crackles. 256 is the balanced default; 64/128 suit live monitoring, 512/1024 suit mixing or a struggling computer. The device may refuse or round the request; the actual value is shown below."),
         .sampleRate: ("采样率", "Sample Rate"),
         .tipSampleRate: ("默认跟随设备当前采样率。选定 44.1/48/96 kHz 会请求声卡切换（影响整台设备，其它软件也会跟着变）；设备不支持的档位会被禁用，切换后显示实际采样率。练琴推荐 48 kHz。", "Follows the device's current rate by default. Choosing 44.1/48/96 kHz asks the interface to switch (device-wide; other apps follow too). Rates the device does not support are disabled, and the actual rate is shown after switching. 48 kHz is recommended for practice."),

@@ -203,3 +203,230 @@ struct LibraryView: View {
         return parts.joined(separator: " · ")
     }
 }
+
+/// Right-inspector library tab (GP mySongBook folders + Fretline
+/// drag-in): opened songs auto-register (DocumentStore.open),
+/// files/folders drop in, folders organize, search filters.
+/// Single or double click opens and restores the song state.
+struct LibraryPanelView: View {
+    @ObservedObject var store: DocumentStore
+    @EnvironmentObject private var language: LanguageStore
+    @State private var search = ""
+    @State private var filter: LibraryFilter = .all
+    /// nil folder selection = all; .some(nil) = unfiled.
+    @State private var folderSelection: String?? = nil
+    @State private var dropTargeted = false
+    @State private var newFolderName = ""
+    @State private var showNewFolder = false
+    @State private var renaming: LibraryFolder?
+    @State private var renameText = ""
+
+    private var visible: [LibraryEntry] {
+        var list = store.library.filtered(search: search, filter: filter)
+        if let selected = folderSelection {
+            list = list.filter { $0.folderID == selected }
+        }
+        return list
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: LayoutGrid.gap) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(Theme.secondaryText)
+                TextField(language.t(.librarySearch), text: $search)
+                    .textFieldStyle(.plain)
+                Button {
+                    newFolderName = ""
+                    showNewFolder = true
+                } label: {
+                    Image(systemName: "folder.badge.plus")
+                }
+                .buttonStyle(.plain)
+                .hoverTip(language.t(.tipNewFolder))
+            }
+            .padding(.horizontal, 8).padding(.vertical, 5)
+            .insetCard()
+            Picker("", selection: $filter) {
+                Text(language.t(.libraryAll)).tag(LibraryFilter.all)
+                Text(language.t(.libraryFavorites))
+                    .tag(LibraryFilter.favorites)
+                Text(language.t(.libraryRecent)).tag(LibraryFilter.recent)
+            }
+            .pickerStyle(.segmented).labelsHidden()
+            folderChips
+            Text(language.t(.libraryDropHint))
+                .font(.caption2).foregroundStyle(Theme.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+            if visible.isEmpty {
+                Text(language.t(.libraryEmpty))
+                    .font(.caption).foregroundStyle(Theme.secondaryText)
+            } else {
+                ForEach(visible) { entry in row(entry) }
+            }
+        }
+        .padding(12)
+        .panelCard()
+        .overlay {
+            if dropTargeted {
+                RoundedRectangle(cornerRadius: Theme.panelRadius)
+                    .stroke(Theme.selection, lineWidth: 2)
+            }
+        }
+        .onDrop(of: [.fileURL], isTargeted: $dropTargeted) { providers in
+            handleDrop(providers)
+        }
+        .alert(language.t(.newFolder), isPresented: $showNewFolder) {
+            TextField(language.t(.folderName), text: $newFolderName)
+            Button(language.t(.ok)) {
+                if let folder = store.library
+                    .createFolder(name: newFolderName) {
+                    folderSelection = .some(folder.id)
+                }
+            }
+            Button(language.t(.cancel), role: .cancel) {}
+        }
+        .alert(language.t(.renameFolder),
+               isPresented: Binding(get: { renaming != nil },
+                                    set: { if !$0 { renaming = nil } })) {
+            TextField(language.t(.folderName), text: $renameText)
+            Button(language.t(.ok)) {
+                if let folder = renaming {
+                    store.library.renameFolder(id: folder.id,
+                                               name: renameText)
+                }
+                renaming = nil
+            }
+            Button(language.t(.cancel), role: .cancel) { renaming = nil }
+        }
+    }
+
+    private var folderChips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                chip(language.t(.libraryAll), selected: folderSelection == nil) {
+                    folderSelection = nil
+                }
+                chip(language.t(.unfiled),
+                     selected: folderSelection == .some(nil)) {
+                    folderSelection = .some(nil)
+                }
+                ForEach(store.library.folders) { folder in
+                    chip(folder.name,
+                         selected: folderSelection == .some(folder.id)) {
+                        folderSelection = .some(folder.id)
+                    }
+                    .contextMenu {
+                        Button(language.t(.renameFolder)) {
+                            renameText = folder.name
+                            renaming = folder
+                        }
+                        Button(language.t(.deleteFolder),
+                               role: .destructive) {
+                            store.library.deleteFolder(id: folder.id)
+                            if folderSelection == .some(folder.id) {
+                                folderSelection = nil
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func chip(_ title: String, selected: Bool,
+                      action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: "folder").font(.caption2)
+                Text(title).font(.caption).lineLimit(1)
+            }
+            .padding(.horizontal, 8).padding(.vertical, 4)
+            .background(selected ? Theme.selection.opacity(0.25)
+                                 : Theme.inset)
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func row(_ entry: LibraryEntry) -> some View {
+        HStack(spacing: 8) {
+            Button {
+                store.library.toggleFavorite(hash: entry.id)
+            } label: {
+                Image(systemName: entry.favorite ? "star.fill" : "star")
+                    .foregroundStyle(entry.favorite
+                                     ? Theme.chord : Theme.secondaryText)
+            }
+            .buttonStyle(.plain)
+            .hoverTip(language.t(entry.favorite
+                             ? .tipUnfavorite : .tipFavorite))
+            VStack(alignment: .leading, spacing: 1) {
+                Text(entry.title).font(.callout).lineLimit(1)
+                    .truncationMode(.tail).hoverTip(entry.title)
+                Text(subtitle(entry)).font(.caption2)
+                    .foregroundStyle(Theme.secondaryText)
+                    .lineLimit(1).truncationMode(.tail)
+            }
+            Spacer()
+            if entry.id == store.currentHash {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(Theme.playGreen)
+            }
+        }
+        .contentShape(Rectangle())
+        // Single click opens immediately; double click lands on the
+        // same open (state restore is idempotent), matching DAW
+        // browser behaviour without a click-delay.
+        .onTapGesture { store.openLibraryEntry(entry) }
+        .contextMenu {
+            Menu(language.t(.moveToFolder)) {
+                Button(language.t(.unfiled)) {
+                    store.library.moveEntry(hash: entry.id, toFolder: nil)
+                }
+                ForEach(store.library.folders) { folder in
+                    Button(folder.name) {
+                        store.library.moveEntry(hash: entry.id,
+                                                toFolder: folder.id)
+                    }
+                }
+            }
+            Button(language.t(entry.favorite
+                              ? .unfavorite : .favorite)) {
+                store.library.toggleFavorite(hash: entry.id)
+            }
+            Button(language.t(.removeFromLibrary), role: .destructive) {
+                store.library.remove(hash: entry.id)
+            }
+        }
+    }
+
+    private func subtitle(_ entry: LibraryEntry) -> String {
+        var parts: [String] = []
+        if !entry.artist.isEmpty { parts.append(entry.artist) }
+        parts.append("\(entry.measureCount) \(language.t(.measures))")
+        if let opened = entry.lastOpenedAt {
+            let formatter = DateFormatter()
+            formatter.dateStyle = .short
+            formatter.timeStyle = .short
+            parts.append(formatter.string(from: opened))
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private func handleDrop(_ providers: [NSItemProvider]) -> Bool {
+        var urls: [URL] = []
+        let group = DispatchGroup()
+        for provider in providers {
+            group.enter()
+            _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                if let url { urls.append(url) }
+                group.leave()
+            }
+        }
+        group.notify(queue: .main) {
+            if !urls.isEmpty { store.importToLibrary(urls: urls) }
+        }
+        return true
+    }
+}

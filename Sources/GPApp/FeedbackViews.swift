@@ -203,6 +203,45 @@ struct FeedbackPanel: View {
     }
 }
 
+
+/// Bottom-panel tab (跟弹 Play Along): judging, wait mode, tolerance
+/// and session stats in one place, Yousician-style practice layout.
+struct FollowPanel: View {
+    @ObservedObject var store: DocumentStore
+    @ObservedObject var live: LiveAudioController
+    @EnvironmentObject private var language: LanguageStore
+
+    private var feedback: FeedbackController { store.feedback }
+
+    var body: some View {
+        ScrollView {
+            LazyVGrid(columns: LayoutGrid.cardColumns,
+                      alignment: .leading, spacing: LayoutGrid.gap) {
+                FeedbackPanel(store: store, live: live)
+                PanelSection(title: language.t(.judgeTolerance)) {
+                    Picker(language.t(.judgeTolerance),
+                           selection: Binding(
+                            get: { feedback.tolerance },
+                            set: { feedback.tolerance = $0 })) {
+                        Text(language.t(.toleranceStrict))
+                            .tag(JudgeTolerance.strict)
+                        Text(language.t(.toleranceStandard))
+                            .tag(JudgeTolerance.standard)
+                        Text(language.t(.toleranceRelaxed))
+                            .tag(JudgeTolerance.relaxed)
+                    }
+                    .pickerStyle(.segmented)
+                    .hoverTip(language.t(.tipJudgeTolerance))
+                    Text(language.t(.feedbackHint))
+                        .font(.caption2)
+                        .foregroundStyle(Theme.secondaryText)
+                }
+            }
+            .padding(Theme.panelPadding)
+        }
+    }
+}
+
 /// Compact overlay on the score while feedback is enabled: streak,
 /// accuracy, last verdict, and the wait-mode prompt with skip.
 struct FeedbackHUD: View {
