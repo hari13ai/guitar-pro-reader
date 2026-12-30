@@ -197,7 +197,8 @@ public final class RenderSession: @unchecked Sendable {
         self.score = score
         self.options = options
         self.plan = Synth.makePlan(score: score, options: options)
-        self.audible = Synth.audibleTracks(score: score, options: options)
+        let audibleTracks = Synth.audibleTracks(score: score, options: options)
+        self.audible = audibleTracks
         // Stems: requested tracks that the user can actually hear
         // (focus/solo/mute applied, plugin exclusion ignored —
         // exclusion is exactly why they render separately).
@@ -205,10 +206,11 @@ public final class RenderSession: @unchecked Sendable {
         userOptions.excludedTracks = []
         let userAudible = Set(Synth.audibleTracks(
             score: score, options: userOptions))
-        self.stemTracks = options.stemTrackIndexes
+        let stemTracks = options.stemTrackIndexes
             .intersection(userAudible).sorted()
+        self.stemTracks = stemTracks
         self.masterGain = Float(Mixer.masterGain(
-            score: score, audible: audible + stemTracks)
+            score: score, audible: audibleTracks + stemTracks)
             * options.accompanimentGain * 0.9)
         self.measureStarts = score.measureStartQuarters()
         let volumes = score.tracks.map(\.volume).sorted()
@@ -219,8 +221,8 @@ public final class RenderSession: @unchecked Sendable {
         var offsets: [Int: Int] = [:]
         // Gain/pan/tone are needed for stem tracks too, even
         // though they are excluded from the premix.
-        let renderable = audible + stemTracks.filter {
-            !audible.contains($0)
+        let renderable = audibleTracks + stemTracks.filter {
+            !audibleTracks.contains($0)
         }
         for trackIndex in renderable {
             let track = score.tracks[trackIndex]
