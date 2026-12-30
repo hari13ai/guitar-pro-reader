@@ -567,7 +567,9 @@ body[data-theme="slate"]{--bg:#1b2027;--panel:#262d36;--panel3:#20262f;
 .grid2,.editGrid2,.editGrid3,.toneGrid{gap:var(--grid-gap)}
 .techGrid,.editBtns,#tab-edit .techGrid .techBtns{gap:4px}
 .techGrid button,.editBtns button{min-height:28px;height:100%}
-#gprTip{position:fixed;z-index:999;max-width:260px;pointer-events:none;
+#gprTip{position:fixed;z-index:2147483647;box-sizing:border-box;pointer-events:none;
+  max-width:min(260px,calc(100vw - 16px));
+  max-height:calc(100vh - 16px);overflow:hidden;
   background:#111111;color:#f0f0f0;border:1px solid rgba(255,255,255,.32);
   border-radius:6px;box-shadow:0 10px 28px rgba(0,0,0,.65);
   padding:7px 10px;font-size:12.5px;line-height:1.45;display:none}
@@ -11720,13 +11722,42 @@ loadScore(GPCore.demoScore(),"");
     const text=el.getAttribute("title"); if(!text) return;
     hide(); cur=el; el.dataset.gprTitle=text; el.removeAttribute("title");
     timer=setTimeout(()=>{
-      tip.textContent=text; tip.style.display="block";
-      const r=el.getBoundingClientRect();
-      const x=Math.min(Math.max(8,r.left),innerWidth-tip.offsetWidth-8);
-      let y=r.bottom+8;
-      if(y+tip.offsetHeight>innerHeight-8) y=r.top-tip.offsetHeight-8;
-      tip.style.left=x+"px"; tip.style.top=Math.max(8,y)+"px";
+      tip.textContent=text;
+      // Measure hidden, then reveal at the final position so the
+      // first visible frame is already flipped/clamped.
+      // Topmost: max z-index and last in body, so no panel
+      // or tab bar can cover the bubble.
+      document.body.appendChild(tip);
+      tip.style.visibility="hidden"; tip.style.display="block";
+      place(el);
+      tip.style.visibility="visible";
     },300);
+  }
+  /* Edge-aware placement, mirrors native TooltipPlacement
+     (Panels.swift): below -> above -> right -> left, first
+     direction that fits fully inside the viewport (8px margin);
+     cross axis clamped along the edge; if nothing fits, the
+     roomier vertical side, clamped in. */
+  function place(el){
+    const r=el.getBoundingClientRect(), m=8, g=8;
+    const w=tip.offsetWidth, h=tip.offsetHeight;
+    const clampX=x=>Math.min(Math.max(x,m),
+      Math.max(m,innerWidth-m-w));
+    const clampY=y=>Math.min(Math.max(y,m),
+      Math.max(m,innerHeight-m-h));
+    const x=clampX(r.left);
+    let px,py;
+    if(r.bottom+g+h<=innerHeight-m){ px=x; py=r.bottom+g; }
+    else if(r.top-g-h>=m){ px=x; py=r.top-g-h; }
+    else if(r.right+g+w<=innerWidth-m){
+      px=r.right+g; py=clampY(r.top); }
+    else if(r.left-g-w>=m){ px=r.left-g-w; py=clampY(r.top); }
+    else{
+      px=x;
+      py=clampY(innerHeight-r.bottom>=r.top
+        ? r.bottom+g : r.top-g-h);
+    }
+    tip.style.left=px+"px"; tip.style.top=py+"px";
   }
   document.addEventListener("mouseover",e=>{
     const el=e.target.closest&&e.target.closest("[title]");
@@ -11741,6 +11772,7 @@ loadScore(GPCore.demoScore(),"");
   },true);
   document.addEventListener("focusout",hide,true);
   addEventListener("scroll",hide,true);
+  addEventListener("resize",hide);
   const sel=document.getElementById("topTrackSelect");
   if(sel) sel.addEventListener("change",()=>{
     const i=parseInt(sel.value,10);

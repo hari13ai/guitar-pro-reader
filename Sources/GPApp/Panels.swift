@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 
 /// 8 pt layout grid shared by the top bars, mixer strips and the
 /// inspector (Logic Pro / Guitar Pro 8 style): one control height,
@@ -30,53 +31,255 @@ enum LayoutGrid {
 
 // MARK: - Shared bits
 
+/// Edge-aware tooltip placement (pure, self-checked below):
+/// prefer below the anchor, then above, then right, then left —
+/// the first direction where the bubble fits fully inside the
+/// window bounds (inset by `margin`). The cross axis is clamped
+/// so a bubble near a left/right (or top/bottom) edge slides
+/// along the edge instead of being cut off. If no direction fits
+/// (bubble larger than the free space everywhere), fall back to
+/// the roomier of below/above, clamped inside the bounds.
+/// Coordinates are window-content points, origin top-left,
+/// matching SwiftUI's `.global` coordinate space. The web build
+/// (Resources/GuitarProReader.html, #gprTip) mirrors this logic.
+enum TooltipPlacement {
+    static let margin: CGFloat = 8
+    static let gap: CGFloat = 8
+
+    static func origin(anchor: CGRect, tip: CGSize,
+                       bounds: CGSize) -> CGPoint {
+        let m = margin, g = gap
+        func clampX(_ x: CGFloat) -> CGFloat {
+            min(max(x, m), max(m, bounds.width - m - tip.width))
+        }
+        func clampY(_ y: CGFloat) -> CGFloat {
+            min(max(y, m), max(m, bounds.height - m - tip.height))
+        }
+        // Below / above: centered on the anchor, clamped sideways.
+        let centeredX = clampX(anchor.midX - tip.width / 2)
+        let belowY = anchor.maxY + g
+        if belowY + tip.height <= bounds.height - m {
+            return CGPoint(x: centeredX, y: belowY)
+        }
+        let aboveY = anchor.minY - g - tip.height
+        if aboveY >= m {
+            return CGPoint(x: centeredX, y: aboveY)
+        }
+        // Right / left: centered on the anchor, clamped vertically.
+        let centeredY = clampY(anchor.midY - tip.height / 2)
+        let rightX = anchor.maxX + g
+        if rightX + tip.width <= bounds.width - m {
+            return CGPoint(x: rightX, y: centeredY)
+        }
+        let leftX = anchor.minX - g - tip.width
+        if leftX >= m {
+            return CGPoint(x: leftX, y: centeredY)
+        }
+        // Nowhere fits fully: roomier vertical side, clamped in.
+        let spaceBelow = bounds.height - m - belowY
+        let spaceAbove = anchor.minY - g - m
+        let y = spaceBelow >= spaceAbove ? belowY : aboveY
+        return CGPoint(x: centeredX, y: clampY(y))
+    }
+
+    /// Unit-style self-check: four window corners, side flips for
+    /// a tall bubble, and full containment in every case. Run in
+    /// DEBUG builds from HoverTip; mirrored by
+    /// Tools/check_tooltip_edges.py for headless verification.
+    static func selfCheck() {
+        let bounds = CGSize(width: 1200, height: 800)
+        let tip = CGSize(width: 220, height: 60)
+        func check(_ anchor: CGRect, _ tip: CGSize,
+                   _ expected: CGPoint) {
+            let p = origin(anchor: anchor, tip: tip, bounds: bounds)
+            assert(p == expected, "tooltip origin \(p) != \(expected)")
+            assert(p.x >= margin && p.y >= margin
+                   && p.x + tip.width <= bounds.width - margin
+                   && p.y + tip.height <= bounds.height - margin,
+                   "tooltip escapes window: \(p) size \(tip)")
+        }
+        // Corners: below at top, flipped above at bottom,
+        // clamped in from both side edges.
+        check(CGRect(x: 16, y: 16, width: 32, height: 32), tip,
+              CGPoint(x: 8, y: 56))
+        check(CGRect(x: 1152, y: 16, width: 32, height: 32), tip,
+              CGPoint(x: 972, y: 56))
+        check(CGRect(x: 16, y: 752, width: 32, height: 32), tip,
+              CGPoint(x: 8, y: 684))
+        check(CGRect(x: 1152, y: 752, width: 32, height: 32), tip,
+              CGPoint(x: 972, y: 684))
+        // Center anchor keeps the plain below placement.
+        check(CGRect(x: 584, y: 384, width: 32, height: 32), tip,
+              CGPoint(x: 490, y: 424))
+        // Tall bubble: neither below nor above fits, flip sideways.
+        let tall = CGSize(width: 220, height: 500)
+        check(CGRect(x: 16, y: 384, width: 32, height: 32), tall,
+              CGPoint(x: 56, y: 150))
+        check(CGRect(x: 1152, y: 384, width: 32, height: 32), tall,
+              CGPoint(x: 924, y: 150))
+    }
+}
+
 /// Reliable hover tooltip: SwiftUI .help on macOS waits ~2s and is
 /// easily missed (user reported no tooltips at all), so icon buttons
 /// use this custom bubble after a short hover delay instead.
+/// The bubble lives in its own borderless NSPanel at .popUpMenu
+/// level (window level, above every panel/tab/sheet in the app) —
+/// a SwiftUI overlay only sorts within its parent, so sibling
+/// tabs/panels drawn later could cover it. Placement is
+/// edge-aware (TooltipPlacement): near a window edge the bubble
+/// flips direction / clamps so it always shows in full.
 struct HoverTip: ViewModifier {
     var text: String
-    @State private var shown = false
     @State private var task: Task<Void, Never>?
+    @State private var presenter = TooltipPanelPresenter()
+
     func body(content: Content) -> some View {
         content
+            // Track the anchor frame in window (.global)
+            // coordinates without invalidating the view: the
+            // presenter is a reference type, writes are silent.
+            .background(GeometryReader { geo in
+                Color.clear
+                    .onAppear {
+                        presenter.anchorFrame = geo.frame(in: .global)
+                    }
+                    .onChange(of: geo.frame(in: .global)) {
+                        presenter.anchorFrame = $0
+                    }
+            })
             .onHover { hovering in
                 task?.cancel()
                 if hovering {
+                    let text = text
                     task = Task {
                         try? await Task.sleep(
                             nanoseconds: 350_000_000)
-                        if !Task.isCancelled { shown = true }
+                        if !Task.isCancelled {
+                            presenter.show(text: text)
+                        }
                     }
                 } else {
-                    shown = false
+                    presenter.hide()
                 }
             }
-            .overlay(alignment: .bottom) {
-                if shown, !text.isEmpty {
-                    Text(text)
-                        .font(.caption)
-                        .foregroundStyle(Theme.text)
-                        .lineLimit(4)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(width: 200, alignment: .leading)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 7)
-                        // Fully opaque near-black fill + bright
-                        // border + deep shadow: text underneath
-                        // must never show through the bubble.
-                        .background(Color(red: 0.07, green: 0.07,
-                                          blue: 0.07))
-                        .cornerRadius(6)
-                        .overlay(RoundedRectangle(cornerRadius: 6)
-                            .stroke(Color.white.opacity(0.32),
-                                    lineWidth: 1))
-                        .shadow(color: Color.black.opacity(0.65),
-                                radius: 10, x: 0, y: 3)
-                        .offset(y: 34)
-                        .allowsHitTesting(false)
-                        .zIndex(100)
+            .onChange(of: text) { newText in
+                if presenter.isVisible {
+                    presenter.show(text: newText)
                 }
             }
+            .onDisappear {
+                task?.cancel()
+                presenter.hide()
+            }
+            .onAppear {
+                #if DEBUG
+                TooltipPlacement.selfCheck()
+                #endif
+            }
+    }
+}
+
+/// The bubble itself; hosted in the tooltip panel with a clear
+/// margin around it so the shadow is not clipped by the panel.
+struct HoverTipBubble: View {
+    var text: String
+    var body: some View {
+        Text(text)
+            .font(.caption)
+            .foregroundStyle(Theme.text)
+            .lineLimit(4)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(width: 200, alignment: .leading)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            // Fully opaque near-black fill + bright
+            // border + deep shadow: text underneath
+            // must never show through the bubble.
+            .background(Color(red: 0.07, green: 0.07,
+                              blue: 0.07))
+            .cornerRadius(6)
+            .overlay(RoundedRectangle(cornerRadius: 6)
+                .stroke(Color.white.opacity(0.32),
+                        lineWidth: 1))
+            .shadow(color: Color.black.opacity(0.65),
+                    radius: 10, x: 0, y: 3)
+    }
+}
+
+/// Presents one tooltip bubble in a floating NSPanel above all
+/// app windows/panels/tabs, positioned by TooltipPlacement.
+final class TooltipPanelPresenter {
+    /// Anchor frame in SwiftUI .global (window-content) coords.
+    var anchorFrame: CGRect = .zero
+    private var panel: NSPanel?
+    private var observers: [NSObjectProtocol] = []
+    /// Clear margin inside the panel for the bubble's shadow.
+    private let shadowInset: CGFloat = 14
+
+    var isVisible: Bool { panel != nil }
+
+    func show(text: String) {
+        guard !text.isEmpty, anchorFrame != .zero,
+              let window = NSApplication.shared.keyWindow
+                ?? NSApplication.shared.mainWindow,
+              let content = window.contentView else { return }
+        hide()
+        let hosting = NSHostingView(
+            rootView: HoverTipBubble(text: text)
+                .padding(shadowInset))
+        let panelSize = hosting.fittingSize
+        let tipSize = CGSize(
+            width: panelSize.width - shadowInset * 2,
+            height: panelSize.height - shadowInset * 2)
+        let placed = TooltipPlacement.origin(
+            anchor: anchorFrame, tip: tipSize,
+            bounds: content.bounds.size)
+        // .global is top-left origin; screen coords are
+        // bottom-left. Convert via the content view's screen rect.
+        let contentScreen = window.convertToScreen(content.frame)
+        let origin = NSPoint(
+            x: contentScreen.minX + placed.x - shadowInset,
+            y: contentScreen.maxY - placed.y
+                - tipSize.height - shadowInset)
+        let panel = NSPanel(
+            contentRect: NSRect(origin: origin, size: panelSize),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered, defer: false)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.ignoresMouseEvents = true
+        // Highest practical level: above panels, tabs, sheets
+        // and popovers; never takes focus or clicks.
+        panel.level = .popUpMenu
+        panel.collectionBehavior = [.transient, .ignoresCycle,
+                                    .fullScreenAuxiliary]
+        panel.contentView = hosting
+        panel.orderFrontRegardless()
+        self.panel = panel
+        // The panel is in screen coords: if the window moves or
+        // resizes (or the app resigns active) the anchor has
+        // moved away from it, so dismiss instead of floating
+        // detached.
+        let center = NotificationCenter.default
+        for name in [NSWindow.didMoveNotification,
+                     NSWindow.didResizeNotification,
+                     NSApplication.didResignActiveNotification] {
+            observers.append(center.addObserver(
+                forName: name, object: nil, queue: .main) {
+                [weak self] _ in self?.hide()
+            })
+        }
+    }
+
+    func hide() {
+        panel?.orderOut(nil)
+        panel = nil
+        for observer in observers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        observers = []
     }
 }
 
