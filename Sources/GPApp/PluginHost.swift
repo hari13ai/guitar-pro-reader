@@ -8,10 +8,17 @@ import AudioToolbox
 import CoreAudioKit
 #if os(macOS)
 import AppKit
-import AudioUnit  // AUCocoaUIBase (AUv2 Cocoa UI factory protocol)
 import ObjectiveC  // associated-object retention of UI factories
 #else
 import UIKit
+#endif
+
+#if os(macOS)
+/// AUCocoaUIView.h is not exposed to Swift; declare the factory
+/// protocol locally (selector uiViewForAudioUnit:withSize:).
+@objc protocol AUCocoaUIBase {
+    func uiView(for audioUnit: AudioUnit, withSize size: NSSize) -> NSView?
+}
 #endif
 
 // MARK: - Audio Unit plugin host
@@ -1040,9 +1047,8 @@ final class PluginHost: ObservableObject {
             showPluginUIFailure(slot: slot, kind: kind)
             return
         }
-        let controller = AUGenericViewController(
-            audioUnit: unit.auAudioUnit)
-        controller.showsExpertParameters = true
+        let controller = AUGenericViewController()
+        controller.auAudioUnit = unit.auAudioUnit
         let language = LanguageStore()
         var reason = language.t(.pluginUINoViewTitle)
         if loadedOutOfProcess[slot.id] == true {
