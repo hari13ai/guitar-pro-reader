@@ -586,9 +586,14 @@ final class SampleLibrary: NoteSampleProvider, @unchecked Sendable {
         #else
         let options: URL.BookmarkCreationOptions = []
         #endif
-        if let data = try? folder.bookmarkData(
+        // Non-sandboxed direct build: security-scope bookmarks may
+        // fail, fall back to a plain bookmark (path access is free).
+        let data = (try? folder.bookmarkData(
             options: options, includingResourceValuesForKeys: nil,
-            relativeTo: nil) {
+            relativeTo: nil)) ?? (try? folder.bookmarkData(
+            options: [], includingResourceValuesForKeys: nil,
+            relativeTo: nil))
+        if let data {
             UserDefaults.standard.set(data, forKey: Self.bookmarkKey)
         }
     }

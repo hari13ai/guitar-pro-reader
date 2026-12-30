@@ -2,53 +2,20 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <!-- macOS only (applied via CODE_SIGN_ENTITLEMENTS[sdk=macosx*]). -->
-    <key>com.apple.security.app-sandbox</key><true/>
-    <key>com.apple.security.files.user-selected.read-write</key><true/>
-    <key>com.apple.security.device.audio-input</key><true/>
-    <key>com.apple.security.files.bookmarks.app-scope</key><true/>
-
-    <!-- Audio Unit hosting. A sandboxed app may only load third-party
-         Audio Units out-of-process (AUv3, and AUv2 via the system
-         hosting service) unless it carries this temporary exception,
-         which permits in-process hosting. PluginHost tries
-         out-of-process first and falls back to in-process, which is
-         where most AUv2 music plugins (and their Cocoa UI) live. -->
-    <key>com.apple.security.temporary-exception.audio-unit-host</key><true/>
-
-    <!-- Hardened Runtime library validation would otherwise refuse to
-         load any in-process AU signed by a different team, which is
-         what makes macOS tell the user to lower system security.
-         Disabling library validation for this host process is the
-         standard entitlement DAW/plugin hosts ship so third-party
-         AUs load without touching Gatekeeper. It does not weaken
-         Gatekeeper for the app itself. -->
+    <!-- Direct-distribution (non-App-Store) build, ad-hoc signed in CI.
+         Deliberately NOT sandboxed, like Logic/Ableton/Reaper:
+         - app-sandbox + temporary-exception.* are restricted
+           entitlements needing a provisioning profile from a real
+           team; under ad-hoc signing macOS can judge the app
+           "damaged" and refuse to open it at all.
+         - Without the sandbox, third-party AU plugins load in-process
+           with their Cocoa UI; no audio-unit-host exception needed.
+         Microphone access is TCC via NSMicrophoneUsageDescription. -->
+    <!-- Hardened Runtime library validation would refuse in-process
+         AUs signed by a different team. Standard DAW entitlement;
+         hardened-runtime exception, not restricted, ad-hoc accepts. -->
     <key>com.apple.security.cs.disable-library-validation</key><true/>
     <!-- Some AUs JIT-compile (script/DSP engines) in-process. -->
     <key>com.apple.security.cs.allow-jit</key><true/>
-
-    <!-- In-process AUs share this sandbox: without network access
-         their license-activation checks fail and many then show no
-         UI at all. Out-of-process AUv3s use their own container and
-         are unaffected. -->
-    <key>com.apple.security.network.client</key><true/>
-    <!-- Standard AU preset location, read/written by in-process AUs
-         when the user loads/saves presets from the plugin UI. -->
-    <key>com.apple.security.temporary-exception.files.home-relative-path.read-write</key>
-    <array>
-        <string>/Library/Audio/Presets/</string>
-    </array>
-
-    <!-- Signing impact: entitlements are baked in at code-signing
-         time; ad-hoc / personal-team signing works for local use,
-         and notarized direct distribution (Developer ID) accepts
-         the cs.* exceptions above. For Mac App Store distribution,
-         temporary-exception entitlements (and
-         disable-library-validation) require justification during
-         review and may be rejected; a MAS build should drop them
-         and rely on out-of-process hosting only. None of this asks
-         the user to lower Gatekeeper: if macOS still blocks a
-         specific plugin, the app tells the user to allow just that
-         plugin in System Settings > Privacy & Security. -->
 </dict>
 </plist>

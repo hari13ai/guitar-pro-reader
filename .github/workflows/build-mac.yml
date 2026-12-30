@@ -54,13 +54,36 @@ jobs:
             grep "warning:" build.log | sort | uniq -c | sort -rn | head -50 >> "$GITHUB_STEP_SUMMARY" || true
           fi
 
-      - name: Package .app as zip
+      - name: Verify signature structure
         run: |
           APP="build/DerivedData/Build/Products/Release/InstPro.app"
           test -d "$APP"
+          # Signature must be internally valid (broken seal = "damaged").
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          codesign -dv --verbose=2 "$APP" 2>&1 | tee /tmp/codesign.txt
+          grep -q "Signature=adhoc" /tmp/codesign.txt
+          grep -q "flags=.*runtime" /tmp/codesign.txt
+          # No restricted entitlements: app-sandbox / temporary-exception
+          # need a provisioning profile and make ad-hoc builds "damaged".
+          codesign -d --entitlements :- "$APP" > /tmp/ent.plist 2>/dev/null
+          cat /tmp/ent.plist
+          ! grep -q "app-sandbox" /tmp/ent.plist
+          ! grep -q "temporary-exception" /tmp/ent.plist
+          grep -q "disable-library-validation" /tmp/ent.plist
+          echo "signature structure OK"
+
+      - name: Package .app as zip
+        run: |
+          APP="build/DerivedData/Build/Products/Release/InstPro.app"
           mkdir -p dist
           ditto -c -k --keepParent "$APP" dist/InstPro-mac.zip
           ls -lh dist/
+          # Fresh-unzip the shipped zip and re-verify the seal, exactly
+          # what the user's Mac will see after download.
+          mkdir -p /tmp/unzip-check
+          ditto -x -k dist/InstPro-mac.zip /tmp/unzip-check
+          codesign --verify --deep --strict --verbose=2 /tmp/unzip-check/InstPro.app
+          echo "unzipped app signature OK"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
