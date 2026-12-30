@@ -1,0 +1,7720 @@
+{
+ "format": "FLAC 16-bit 44.1kHz (mono point-source kinds, stereo piano/strings/choir/voice/organ/pad)",
+ "sampleRate": 44100,
+ "note": "v2 library: step-2 roots on guitars/bass/strings/brass/flute/sax/epiano/vibraphone, real velocity layers (piano 4, guitars 3, strings/brass/flute/epiano/vibraphone 2, drums 3), real pad/synthLead/vibraphone samples. gainDb per-sample loudness normalization.",
+ "instruments": {
+  "acoustic": {
+   "license": "CC0 1.0 (Meta Open Sound)",
+   "samples": [
+    {
+     "root": 40,
+     "layer": 0,
+     "file": "acoustic/40_0.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarSteel_StringLowE_Vel01_E2_01.ogg",
+     "gainDb": -0.35
+    },
+    {
+     "root": 40,
+     "layer": 1,
+     "file": "acoustic/40_1.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarSteel_StringLowE_Vel02_E2_01.ogg",
+     "gainDb": -0.3
+    },
+    {
+     "root": 40,
+     "layer": 2,
+     "file": "acoustic/40_2.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarSteel_StringLowE_Vel03_E2_01.ogg",
+     "gainDb": -0.23
+    },
+    {
+     "root": 42,
+     "layer": 0,
+     "file": "acoustic/42_0.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarSteel_StringLowE_Vel01_Fs2_01.ogg",
+     "gainDb": 0.06
+    },
+    {
+     "root": 42,
+     "layer": 1,
+     "file": "acoustic/42_1.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarSteel_StringLowE_Vel02_Fs2_01.ogg",
+     "gainDb": 0.11
+    },
+    {
+     "root": 42,
+     "layer": 2,
+     "file": "acoustic/42_2.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarSteel_StringLowE_Vel03_Fs2_01.ogg",
+     "gainDb": 0.01
+    },
+    {
+     "root": 44,
+     "layer": 0,
+     "file": "acoustic/44_0.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarSteel_StringLowE_Vel01_Gs2_01.ogg",
+     "gainDb": 0.19
+    },
+    {
+     "root": 44,
+     "layer": 1,
+     "file": "acoustic/44_1.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarSteel_StringLowE_Vel02_Gs2_01.ogg",
+     "gainDb": 0.11
+    },
+    {
+     "root": 44,
+     "layer": 2,
+     "file": "acoustic/44_2.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarSteel_StringLowE_Vel03_Gs2_01.ogg",
+     "gainDb": 0.06
+    },
+    {
+     "root": 46,
+     "layer": 0,
+     "file": "acoustic/46_0.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarSteel_StringA_Vel01_As2_01.ogg",
+     "gainDb": -0.51
+    },
+    {
+     "root": 46,
+     "layer": 1,
+     "file": "acoustic/46_1.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarSteel_StringA_Vel02_As2_01.ogg",
+     "gainDb": -0.39
+    },
+    {
+     "root": 46,
+     "layer": 2,
+     "file": "acoustic/46_2.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarSteel_StringA_Vel03_As2_01.ogg",
+     "gainDb": -0.52
+    },
+    {
+     "root": 48,
+     "layer": 0,
+     "file": "acoustic/48_0.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarSteel_StringA_Vel01_C3_01.ogg",
+     "gainDb": -0.57
+    },
+    {
+     "root": 48,
+     "layer": 1,
+     "file": "acoustic/48_1.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarSteel_StringA_Vel02_C3_01.ogg",
+     "gainDb": -0.61
+    },
+    {
+     "root": 48,
+     "layer": 2,
+     "file": "acoustic/48_2.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarSteel_StringA_Vel03_C3_01.ogg",
+     "gainDb": -0.53
+    },
+    {
+     "root": 50,
+     "layer": 0,
+     "file": "acoustic/50_0.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarSteel_StringD_Vel01_D3_01.ogg",
+     "gainDb": -0.68
+    },
+    {
+     "root": 50,
+     "layer": 1,
+     "file": "acoustic/50_1.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarSteel_StringD_Vel02_D3_01.ogg",
+     "gainDb": -0.71
+    },
+    {
+     "root": 50,
+     "layer": 2,
+     "file": "acoustic/50_2.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarSteel_StringD_Vel03_D3_01.ogg",
+     "gainDb": -0.59
+    },
+    {
+     "root": 52,
+     "layer": 0,
+     "file": "acoustic/52_0.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarSteel_StringD_Vel01_E3_01.ogg",
+     "gainDb": -0.26
+    },
+    {
+     "root": 52,
+     "layer": 1,
+     "file": "acoustic/52_1.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarSteel_StringD_Vel02_E3_01.ogg",
+     "gainDb": -0.37
+    },
+    {
+     "root": 52,
+     "layer": 2,
+     "file": "acoustic/52_2.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarSteel_StringD_Vel03_E3_01.ogg",
+     "gainDb": -0.34
+    },
+    {
+     "root": 54,
+     "layer": 0,
+     "file": "acoustic/54_0.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarSteel_StringD_Vel01_Fs3_01.ogg",
+     "gainDb": 0.19
+    },
+    {
+     "root": 54,
+     "layer": 1,
+     "file": "acoustic/54_1.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarSteel_StringD_Vel02_Fs3_01.ogg",
+     "gainDb": 0.14
+    },
+    {
+     "root": 54,
+     "layer": 2,
+     "file": "acoustic/54_2.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarSteel_StringD_Vel03_Fs3_01.ogg",
+     "gainDb": 0.15
+    },
+    {
+     "root": 56,
+     "layer": 0,
+     "file": "acoustic/56_0.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarSteel_StringG_Vel01_Gs3_01.ogg",
+     "gainDb": 0.09
+    },
+    {
+     "root": 56,
+     "layer": 1,
+     "file": "acoustic/56_1.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarSteel_StringG_Vel02_Gs3_01.ogg",
+     "gainDb": 0.12
+    },
+    {
+     "root": 56,
+     "layer": 2,
+     "file": "acoustic/56_2.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarSteel_StringG_Vel03_Gs3_01.ogg",
+     "gainDb": 0.1
+    },
+    {
+     "root": 58,
+     "layer": 0,
+     "file": "acoustic/58_0.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarSteel_StringG_Vel01_As3_01.ogg",
+     "gainDb": 0.1
+    },
+    {
+     "root": 58,
+     "layer": 1,
+     "file": "acoustic/58_1.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarSteel_StringG_Vel02_As3_01.ogg",
+     "gainDb": 0.08
+    },
+    {
+     "root": 58,
+     "layer": 2,
+     "file": "acoustic/58_2.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarSteel_StringG_Vel03_As3_01.ogg",
+     "gainDb": 0.07
+    },
+    {
+     "root": 60,
+     "layer": 0,
+     "file": "acoustic/60_0.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarSteel_StringB_Vel01_C4_01.ogg",
+     "gainDb": -0.31
+    },
+    {
+     "root": 60,
+     "layer": 1,
+     "file": "acoustic/60_1.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarSteel_StringB_Vel02_C4_01.ogg",
+     "gainDb": -0.28
+    },
+    {
+     "root": 60,
+     "layer": 2,
+     "file": "acoustic/60_2.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarSteel_StringB_Vel03_C4_01.ogg",
+     "gainDb": 0.31
+    },
+    {
+     "root": 62,
+     "layer": 0,
+     "file": "acoustic/62_0.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarSteel_StringB_Vel01_D4_01.ogg",
+     "gainDb": -0.29
+    },
+    {
+     "root": 62,
+     "layer": 1,
+     "file": "acoustic/62_1.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarSteel_StringB_Vel02_D4_01.ogg",
+     "gainDb": -0.34
+    },
+    {
+     "root": 62,
+     "layer": 2,
+     "file": "acoustic/62_2.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarSteel_StringB_Vel03_D4_01.ogg",
+     "gainDb": -0.33
+    },
+    {
+     "root": 64,
+     "layer": 0,
+     "file": "acoustic/64_0.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarSteel_StringHighE_Vel01_E4_01.ogg",
+     "gainDb": -0.12
+    },
+    {
+     "root": 64,
+     "layer": 1,
+     "file": "acoustic/64_1.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarSteel_StringHighE_Vel02_E4_01.ogg",
+     "gainDb": -0.07
+    },
+    {
+     "root": 64,
+     "layer": 2,
+     "file": "acoustic/64_2.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarSteel_StringHighE_Vel03_E4_01.ogg",
+     "gainDb": 0.06
+    },
+    {
+     "root": 66,
+     "layer": 0,
+     "file": "acoustic/66_0.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarSteel_StringHighE_Vel01_Fs4_01.ogg",
+     "gainDb": 0.01
+    },
+    {
+     "root": 66,
+     "layer": 1,
+     "file": "acoustic/66_1.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarSteel_StringHighE_Vel02_Fs4_01.ogg",
+     "gainDb": 0.02
+    },
+    {
+     "root": 66,
+     "layer": 2,
+     "file": "acoustic/66_2.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarSteel_StringHighE_Vel03_Fs4_01.ogg",
+     "gainDb": -0.03
+    },
+    {
+     "root": 68,
+     "layer": 0,
+     "file": "acoustic/68_0.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarSteel_StringHighE_Vel01_Gs4_01.ogg",
+     "gainDb": -0.19
+    },
+    {
+     "root": 68,
+     "layer": 1,
+     "file": "acoustic/68_1.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarSteel_StringHighE_Vel02_Gs4_01.ogg",
+     "gainDb": -0.16
+    },
+    {
+     "root": 68,
+     "layer": 2,
+     "file": "acoustic/68_2.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarSteel_StringHighE_Vel03_Gs4_01.ogg",
+     "gainDb": -0.1
+    },
+    {
+     "root": 70,
+     "layer": 0,
+     "file": "acoustic/70_0.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarSteel_StringHighE_Vel01_As4_01.ogg",
+     "gainDb": -0.06
+    },
+    {
+     "root": 70,
+     "layer": 1,
+     "file": "acoustic/70_1.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarSteel_StringHighE_Vel02_As4_01.ogg",
+     "gainDb": -0.05
+    },
+    {
+     "root": 70,
+     "layer": 2,
+     "file": "acoustic/70_2.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarSteel_StringHighE_Vel03_As4_01.ogg",
+     "gainDb": -0.02
+    },
+    {
+     "root": 72,
+     "layer": 0,
+     "file": "acoustic/72_0.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarSteel_StringHighE_Vel01_C5_01.ogg",
+     "gainDb": 0.01
+    },
+    {
+     "root": 72,
+     "layer": 1,
+     "file": "acoustic/72_1.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarSteel_StringHighE_Vel02_C5_01.ogg",
+     "gainDb": -0.01
+    },
+    {
+     "root": 72,
+     "layer": 2,
+     "file": "acoustic/72_2.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarSteel_StringHighE_Vel03_C5_01.ogg",
+     "gainDb": -0.04
+    },
+    {
+     "root": 74,
+     "layer": 0,
+     "file": "acoustic/74_0.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarSteel_StringHighE_Vel01_D5_01.ogg",
+     "gainDb": 0.11
+    },
+    {
+     "root": 74,
+     "layer": 1,
+     "file": "acoustic/74_1.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarSteel_StringHighE_Vel02_D5_01.ogg",
+     "gainDb": 0.06
+    },
+    {
+     "root": 74,
+     "layer": 2,
+     "file": "acoustic/74_2.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarSteel_StringHighE_Vel03_D5_01.ogg",
+     "gainDb": -0.01
+    },
+    {
+     "root": 76,
+     "layer": 0,
+     "file": "acoustic/76_0.flac",
+     "seconds": 3.78,
+     "source": "Meta Open Sound CC0: INSGuitarSteel_StringHighE_Vel01_E5_01.ogg",
+     "gainDb": 0.75
+    },
+    {
+     "root": 76,
+     "layer": 1,
+     "file": "acoustic/76_1.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarSteel_StringHighE_Vel02_E5_01.ogg",
+     "gainDb": -0.08
+    },
+    {
+     "root": 76,
+     "layer": 2,
+     "file": "acoustic/76_2.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarSteel_StringHighE_Vel03_E5_01.ogg",
+     "gainDb": 0.03
+    },
+    {
+     "root": 78,
+     "layer": 0,
+     "file": "acoustic/78_0.flac",
+     "seconds": 3.114,
+     "source": "Meta Open Sound CC0: INSGuitarSteel_StringHighE_Vel01_Fs5_01.ogg",
+     "gainDb": 0.75
+    },
+    {
+     "root": 78,
+     "layer": 1,
+     "file": "acoustic/78_1.flac",
+     "seconds": 4.136,
+     "source": "Meta Open Sound CC0: INSGuitarSteel_StringHighE_Vel02_Fs5_01.ogg",
+     "gainDb": 0.08
+    },
+    {
+     "root": 78,
+     "layer": 2,
+     "file": "acoustic/78_2.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarSteel_StringHighE_Vel03_Fs5_01.ogg",
+     "gainDb": 0.17
+    },
+    {
+     "root": 80,
+     "layer": 0,
+     "file": "acoustic/80_0.flac",
+     "seconds": 3.767,
+     "source": "Meta Open Sound CC0: INSGuitarSteel_StringHighE_Vel01_Gs5_01.ogg",
+     "gainDb": 0.18
+    },
+    {
+     "root": 80,
+     "layer": 1,
+     "file": "acoustic/80_1.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarSteel_StringHighE_Vel02_Gs5_01.ogg",
+     "gainDb": 0.11
+    },
+    {
+     "root": 80,
+     "layer": 2,
+     "file": "acoustic/80_2.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarSteel_StringHighE_Vel03_Gs5_01.ogg",
+     "gainDb": 0.19
+    },
+    {
+     "root": 82,
+     "layer": 0,
+     "file": "acoustic/82_0.flac",
+     "seconds": 2.064,
+     "source": "Meta Open Sound CC0: INSGuitarSteel_StringHighE_Vel01_As5_01.ogg",
+     "gainDb": 0.19
+    },
+    {
+     "root": 82,
+     "layer": 1,
+     "file": "acoustic/82_1.flac",
+     "seconds": 3.738,
+     "source": "Meta Open Sound CC0: INSGuitarSteel_StringHighE_Vel02_As5_01.ogg",
+     "gainDb": 0.12
+    },
+    {
+     "root": 82,
+     "layer": 2,
+     "file": "acoustic/82_2.flac",
+     "seconds": 3.952,
+     "source": "Meta Open Sound CC0: INSGuitarSteel_StringHighE_Vel03_As5_01.ogg",
+     "gainDb": 0.11
+    }
+   ]
+  },
+  "bass": {
+   "license": "CC0 1.0 (Meta Open Sound)",
+   "samples": [
+    {
+     "root": 28,
+     "layer": 0,
+     "file": "bass/28_0.flac",
+     "seconds": 3.6,
+     "source": "Meta Open Sound CC0: INSBassElectric_StringE_Finger_E1_01.ogg",
+     "gainDb": 0.06
+    },
+    {
+     "root": 30,
+     "layer": 0,
+     "file": "bass/30_0.flac",
+     "seconds": 3.6,
+     "source": "Meta Open Sound CC0: INSBassElectric_StringE_Finger_Fs1_01.ogg",
+     "gainDb": 0.19
+    },
+    {
+     "root": 32,
+     "layer": 0,
+     "file": "bass/32_0.flac",
+     "seconds": 3.6,
+     "source": "Meta Open Sound CC0: INSBassElectric_StringE_Finger_Gs1_01.ogg",
+     "gainDb": 0.24
+    },
+    {
+     "root": 34,
+     "layer": 0,
+     "file": "bass/34_0.flac",
+     "seconds": 3.6,
+     "source": "Meta Open Sound CC0: INSBassElectric_StringA_Finger_As1_01.ogg",
+     "gainDb": 0.07
+    },
+    {
+     "root": 36,
+     "layer": 0,
+     "file": "bass/36_0.flac",
+     "seconds": 3.6,
+     "source": "Meta Open Sound CC0: INSBassElectric_StringA_Finger_C2_01.ogg",
+     "gainDb": 0.22
+    },
+    {
+     "root": 38,
+     "layer": 0,
+     "file": "bass/38_0.flac",
+     "seconds": 3.6,
+     "source": "Meta Open Sound CC0: INSBassElectric_StringD_Finger_D2_01.ogg",
+     "gainDb": -0.14
+    },
+    {
+     "root": 40,
+     "layer": 0,
+     "file": "bass/40_0.flac",
+     "seconds": 3.6,
+     "source": "Meta Open Sound CC0: INSBassElectric_StringD_Finger_E2_01.ogg",
+     "gainDb": 0.0
+    },
+    {
+     "root": 42,
+     "layer": 0,
+     "file": "bass/42_0.flac",
+     "seconds": 3.6,
+     "source": "Meta Open Sound CC0: INSBassElectric_StringD_Finger_Fs2_01.ogg",
+     "gainDb": -0.03
+    },
+    {
+     "root": 44,
+     "layer": 0,
+     "file": "bass/44_0.flac",
+     "seconds": 3.6,
+     "source": "Meta Open Sound CC0: INSBassElectric_StringG_Finger_Gs2_01.ogg",
+     "gainDb": -0.14
+    },
+    {
+     "root": 46,
+     "layer": 0,
+     "file": "bass/46_0.flac",
+     "seconds": 3.6,
+     "source": "Meta Open Sound CC0: INSBassElectric_StringG_Finger_As2_01.ogg",
+     "gainDb": 0.05
+    },
+    {
+     "root": 48,
+     "layer": 0,
+     "file": "bass/48_0.flac",
+     "seconds": 3.6,
+     "source": "Meta Open Sound CC0: INSBassElectric_StringG_Finger_C3_01.ogg",
+     "gainDb": 0.49
+    },
+    {
+     "root": 50,
+     "layer": 0,
+     "file": "bass/50_0.flac",
+     "seconds": 3.6,
+     "source": "Meta Open Sound CC0: INSBassElectric_StringG_Finger_D3_01.ogg",
+     "gainDb": 0.09
+    },
+    {
+     "root": 52,
+     "layer": 0,
+     "file": "bass/52_0.flac",
+     "seconds": 3.6,
+     "source": "Meta Open Sound CC0: INSBassElectric_StringG_Finger_E3_01.ogg",
+     "gainDb": 0.27
+    },
+    {
+     "root": 54,
+     "layer": 0,
+     "file": "bass/54_0.flac",
+     "seconds": 3.6,
+     "source": "Meta Open Sound CC0: INSBassElectric_StringG_Finger_Fs3_01.ogg",
+     "gainDb": -0.21
+    },
+    {
+     "root": 56,
+     "layer": 0,
+     "file": "bass/56_0.flac",
+     "seconds": 3.6,
+     "source": "Meta Open Sound CC0: INSBassElectric_StringG_Finger_G3_01.ogg",
+     "gainDb": -0.22
+    },
+    {
+     "root": 58,
+     "layer": 0,
+     "file": "bass/58_0.flac",
+     "seconds": 3.6,
+     "source": "Meta Open Sound CC0: INSBassElectric_StringG_Finger_G3_01.ogg",
+     "gainDb": -0.21
+    },
+    {
+     "root": 60,
+     "layer": 0,
+     "file": "bass/60_0.flac",
+     "seconds": 3.6,
+     "source": "Meta Open Sound CC0: INSBassElectric_StringG_Finger_G3_01.ogg",
+     "gainDb": -0.18
+    },
+    {
+     "root": 62,
+     "layer": 0,
+     "file": "bass/62_0.flac",
+     "seconds": 3.6,
+     "source": "Meta Open Sound CC0: INSBassElectric_StringG_Finger_G3_01.ogg",
+     "gainDb": -0.14
+    },
+    {
+     "root": 64,
+     "layer": 0,
+     "file": "bass/64_0.flac",
+     "seconds": 3.6,
+     "source": "Meta Open Sound CC0: INSBassElectric_StringG_Finger_G3_01.ogg",
+     "gainDb": -0.11
+    }
+   ]
+  },
+  "brass": {
+   "license": "CC0 1.0 (VSCO 2 CE)",
+   "samples": [
+    {
+     "root": 36,
+     "layer": 0,
+     "file": "brass/36_0.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: trombone:tenortbn_sus_C#1_v1_1.wav",
+     "gainDb": -0.5
+    },
+    {
+     "root": 36,
+     "layer": 1,
+     "file": "brass/36_1.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: trombone:tenortbn_sus_C#1_v2_1.wav",
+     "gainDb": 0.17
+    },
+    {
+     "root": 38,
+     "layer": 0,
+     "file": "brass/38_0.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: trombone:tenortbn_sus_C#1_v1_1.wav",
+     "gainDb": -0.53
+    },
+    {
+     "root": 38,
+     "layer": 1,
+     "file": "brass/38_1.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: trombone:tenortbn_sus_C#1_v2_1.wav",
+     "gainDb": 0.05
+    },
+    {
+     "root": 40,
+     "layer": 0,
+     "file": "brass/40_0.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: trombone:tenortbn_sus_D#1_v1_1.wav",
+     "gainDb": 0.06
+    },
+    {
+     "root": 40,
+     "layer": 1,
+     "file": "brass/40_1.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: trombone:tenortbn_sus_D#1_v3_1.wav",
+     "gainDb": 1.02
+    },
+    {
+     "root": 42,
+     "layer": 0,
+     "file": "brass/42_0.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: trombone:tenortbn_sus_F1_v1_1.wav",
+     "gainDb": 0.03
+    },
+    {
+     "root": 42,
+     "layer": 1,
+     "file": "brass/42_1.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: trombone:tenortbn_sus_F1_v3_1.wav",
+     "gainDb": 0.45
+    },
+    {
+     "root": 44,
+     "layer": 0,
+     "file": "brass/44_0.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: trombone:tenortbn_sus_A#1_v1_1.wav",
+     "gainDb": 0.9
+    },
+    {
+     "root": 44,
+     "layer": 1,
+     "file": "brass/44_1.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: trombone:tenortbn_sus_A#1_v3_1.wav",
+     "gainDb": 1.21
+    },
+    {
+     "root": 46,
+     "layer": 0,
+     "file": "brass/46_0.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: trombone:tenortbn_sus_A#1_v1_1.wav, horn:MOHorn_sus_A#1_v1_1.wav",
+     "gainDb": -0.66
+    },
+    {
+     "root": 46,
+     "layer": 1,
+     "file": "brass/46_1.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: trombone:tenortbn_sus_A#1_v3_1.wav, horn:MOHorn_sus_A#1_v3_1.wav",
+     "gainDb": 0.9
+    },
+    {
+     "root": 48,
+     "layer": 0,
+     "file": "brass/48_0.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: trombone:tenortbn_sus_A#1_v1_1.wav, horn:MOHorn_sus_A#1_v1_1.wav",
+     "gainDb": -0.64
+    },
+    {
+     "root": 48,
+     "layer": 1,
+     "file": "brass/48_1.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: trombone:tenortbn_sus_A#1_v3_1.wav, horn:MOHorn_sus_A#1_v3_1.wav",
+     "gainDb": 1.04
+    },
+    {
+     "root": 50,
+     "layer": 0,
+     "file": "brass/50_0.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: trombone:tenortbn_sus_D2_v1_1.wav, horn:MOHorn_sus_D2_v1_1.wav",
+     "gainDb": 0.05
+    },
+    {
+     "root": 50,
+     "layer": 1,
+     "file": "brass/50_1.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: trombone:tenortbn_sus_D2_v3_1.wav, horn:MOHorn_sus_D2_v3_1.wav",
+     "gainDb": 1.17
+    },
+    {
+     "root": 52,
+     "layer": 0,
+     "file": "brass/52_0.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: trombone:tenortbn_sus_F2_v1_1.wav, horn:MOHorn_sus_F2_v1_1.wav",
+     "gainDb": -1.14
+    },
+    {
+     "root": 52,
+     "layer": 1,
+     "file": "brass/52_1.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: trombone:tenortbn_sus_F2_v3_1.wav, horn:MOHorn_sus_F2_v3_1.wav",
+     "gainDb": 2.49
+    },
+    {
+     "root": 54,
+     "layer": 0,
+     "file": "brass/54_0.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: trombone:tenortbn_sus_F2_v1_1.wav, horn:MOHorn_sus_F2_v1_1.wav, trumpet:Sum_SHTrumpet_sus_F2_v1_rr1.wav",
+     "gainDb": -0.5
+    },
+    {
+     "root": 54,
+     "layer": 1,
+     "file": "brass/54_1.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: trombone:tenortbn_sus_F2_v3_1.wav, horn:MOHorn_sus_F2_v3_1.wav, trumpet:Sum_SHTrumpet_sus_F2_v3_rr1.wav",
+     "gainDb": 0.46
+    },
+    {
+     "root": 56,
+     "layer": 0,
+     "file": "brass/56_0.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: trombone:tenortbn_sus_F2_v1_1.wav, horn:MOHorn_sus_A2_v1_1.wav, trumpet:Sum_SHTrumpet_sus_A2_v1_rr1.wav",
+     "gainDb": -1.29
+    },
+    {
+     "root": 56,
+     "layer": 1,
+     "file": "brass/56_1.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: trombone:tenortbn_sus_F2_v3_1.wav, horn:MOHorn_sus_A2_v3_1.wav, trumpet:Sum_SHTrumpet_sus_A2_v3_rr1.wav",
+     "gainDb": 0.82
+    },
+    {
+     "root": 58,
+     "layer": 0,
+     "file": "brass/58_0.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: trombone:tenortbn_sus_C3_v1_1.wav, horn:MOHorn_sus_A2_v1_1.wav, trumpet:Sum_SHTrumpet_sus_A2_v1_rr1.wav",
+     "gainDb": -1.39
+    },
+    {
+     "root": 58,
+     "layer": 1,
+     "file": "brass/58_1.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: trombone:tenortbn_sus_C3_v3_1.wav, horn:MOHorn_sus_A2_v3_1.wav, trumpet:Sum_SHTrumpet_sus_A2_v3_rr1.wav",
+     "gainDb": 0.38
+    },
+    {
+     "root": 60,
+     "layer": 0,
+     "file": "brass/60_0.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: trombone:tenortbn_sus_C3_v1_1.wav, horn:MOHorn_sus_C3_v1_1.wav, trumpet:Sum_SHTrumpet_sus_C3_v1_rr1.wav",
+     "gainDb": -2.05
+    },
+    {
+     "root": 60,
+     "layer": 1,
+     "file": "brass/60_1.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: trombone:tenortbn_sus_C3_v3_1.wav, horn:MOHorn_sus_C3_v3_1.wav, trumpet:Sum_SHTrumpet_sus_C3_v3_rr1.wav",
+     "gainDb": 0.8
+    },
+    {
+     "root": 62,
+     "layer": 0,
+     "file": "brass/62_0.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: trombone:tenortbn_sus_C#3_v1_1.wav, horn:MOHorn_sus_C3_v1_1.wav, trumpet:Sum_SHTrumpet_sus_D#3_v1_rr1.wav",
+     "gainDb": -1.06
+    },
+    {
+     "root": 62,
+     "layer": 1,
+     "file": "brass/62_1.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: trombone:tenortbn_sus_C#3_v3_1.wav, horn:MOHorn_sus_C3_v3_1.wav, trumpet:Sum_SHTrumpet_sus_D#3_v3_rr1.wav",
+     "gainDb": 1.79
+    },
+    {
+     "root": 64,
+     "layer": 0,
+     "file": "brass/64_0.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: horn:MOHorn_sus_C3_v1_1.wav, trumpet:Sum_SHTrumpet_sus_D#3_v1_rr1.wav",
+     "gainDb": -0.04
+    },
+    {
+     "root": 64,
+     "layer": 1,
+     "file": "brass/64_1.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: horn:MOHorn_sus_C3_v3_1.wav, trumpet:Sum_SHTrumpet_sus_D#3_v3_rr1.wav",
+     "gainDb": 1.78
+    },
+    {
+     "root": 66,
+     "layer": 0,
+     "file": "brass/66_0.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: horn:MOHorn_sus_C3_v1_1.wav, trumpet:Sum_SHTrumpet_sus_G3_v1_rr1.wav",
+     "gainDb": -0.02
+    },
+    {
+     "root": 66,
+     "layer": 1,
+     "file": "brass/66_1.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: horn:MOHorn_sus_C3_v3_1.wav, trumpet:Sum_SHTrumpet_sus_G3_v3_rr1.wav",
+     "gainDb": -0.27
+    },
+    {
+     "root": 68,
+     "layer": 0,
+     "file": "brass/68_0.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: horn:MOHorn_sus_D4_v1_1.wav, trumpet:Sum_SHTrumpet_sus_G3_v1_rr1.wav",
+     "gainDb": 1.32
+    },
+    {
+     "root": 68,
+     "layer": 1,
+     "file": "brass/68_1.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: horn:MOHorn_sus_D4_v1_1.wav, trumpet:Sum_SHTrumpet_sus_G3_v3_rr1.wav",
+     "gainDb": -0.15
+    },
+    {
+     "root": 70,
+     "layer": 0,
+     "file": "brass/70_0.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: horn:MOHorn_sus_D4_v1_1.wav, trumpet:Sum_SHTrumpet_sus_A#3_v1_rr1.wav",
+     "gainDb": -0.69
+    },
+    {
+     "root": 70,
+     "layer": 1,
+     "file": "brass/70_1.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: horn:MOHorn_sus_D4_v1_1.wav, trumpet:Sum_SHTrumpet_sus_A#3_v3_rr1.wav",
+     "gainDb": 0.02
+    },
+    {
+     "root": 72,
+     "layer": 0,
+     "file": "brass/72_0.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: horn:MOHorn_sus_D4_v1_1.wav, trumpet:Sum_SHTrumpet_sus_A#3_v1_rr1.wav",
+     "gainDb": -0.95
+    },
+    {
+     "root": 72,
+     "layer": 1,
+     "file": "brass/72_1.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: horn:MOHorn_sus_D4_v1_1.wav, trumpet:Sum_SHTrumpet_sus_A#3_v3_rr1.wav",
+     "gainDb": -0.47
+    },
+    {
+     "root": 74,
+     "layer": 0,
+     "file": "brass/74_0.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: trumpet:Sum_SHTrumpet_sus_D4_v1_rr1.wav",
+     "gainDb": -0.13
+    },
+    {
+     "root": 74,
+     "layer": 1,
+     "file": "brass/74_1.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: trumpet:Sum_SHTrumpet_sus_D4_v3_rr1.wav",
+     "gainDb": 0.26
+    },
+    {
+     "root": 76,
+     "layer": 0,
+     "file": "brass/76_0.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: trumpet:Sum_SHTrumpet_sus_F4_v1_rr1.wav",
+     "gainDb": -0.37
+    },
+    {
+     "root": 76,
+     "layer": 1,
+     "file": "brass/76_1.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: trumpet:Sum_SHTrumpet_sus_F4_v3_rr1.wav",
+     "gainDb": 0.14
+    },
+    {
+     "root": 78,
+     "layer": 0,
+     "file": "brass/78_0.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: trumpet:Sum_SHTrumpet_sus_F4_v1_rr1.wav",
+     "gainDb": -0.37
+    },
+    {
+     "root": 78,
+     "layer": 1,
+     "file": "brass/78_1.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: trumpet:Sum_SHTrumpet_sus_F4_v3_rr1.wav",
+     "gainDb": -0.13
+    },
+    {
+     "root": 80,
+     "layer": 0,
+     "file": "brass/80_0.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: trumpet:Sum_SHTrumpet_sus_A4_v1_rr1.wav",
+     "gainDb": -0.48
+    },
+    {
+     "root": 80,
+     "layer": 1,
+     "file": "brass/80_1.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: trumpet:Sum_SHTrumpet_sus_A4_v3_rr1.wav",
+     "gainDb": -0.87
+    }
+   ]
+  },
+  "choir": {
+   "license": "MIT (MuseScore_General)",
+   "samples": [
+    {
+     "root": 36,
+     "layer": 0,
+     "file": "choir/36_0.flac",
+     "seconds": 7.0,
+     "source": "MuseScore_General MIT prog52",
+     "gainDb": 0.97
+    },
+    {
+     "root": 39,
+     "layer": 0,
+     "file": "choir/39_0.flac",
+     "seconds": 7.0,
+     "source": "MuseScore_General MIT prog52",
+     "gainDb": 1.03
+    },
+    {
+     "root": 42,
+     "layer": 0,
+     "file": "choir/42_0.flac",
+     "seconds": 7.0,
+     "source": "MuseScore_General MIT prog52",
+     "gainDb": 0.24
+    },
+    {
+     "root": 45,
+     "layer": 0,
+     "file": "choir/45_0.flac",
+     "seconds": 7.0,
+     "source": "MuseScore_General MIT prog52",
+     "gainDb": 0.34
+    },
+    {
+     "root": 48,
+     "layer": 0,
+     "file": "choir/48_0.flac",
+     "seconds": 7.0,
+     "source": "MuseScore_General MIT prog52",
+     "gainDb": -0.81
+    },
+    {
+     "root": 51,
+     "layer": 0,
+     "file": "choir/51_0.flac",
+     "seconds": 7.0,
+     "source": "MuseScore_General MIT prog52",
+     "gainDb": 1.39
+    },
+    {
+     "root": 54,
+     "layer": 0,
+     "file": "choir/54_0.flac",
+     "seconds": 7.0,
+     "source": "MuseScore_General MIT prog52",
+     "gainDb": -0.38
+    },
+    {
+     "root": 57,
+     "layer": 0,
+     "file": "choir/57_0.flac",
+     "seconds": 7.0,
+     "source": "MuseScore_General MIT prog52",
+     "gainDb": 0.26
+    },
+    {
+     "root": 60,
+     "layer": 0,
+     "file": "choir/60_0.flac",
+     "seconds": 7.0,
+     "source": "MuseScore_General MIT prog52",
+     "gainDb": -0.85
+    },
+    {
+     "root": 63,
+     "layer": 0,
+     "file": "choir/63_0.flac",
+     "seconds": 7.0,
+     "source": "MuseScore_General MIT prog52",
+     "gainDb": -0.16
+    },
+    {
+     "root": 66,
+     "layer": 0,
+     "file": "choir/66_0.flac",
+     "seconds": 7.0,
+     "source": "MuseScore_General MIT prog52",
+     "gainDb": 0.38
+    },
+    {
+     "root": 69,
+     "layer": 0,
+     "file": "choir/69_0.flac",
+     "seconds": 7.0,
+     "source": "MuseScore_General MIT prog52",
+     "gainDb": -1.02
+    },
+    {
+     "root": 72,
+     "layer": 0,
+     "file": "choir/72_0.flac",
+     "seconds": 7.0,
+     "source": "MuseScore_General MIT prog52",
+     "gainDb": -0.26
+    },
+    {
+     "root": 75,
+     "layer": 0,
+     "file": "choir/75_0.flac",
+     "seconds": 7.0,
+     "source": "MuseScore_General MIT prog52",
+     "gainDb": -0.79
+    },
+    {
+     "root": 78,
+     "layer": 0,
+     "file": "choir/78_0.flac",
+     "seconds": 7.0,
+     "source": "MuseScore_General MIT prog52",
+     "gainDb": 0.01
+    },
+    {
+     "root": 81,
+     "layer": 0,
+     "file": "choir/81_0.flac",
+     "seconds": 7.0,
+     "source": "MuseScore_General MIT prog52",
+     "gainDb": 0.0
+    },
+    {
+     "root": 84,
+     "layer": 0,
+     "file": "choir/84_0.flac",
+     "seconds": 7.0,
+     "source": "MuseScore_General MIT prog52",
+     "gainDb": -0.11
+    }
+   ]
+  },
+  "clean": {
+   "license": "CC0 1.0 (Karoryfer Shinyguitar)",
+   "samples": [
+    {
+     "root": 40,
+     "layer": 0,
+     "file": "clean/40_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: e2_vl2_rr1_2.wav",
+     "gainDb": -0.3
+    },
+    {
+     "root": 40,
+     "layer": 1,
+     "file": "clean/40_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: e2_vl3_rr1_2.wav",
+     "gainDb": -0.28
+    },
+    {
+     "root": 40,
+     "layer": 2,
+     "file": "clean/40_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: e2_vl4_rr1_2.wav",
+     "gainDb": 0.75
+    },
+    {
+     "root": 42,
+     "layer": 0,
+     "file": "clean/42_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: gb2_vl2_rr1_2.wav",
+     "gainDb": -0.26
+    },
+    {
+     "root": 42,
+     "layer": 1,
+     "file": "clean/42_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: gb2_vl3_rr1_2.wav",
+     "gainDb": 0.36
+    },
+    {
+     "root": 42,
+     "layer": 2,
+     "file": "clean/42_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: gb2_vl4_rr1_2.wav",
+     "gainDb": 0.75
+    },
+    {
+     "root": 44,
+     "layer": 0,
+     "file": "clean/44_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a2_vl2_rr1_2.wav",
+     "gainDb": -0.31
+    },
+    {
+     "root": 44,
+     "layer": 1,
+     "file": "clean/44_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a2_vl3_rr1_2.wav",
+     "gainDb": -0.22
+    },
+    {
+     "root": 44,
+     "layer": 2,
+     "file": "clean/44_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a2_vl4_rr1_2.wav",
+     "gainDb": 0.75
+    },
+    {
+     "root": 46,
+     "layer": 0,
+     "file": "clean/46_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a2_vl2_rr1_2.wav",
+     "gainDb": -0.33
+    },
+    {
+     "root": 46,
+     "layer": 1,
+     "file": "clean/46_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a2_vl3_rr1_2.wav",
+     "gainDb": -0.23
+    },
+    {
+     "root": 46,
+     "layer": 2,
+     "file": "clean/46_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a2_vl4_rr1_2.wav",
+     "gainDb": 0.75
+    },
+    {
+     "root": 48,
+     "layer": 0,
+     "file": "clean/48_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: c3_vl2_rr1_2.wav",
+     "gainDb": -0.25
+    },
+    {
+     "root": 48,
+     "layer": 1,
+     "file": "clean/48_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: c3_vl3_rr1_2.wav",
+     "gainDb": -0.06
+    },
+    {
+     "root": 48,
+     "layer": 2,
+     "file": "clean/48_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: c3_vl4_rr1_2.wav",
+     "gainDb": 0.75
+    },
+    {
+     "root": 50,
+     "layer": 0,
+     "file": "clean/50_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb3_vl2_rr1_2.wav",
+     "gainDb": -0.29
+    },
+    {
+     "root": 50,
+     "layer": 1,
+     "file": "clean/50_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb3_vl3_rr1_2.wav",
+     "gainDb": -0.28
+    },
+    {
+     "root": 50,
+     "layer": 2,
+     "file": "clean/50_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb3_vl4_rr1_2.wav",
+     "gainDb": 0.75
+    },
+    {
+     "root": 52,
+     "layer": 0,
+     "file": "clean/52_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb3_vl2_rr1_2.wav",
+     "gainDb": -0.27
+    },
+    {
+     "root": 52,
+     "layer": 1,
+     "file": "clean/52_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb3_vl3_rr1_2.wav",
+     "gainDb": -0.26
+    },
+    {
+     "root": 52,
+     "layer": 2,
+     "file": "clean/52_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb3_vl4_rr1_2.wav",
+     "gainDb": 0.75
+    },
+    {
+     "root": 54,
+     "layer": 0,
+     "file": "clean/54_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: gb3_vl2_rr1_2.wav",
+     "gainDb": -0.22
+    },
+    {
+     "root": 54,
+     "layer": 1,
+     "file": "clean/54_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: gb3_vl3_rr1_2.wav",
+     "gainDb": -0.19
+    },
+    {
+     "root": 54,
+     "layer": 2,
+     "file": "clean/54_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: gb3_vl4_rr1_2.wav",
+     "gainDb": 0.75
+    },
+    {
+     "root": 56,
+     "layer": 0,
+     "file": "clean/56_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a3_vl2_rr1_2.wav",
+     "gainDb": -0.44
+    },
+    {
+     "root": 56,
+     "layer": 1,
+     "file": "clean/56_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a3_vl3_rr1_2.wav",
+     "gainDb": -0.4
+    },
+    {
+     "root": 56,
+     "layer": 2,
+     "file": "clean/56_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a3_vl4_rr1_2.wav",
+     "gainDb": -0.15
+    },
+    {
+     "root": 58,
+     "layer": 0,
+     "file": "clean/58_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a3_vl2_rr1_2.wav",
+     "gainDb": -0.41
+    },
+    {
+     "root": 58,
+     "layer": 1,
+     "file": "clean/58_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a3_vl3_rr1_2.wav",
+     "gainDb": -0.37
+    },
+    {
+     "root": 58,
+     "layer": 2,
+     "file": "clean/58_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a3_vl4_rr1_2.wav",
+     "gainDb": -0.12
+    },
+    {
+     "root": 60,
+     "layer": 0,
+     "file": "clean/60_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: c4_vl2_rr1_2.wav",
+     "gainDb": -0.22
+    },
+    {
+     "root": 60,
+     "layer": 1,
+     "file": "clean/60_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: c4_vl3_rr1_2.wav",
+     "gainDb": -0.21
+    },
+    {
+     "root": 60,
+     "layer": 2,
+     "file": "clean/60_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: c4_vl4_rr1_2.wav",
+     "gainDb": 0.69
+    },
+    {
+     "root": 62,
+     "layer": 0,
+     "file": "clean/62_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb4_vl2_rr1_2.wav",
+     "gainDb": -0.1
+    },
+    {
+     "root": 62,
+     "layer": 1,
+     "file": "clean/62_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb4_vl3_rr1_2.wav",
+     "gainDb": -0.08
+    },
+    {
+     "root": 62,
+     "layer": 2,
+     "file": "clean/62_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb4_vl4_rr1_2.wav",
+     "gainDb": 0.75
+    },
+    {
+     "root": 64,
+     "layer": 0,
+     "file": "clean/64_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb4_vl2_rr1_2.wav",
+     "gainDb": -0.06
+    },
+    {
+     "root": 64,
+     "layer": 1,
+     "file": "clean/64_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb4_vl3_rr1_2.wav",
+     "gainDb": -0.04
+    },
+    {
+     "root": 64,
+     "layer": 2,
+     "file": "clean/64_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb4_vl4_rr1_2.wav",
+     "gainDb": 0.75
+    },
+    {
+     "root": 66,
+     "layer": 0,
+     "file": "clean/66_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: gb4_vl2_rr1_2.wav",
+     "gainDb": -0.2
+    },
+    {
+     "root": 66,
+     "layer": 1,
+     "file": "clean/66_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: gb4_vl3_rr1_2.wav",
+     "gainDb": 0.75
+    },
+    {
+     "root": 66,
+     "layer": 2,
+     "file": "clean/66_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: gb4_vl4_rr1_2.wav",
+     "gainDb": 0.75
+    },
+    {
+     "root": 68,
+     "layer": 0,
+     "file": "clean/68_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a4_vl2_rr1_2.wav",
+     "gainDb": -0.0
+    },
+    {
+     "root": 68,
+     "layer": 1,
+     "file": "clean/68_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a4_vl3_rr1_2.wav",
+     "gainDb": 0.75
+    },
+    {
+     "root": 68,
+     "layer": 2,
+     "file": "clean/68_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a4_vl4_rr1_2.wav",
+     "gainDb": 0.75
+    },
+    {
+     "root": 70,
+     "layer": 0,
+     "file": "clean/70_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a4_vl2_rr1_2.wav",
+     "gainDb": 0.03
+    },
+    {
+     "root": 70,
+     "layer": 1,
+     "file": "clean/70_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a4_vl3_rr1_2.wav",
+     "gainDb": 0.75
+    },
+    {
+     "root": 70,
+     "layer": 2,
+     "file": "clean/70_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a4_vl4_rr1_2.wav",
+     "gainDb": 0.75
+    },
+    {
+     "root": 72,
+     "layer": 0,
+     "file": "clean/72_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: c5_vl2_rr1_2.wav",
+     "gainDb": -0.28
+    },
+    {
+     "root": 72,
+     "layer": 1,
+     "file": "clean/72_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: c5_vl3_rr1_2.wav",
+     "gainDb": 0.0
+    },
+    {
+     "root": 72,
+     "layer": 2,
+     "file": "clean/72_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: c5_vl4_rr1_2.wav",
+     "gainDb": 0.75
+    },
+    {
+     "root": 74,
+     "layer": 0,
+     "file": "clean/74_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb5_vl2_rr1_2.wav",
+     "gainDb": -0.08
+    },
+    {
+     "root": 74,
+     "layer": 1,
+     "file": "clean/74_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb5_vl3_rr1_2.wav",
+     "gainDb": 0.75
+    },
+    {
+     "root": 74,
+     "layer": 2,
+     "file": "clean/74_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb5_vl4_rr1_2.wav",
+     "gainDb": 0.75
+    },
+    {
+     "root": 76,
+     "layer": 0,
+     "file": "clean/76_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb5_vl2_rr1_2.wav",
+     "gainDb": -0.03
+    },
+    {
+     "root": 76,
+     "layer": 1,
+     "file": "clean/76_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb5_vl3_rr1_2.wav",
+     "gainDb": 0.75
+    },
+    {
+     "root": 76,
+     "layer": 2,
+     "file": "clean/76_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb5_vl4_rr1_2.wav",
+     "gainDb": 0.75
+    },
+    {
+     "root": 78,
+     "layer": 0,
+     "file": "clean/78_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: gb5_vl2_rr1_2.wav",
+     "gainDb": -0.25
+    },
+    {
+     "root": 78,
+     "layer": 1,
+     "file": "clean/78_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: gb5_vl3_rr1_2.wav",
+     "gainDb": -0.07
+    },
+    {
+     "root": 78,
+     "layer": 2,
+     "file": "clean/78_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: gb5_vl4_rr1_2.wav",
+     "gainDb": 0.75
+    },
+    {
+     "root": 80,
+     "layer": 0,
+     "file": "clean/80_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a5_vl2_rr1_2.wav",
+     "gainDb": 0.02
+    },
+    {
+     "root": 80,
+     "layer": 1,
+     "file": "clean/80_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a5_vl3_rr1_2.wav",
+     "gainDb": 0.02
+    },
+    {
+     "root": 80,
+     "layer": 2,
+     "file": "clean/80_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a5_vl4_rr1_2.wav",
+     "gainDb": 0.75
+    },
+    {
+     "root": 82,
+     "layer": 0,
+     "file": "clean/82_0.flac",
+     "seconds": 3.982,
+     "source": "Karoryfer Shinyguitar CC0: a5_vl2_rr1_2.wav",
+     "gainDb": 0.04
+    },
+    {
+     "root": 82,
+     "layer": 1,
+     "file": "clean/82_1.flac",
+     "seconds": 3.982,
+     "source": "Karoryfer Shinyguitar CC0: a5_vl3_rr1_2.wav",
+     "gainDb": 0.04
+    },
+    {
+     "root": 82,
+     "layer": 2,
+     "file": "clean/82_2.flac",
+     "seconds": 3.982,
+     "source": "Karoryfer Shinyguitar CC0: a5_vl4_rr1_2.wav",
+     "gainDb": 0.75
+    },
+    {
+     "root": 84,
+     "layer": 0,
+     "file": "clean/84_0.flac",
+     "seconds": 3.984,
+     "source": "Karoryfer Shinyguitar CC0: c6_vl2_rr1_2.wav",
+     "gainDb": 0.09
+    },
+    {
+     "root": 84,
+     "layer": 1,
+     "file": "clean/84_1.flac",
+     "seconds": 3.984,
+     "source": "Karoryfer Shinyguitar CC0: c6_vl3_rr1_2.wav",
+     "gainDb": 0.08
+    },
+    {
+     "root": 84,
+     "layer": 2,
+     "file": "clean/84_2.flac",
+     "seconds": 3.984,
+     "source": "Karoryfer Shinyguitar CC0: c6_vl4_rr1_2.wav",
+     "gainDb": 0.1
+    }
+   ]
+  },
+  "crunch": {
+   "license": "CC0 1.0 (Karoryfer Shinyguitar DI + amp-sim)",
+   "samples": [
+    {
+     "root": 40,
+     "layer": 0,
+     "file": "crunch/40_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: e2_vl2_rr1_2.wav + amp-sim",
+     "gainDb": 0.06
+    },
+    {
+     "root": 40,
+     "layer": 1,
+     "file": "crunch/40_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: e2_vl3_rr1_2.wav + amp-sim",
+     "gainDb": 0.01
+    },
+    {
+     "root": 40,
+     "layer": 2,
+     "file": "crunch/40_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: e2_vl4_rr1_2.wav + amp-sim",
+     "gainDb": -0.24
+    },
+    {
+     "root": 42,
+     "layer": 0,
+     "file": "crunch/42_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: gb2_vl2_rr1_2.wav + amp-sim",
+     "gainDb": 0.01
+    },
+    {
+     "root": 42,
+     "layer": 1,
+     "file": "crunch/42_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: gb2_vl3_rr1_2.wav + amp-sim",
+     "gainDb": 0.05
+    },
+    {
+     "root": 42,
+     "layer": 2,
+     "file": "crunch/42_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: gb2_vl4_rr1_2.wav + amp-sim",
+     "gainDb": 0.06
+    },
+    {
+     "root": 44,
+     "layer": 0,
+     "file": "crunch/44_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a2_vl2_rr1_2.wav + amp-sim",
+     "gainDb": -0.04
+    },
+    {
+     "root": 44,
+     "layer": 1,
+     "file": "crunch/44_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a2_vl3_rr1_2.wav + amp-sim",
+     "gainDb": 0.03
+    },
+    {
+     "root": 44,
+     "layer": 2,
+     "file": "crunch/44_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a2_vl4_rr1_2.wav + amp-sim",
+     "gainDb": 0.13
+    },
+    {
+     "root": 46,
+     "layer": 0,
+     "file": "crunch/46_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a2_vl2_rr1_2.wav + amp-sim",
+     "gainDb": -0.08
+    },
+    {
+     "root": 46,
+     "layer": 1,
+     "file": "crunch/46_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a2_vl3_rr1_2.wav + amp-sim",
+     "gainDb": -0.0
+    },
+    {
+     "root": 46,
+     "layer": 2,
+     "file": "crunch/46_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a2_vl4_rr1_2.wav + amp-sim",
+     "gainDb": 0.14
+    },
+    {
+     "root": 48,
+     "layer": 0,
+     "file": "crunch/48_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: c3_vl2_rr1_2.wav + amp-sim",
+     "gainDb": -0.06
+    },
+    {
+     "root": 48,
+     "layer": 1,
+     "file": "crunch/48_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: c3_vl3_rr1_2.wav + amp-sim",
+     "gainDb": 0.1
+    },
+    {
+     "root": 48,
+     "layer": 2,
+     "file": "crunch/48_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: c3_vl4_rr1_2.wav + amp-sim",
+     "gainDb": 0.06
+    },
+    {
+     "root": 50,
+     "layer": 0,
+     "file": "crunch/50_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb3_vl2_rr1_2.wav + amp-sim",
+     "gainDb": -0.13
+    },
+    {
+     "root": 50,
+     "layer": 1,
+     "file": "crunch/50_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb3_vl3_rr1_2.wav + amp-sim",
+     "gainDb": -0.21
+    },
+    {
+     "root": 50,
+     "layer": 2,
+     "file": "crunch/50_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb3_vl4_rr1_2.wav + amp-sim",
+     "gainDb": -0.13
+    },
+    {
+     "root": 52,
+     "layer": 0,
+     "file": "crunch/52_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb3_vl2_rr1_2.wav + amp-sim",
+     "gainDb": -0.12
+    },
+    {
+     "root": 52,
+     "layer": 1,
+     "file": "crunch/52_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb3_vl3_rr1_2.wav + amp-sim",
+     "gainDb": -0.2
+    },
+    {
+     "root": 52,
+     "layer": 2,
+     "file": "crunch/52_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb3_vl4_rr1_2.wav + amp-sim",
+     "gainDb": -0.07
+    },
+    {
+     "root": 54,
+     "layer": 0,
+     "file": "crunch/54_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: gb3_vl2_rr1_2.wav + amp-sim",
+     "gainDb": -0.17
+    },
+    {
+     "root": 54,
+     "layer": 1,
+     "file": "crunch/54_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: gb3_vl3_rr1_2.wav + amp-sim",
+     "gainDb": -0.14
+    },
+    {
+     "root": 54,
+     "layer": 2,
+     "file": "crunch/54_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: gb3_vl4_rr1_2.wav + amp-sim",
+     "gainDb": -0.06
+    },
+    {
+     "root": 56,
+     "layer": 0,
+     "file": "crunch/56_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a3_vl2_rr1_2.wav + amp-sim",
+     "gainDb": -0.65
+    },
+    {
+     "root": 56,
+     "layer": 1,
+     "file": "crunch/56_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a3_vl3_rr1_2.wav + amp-sim",
+     "gainDb": -0.56
+    },
+    {
+     "root": 56,
+     "layer": 2,
+     "file": "crunch/56_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a3_vl4_rr1_2.wav + amp-sim",
+     "gainDb": -0.33
+    },
+    {
+     "root": 58,
+     "layer": 0,
+     "file": "crunch/58_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a3_vl2_rr1_2.wav + amp-sim",
+     "gainDb": -0.6
+    },
+    {
+     "root": 58,
+     "layer": 1,
+     "file": "crunch/58_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a3_vl3_rr1_2.wav + amp-sim",
+     "gainDb": -0.52
+    },
+    {
+     "root": 58,
+     "layer": 2,
+     "file": "crunch/58_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a3_vl4_rr1_2.wav + amp-sim",
+     "gainDb": -0.29
+    },
+    {
+     "root": 60,
+     "layer": 0,
+     "file": "crunch/60_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: c4_vl2_rr1_2.wav + amp-sim",
+     "gainDb": -0.17
+    },
+    {
+     "root": 60,
+     "layer": 1,
+     "file": "crunch/60_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: c4_vl3_rr1_2.wav + amp-sim",
+     "gainDb": -0.17
+    },
+    {
+     "root": 60,
+     "layer": 2,
+     "file": "crunch/60_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: c4_vl4_rr1_2.wav + amp-sim",
+     "gainDb": -0.07
+    },
+    {
+     "root": 62,
+     "layer": 0,
+     "file": "crunch/62_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb4_vl2_rr1_2.wav + amp-sim",
+     "gainDb": -0.0
+    },
+    {
+     "root": 62,
+     "layer": 1,
+     "file": "crunch/62_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb4_vl3_rr1_2.wav + amp-sim",
+     "gainDb": -0.02
+    },
+    {
+     "root": 62,
+     "layer": 2,
+     "file": "crunch/62_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb4_vl4_rr1_2.wav + amp-sim",
+     "gainDb": 0.0
+    },
+    {
+     "root": 64,
+     "layer": 0,
+     "file": "crunch/64_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb4_vl2_rr1_2.wav + amp-sim",
+     "gainDb": 0.05
+    },
+    {
+     "root": 64,
+     "layer": 1,
+     "file": "crunch/64_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb4_vl3_rr1_2.wav + amp-sim",
+     "gainDb": 0.03
+    },
+    {
+     "root": 64,
+     "layer": 2,
+     "file": "crunch/64_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb4_vl4_rr1_2.wav + amp-sim",
+     "gainDb": 0.04
+    },
+    {
+     "root": 66,
+     "layer": 0,
+     "file": "crunch/66_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: gb4_vl2_rr1_2.wav + amp-sim",
+     "gainDb": -0.12
+    },
+    {
+     "root": 66,
+     "layer": 1,
+     "file": "crunch/66_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: gb4_vl3_rr1_2.wav + amp-sim",
+     "gainDb": -0.13
+    },
+    {
+     "root": 66,
+     "layer": 2,
+     "file": "crunch/66_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: gb4_vl4_rr1_2.wav + amp-sim",
+     "gainDb": -0.13
+    },
+    {
+     "root": 68,
+     "layer": 0,
+     "file": "crunch/68_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a4_vl2_rr1_2.wav + amp-sim",
+     "gainDb": 0.09
+    },
+    {
+     "root": 68,
+     "layer": 1,
+     "file": "crunch/68_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a4_vl3_rr1_2.wav + amp-sim",
+     "gainDb": 0.19
+    },
+    {
+     "root": 68,
+     "layer": 2,
+     "file": "crunch/68_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a4_vl4_rr1_2.wav + amp-sim",
+     "gainDb": 0.03
+    },
+    {
+     "root": 70,
+     "layer": 0,
+     "file": "crunch/70_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a4_vl2_rr1_2.wav + amp-sim",
+     "gainDb": 0.14
+    },
+    {
+     "root": 70,
+     "layer": 1,
+     "file": "crunch/70_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a4_vl3_rr1_2.wav + amp-sim",
+     "gainDb": 0.21
+    },
+    {
+     "root": 70,
+     "layer": 2,
+     "file": "crunch/70_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a4_vl4_rr1_2.wav + amp-sim",
+     "gainDb": 0.07
+    },
+    {
+     "root": 72,
+     "layer": 0,
+     "file": "crunch/72_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: c5_vl2_rr1_2.wav + amp-sim",
+     "gainDb": -0.23
+    },
+    {
+     "root": 72,
+     "layer": 1,
+     "file": "crunch/72_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: c5_vl3_rr1_2.wav + amp-sim",
+     "gainDb": -0.24
+    },
+    {
+     "root": 72,
+     "layer": 2,
+     "file": "crunch/72_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: c5_vl4_rr1_2.wav + amp-sim",
+     "gainDb": -0.04
+    },
+    {
+     "root": 74,
+     "layer": 0,
+     "file": "crunch/74_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb5_vl2_rr1_2.wav + amp-sim",
+     "gainDb": 0.03
+    },
+    {
+     "root": 74,
+     "layer": 1,
+     "file": "crunch/74_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb5_vl3_rr1_2.wav + amp-sim",
+     "gainDb": 0.0
+    },
+    {
+     "root": 74,
+     "layer": 2,
+     "file": "crunch/74_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb5_vl4_rr1_2.wav + amp-sim",
+     "gainDb": 0.2
+    },
+    {
+     "root": 76,
+     "layer": 0,
+     "file": "crunch/76_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb5_vl2_rr1_2.wav + amp-sim",
+     "gainDb": 0.08
+    },
+    {
+     "root": 76,
+     "layer": 1,
+     "file": "crunch/76_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb5_vl3_rr1_2.wav + amp-sim",
+     "gainDb": 0.05
+    },
+    {
+     "root": 76,
+     "layer": 2,
+     "file": "crunch/76_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb5_vl4_rr1_2.wav + amp-sim",
+     "gainDb": 0.24
+    },
+    {
+     "root": 78,
+     "layer": 0,
+     "file": "crunch/78_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: gb5_vl2_rr1_2.wav + amp-sim",
+     "gainDb": -0.24
+    },
+    {
+     "root": 78,
+     "layer": 1,
+     "file": "crunch/78_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: gb5_vl3_rr1_2.wav + amp-sim",
+     "gainDb": -0.11
+    },
+    {
+     "root": 78,
+     "layer": 2,
+     "file": "crunch/78_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: gb5_vl4_rr1_2.wav + amp-sim",
+     "gainDb": -0.37
+    },
+    {
+     "root": 80,
+     "layer": 0,
+     "file": "crunch/80_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a5_vl2_rr1_2.wav + amp-sim",
+     "gainDb": 0.12
+    },
+    {
+     "root": 80,
+     "layer": 1,
+     "file": "crunch/80_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a5_vl3_rr1_2.wav + amp-sim",
+     "gainDb": 0.09
+    },
+    {
+     "root": 80,
+     "layer": 2,
+     "file": "crunch/80_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a5_vl4_rr1_2.wav + amp-sim",
+     "gainDb": 0.07
+    },
+    {
+     "root": 82,
+     "layer": 0,
+     "file": "crunch/82_0.flac",
+     "seconds": 3.982,
+     "source": "Karoryfer Shinyguitar CC0: a5_vl2_rr1_2.wav + amp-sim",
+     "gainDb": 0.15
+    },
+    {
+     "root": 82,
+     "layer": 1,
+     "file": "crunch/82_1.flac",
+     "seconds": 3.982,
+     "source": "Karoryfer Shinyguitar CC0: a5_vl3_rr1_2.wav + amp-sim",
+     "gainDb": 0.14
+    },
+    {
+     "root": 82,
+     "layer": 2,
+     "file": "crunch/82_2.flac",
+     "seconds": 3.982,
+     "source": "Karoryfer Shinyguitar CC0: a5_vl4_rr1_2.wav + amp-sim",
+     "gainDb": 0.12
+    },
+    {
+     "root": 84,
+     "layer": 0,
+     "file": "crunch/84_0.flac",
+     "seconds": 3.984,
+     "source": "Karoryfer Shinyguitar CC0: c6_vl2_rr1_2.wav + amp-sim",
+     "gainDb": 0.26
+    },
+    {
+     "root": 84,
+     "layer": 1,
+     "file": "crunch/84_1.flac",
+     "seconds": 3.984,
+     "source": "Karoryfer Shinyguitar CC0: c6_vl3_rr1_2.wav + amp-sim",
+     "gainDb": 0.24
+    },
+    {
+     "root": 84,
+     "layer": 2,
+     "file": "crunch/84_2.flac",
+     "seconds": 3.984,
+     "source": "Karoryfer Shinyguitar CC0: c6_vl4_rr1_2.wav + amp-sim",
+     "gainDb": 0.22
+    }
+   ]
+  },
+  "drums": {
+   "license": "CC BY 4.0 (MuldjordKit, Lars Muldjord / DrumGizmo.org); extra percussion MIT (MuseScore_General)",
+   "samples": [
+    {
+     "root": 35,
+     "layer": 0,
+     "file": "drums/35_0.flac",
+     "seconds": 1.0,
+     "source": "MuldjordKit CC BY 4.0 key49 vel35",
+     "gainDb": 0.0
+    },
+    {
+     "root": 35,
+     "layer": 1,
+     "file": "drums/35_1.flac",
+     "seconds": 1.0,
+     "source": "MuldjordKit CC BY 4.0 key49 vel75",
+     "gainDb": 0.0
+    },
+    {
+     "root": 35,
+     "layer": 2,
+     "file": "drums/35_2.flac",
+     "seconds": 1.0,
+     "source": "MuldjordKit CC BY 4.0 key49 vel118",
+     "gainDb": 0.0
+    },
+    {
+     "root": 36,
+     "layer": 0,
+     "file": "drums/36_0.flac",
+     "seconds": 1.0,
+     "source": "MuldjordKit CC BY 4.0 key48 vel35",
+     "gainDb": 0.0
+    },
+    {
+     "root": 36,
+     "layer": 1,
+     "file": "drums/36_1.flac",
+     "seconds": 1.0,
+     "source": "MuldjordKit CC BY 4.0 key48 vel75",
+     "gainDb": 0.0
+    },
+    {
+     "root": 36,
+     "layer": 2,
+     "file": "drums/36_2.flac",
+     "seconds": 1.0,
+     "source": "MuldjordKit CC BY 4.0 key48 vel118",
+     "gainDb": 0.0
+    },
+    {
+     "root": 37,
+     "layer": 0,
+     "file": "drums/37_0.flac",
+     "seconds": 0.4,
+     "source": "MuldjordKit CC BY 4.0 key65 vel35",
+     "gainDb": 0.0
+    },
+    {
+     "root": 37,
+     "layer": 1,
+     "file": "drums/37_1.flac",
+     "seconds": 0.4,
+     "source": "MuldjordKit CC BY 4.0 key65 vel75",
+     "gainDb": 0.0
+    },
+    {
+     "root": 37,
+     "layer": 2,
+     "file": "drums/37_2.flac",
+     "seconds": 0.4,
+     "source": "MuldjordKit CC BY 4.0 key65 vel118",
+     "gainDb": 0.0
+    },
+    {
+     "root": 38,
+     "layer": 0,
+     "file": "drums/38_0.flac",
+     "seconds": 0.8,
+     "source": "MuldjordKit CC BY 4.0 key50 vel35",
+     "gainDb": 0.0
+    },
+    {
+     "root": 38,
+     "layer": 1,
+     "file": "drums/38_1.flac",
+     "seconds": 0.8,
+     "source": "MuldjordKit CC BY 4.0 key50 vel75",
+     "gainDb": 0.0
+    },
+    {
+     "root": 38,
+     "layer": 2,
+     "file": "drums/38_2.flac",
+     "seconds": 0.8,
+     "source": "MuldjordKit CC BY 4.0 key50 vel118",
+     "gainDb": 0.0
+    },
+    {
+     "root": 39,
+     "layer": 0,
+     "file": "drums/39_0.flac",
+     "seconds": 0.383,
+     "source": "MuseScore_General MIT Standard kit: Clap",
+     "gainDb": 0.0
+    },
+    {
+     "root": 39,
+     "layer": 1,
+     "file": "drums/39_1.flac",
+     "seconds": 0.383,
+     "source": "MuseScore_General MIT Standard kit: Clap",
+     "gainDb": 0.0
+    },
+    {
+     "root": 39,
+     "layer": 2,
+     "file": "drums/39_2.flac",
+     "seconds": 0.383,
+     "source": "MuseScore_General MIT Standard kit: Clap",
+     "gainDb": 0.0
+    },
+    {
+     "root": 40,
+     "layer": 0,
+     "file": "drums/40_0.flac",
+     "seconds": 0.8,
+     "source": "MuldjordKit CC BY 4.0 key51 vel35",
+     "gainDb": 0.0
+    },
+    {
+     "root": 40,
+     "layer": 1,
+     "file": "drums/40_1.flac",
+     "seconds": 0.8,
+     "source": "MuldjordKit CC BY 4.0 key51 vel75",
+     "gainDb": 0.0
+    },
+    {
+     "root": 40,
+     "layer": 2,
+     "file": "drums/40_2.flac",
+     "seconds": 0.8,
+     "source": "MuldjordKit CC BY 4.0 key51 vel118",
+     "gainDb": 0.0
+    },
+    {
+     "root": 41,
+     "layer": 0,
+     "file": "drums/41_0.flac",
+     "seconds": 1.1,
+     "source": "MuldjordKit CC BY 4.0 key64 vel35",
+     "gainDb": 0.0
+    },
+    {
+     "root": 41,
+     "layer": 1,
+     "file": "drums/41_1.flac",
+     "seconds": 1.1,
+     "source": "MuldjordKit CC BY 4.0 key64 vel75",
+     "gainDb": 0.0
+    },
+    {
+     "root": 41,
+     "layer": 2,
+     "file": "drums/41_2.flac",
+     "seconds": 1.1,
+     "source": "MuldjordKit CC BY 4.0 key64 vel118",
+     "gainDb": 0.0
+    },
+    {
+     "root": 42,
+     "layer": 0,
+     "file": "drums/42_0.flac",
+     "seconds": 0.4,
+     "source": "MuldjordKit CC BY 4.0 key52 vel35",
+     "gainDb": 0.0
+    },
+    {
+     "root": 42,
+     "layer": 1,
+     "file": "drums/42_1.flac",
+     "seconds": 0.4,
+     "source": "MuldjordKit CC BY 4.0 key52 vel75",
+     "gainDb": 0.0
+    },
+    {
+     "root": 42,
+     "layer": 2,
+     "file": "drums/42_2.flac",
+     "seconds": 0.4,
+     "source": "MuldjordKit CC BY 4.0 key52 vel118",
+     "gainDb": 0.0
+    },
+    {
+     "root": 43,
+     "layer": 0,
+     "file": "drums/43_0.flac",
+     "seconds": 1.1,
+     "source": "MuldjordKit CC BY 4.0 key64 vel35",
+     "gainDb": 0.0
+    },
+    {
+     "root": 43,
+     "layer": 1,
+     "file": "drums/43_1.flac",
+     "seconds": 1.1,
+     "source": "MuldjordKit CC BY 4.0 key64 vel75",
+     "gainDb": 0.0
+    },
+    {
+     "root": 43,
+     "layer": 2,
+     "file": "drums/43_2.flac",
+     "seconds": 1.1,
+     "source": "MuldjordKit CC BY 4.0 key64 vel118",
+     "gainDb": 0.0
+    },
+    {
+     "root": 44,
+     "layer": 0,
+     "file": "drums/44_0.flac",
+     "seconds": 0.2,
+     "source": "MuldjordKit CC BY 4.0 key52 vel35",
+     "gainDb": 0.0
+    },
+    {
+     "root": 44,
+     "layer": 1,
+     "file": "drums/44_1.flac",
+     "seconds": 0.2,
+     "source": "MuldjordKit CC BY 4.0 key52 vel75",
+     "gainDb": 0.0
+    },
+    {
+     "root": 44,
+     "layer": 2,
+     "file": "drums/44_2.flac",
+     "seconds": 0.2,
+     "source": "MuldjordKit CC BY 4.0 key52 vel118",
+     "gainDb": 0.0
+    },
+    {
+     "root": 45,
+     "layer": 0,
+     "file": "drums/45_0.flac",
+     "seconds": 1.0,
+     "source": "MuldjordKit CC BY 4.0 key63 vel35",
+     "gainDb": 0.0
+    },
+    {
+     "root": 45,
+     "layer": 1,
+     "file": "drums/45_1.flac",
+     "seconds": 1.0,
+     "source": "MuldjordKit CC BY 4.0 key63 vel75",
+     "gainDb": 0.0
+    },
+    {
+     "root": 45,
+     "layer": 2,
+     "file": "drums/45_2.flac",
+     "seconds": 1.0,
+     "source": "MuldjordKit CC BY 4.0 key63 vel118",
+     "gainDb": 0.0
+    },
+    {
+     "root": 46,
+     "layer": 0,
+     "file": "drums/46_0.flac",
+     "seconds": 1.523,
+     "source": "MuldjordKit CC BY 4.0 key53 vel35",
+     "gainDb": 0.0
+    },
+    {
+     "root": 46,
+     "layer": 1,
+     "file": "drums/46_1.flac",
+     "seconds": 1.6,
+     "source": "MuldjordKit CC BY 4.0 key53 vel75",
+     "gainDb": 0.0
+    },
+    {
+     "root": 46,
+     "layer": 2,
+     "file": "drums/46_2.flac",
+     "seconds": 1.597,
+     "source": "MuldjordKit CC BY 4.0 key53 vel118",
+     "gainDb": 0.0
+    },
+    {
+     "root": 47,
+     "layer": 0,
+     "file": "drums/47_0.flac",
+     "seconds": 1.0,
+     "source": "MuldjordKit CC BY 4.0 key62 vel35",
+     "gainDb": 0.0
+    },
+    {
+     "root": 47,
+     "layer": 1,
+     "file": "drums/47_1.flac",
+     "seconds": 1.0,
+     "source": "MuldjordKit CC BY 4.0 key62 vel75",
+     "gainDb": 0.0
+    },
+    {
+     "root": 47,
+     "layer": 2,
+     "file": "drums/47_2.flac",
+     "seconds": 1.0,
+     "source": "MuldjordKit CC BY 4.0 key62 vel118",
+     "gainDb": 0.0
+    },
+    {
+     "root": 48,
+     "layer": 0,
+     "file": "drums/48_0.flac",
+     "seconds": 0.9,
+     "source": "MuldjordKit CC BY 4.0 key61 vel35",
+     "gainDb": 0.0
+    },
+    {
+     "root": 48,
+     "layer": 1,
+     "file": "drums/48_1.flac",
+     "seconds": 0.9,
+     "source": "MuldjordKit CC BY 4.0 key61 vel75",
+     "gainDb": 0.0
+    },
+    {
+     "root": 48,
+     "layer": 2,
+     "file": "drums/48_2.flac",
+     "seconds": 0.9,
+     "source": "MuldjordKit CC BY 4.0 key61 vel118",
+     "gainDb": 0.0
+    },
+    {
+     "root": 49,
+     "layer": 0,
+     "file": "drums/49_0.flac",
+     "seconds": 3.5,
+     "source": "MuldjordKit CC BY 4.0 key58 vel35",
+     "gainDb": 0.0
+    },
+    {
+     "root": 49,
+     "layer": 1,
+     "file": "drums/49_1.flac",
+     "seconds": 3.5,
+     "source": "MuldjordKit CC BY 4.0 key58 vel75",
+     "gainDb": 0.0
+    },
+    {
+     "root": 49,
+     "layer": 2,
+     "file": "drums/49_2.flac",
+     "seconds": 3.5,
+     "source": "MuldjordKit CC BY 4.0 key58 vel118",
+     "gainDb": 0.0
+    },
+    {
+     "root": 50,
+     "layer": 0,
+     "file": "drums/50_0.flac",
+     "seconds": 0.9,
+     "source": "MuldjordKit CC BY 4.0 key61 vel35",
+     "gainDb": 0.0
+    },
+    {
+     "root": 50,
+     "layer": 1,
+     "file": "drums/50_1.flac",
+     "seconds": 0.9,
+     "source": "MuldjordKit CC BY 4.0 key61 vel75",
+     "gainDb": 0.0
+    },
+    {
+     "root": 50,
+     "layer": 2,
+     "file": "drums/50_2.flac",
+     "seconds": 0.9,
+     "source": "MuldjordKit CC BY 4.0 key61 vel118",
+     "gainDb": 0.0
+    },
+    {
+     "root": 51,
+     "layer": 0,
+     "file": "drums/51_0.flac",
+     "seconds": 2.5,
+     "source": "MuldjordKit CC BY 4.0 key54 vel35",
+     "gainDb": 0.0
+    },
+    {
+     "root": 51,
+     "layer": 1,
+     "file": "drums/51_1.flac",
+     "seconds": 2.5,
+     "source": "MuldjordKit CC BY 4.0 key54 vel75",
+     "gainDb": 0.0
+    },
+    {
+     "root": 51,
+     "layer": 2,
+     "file": "drums/51_2.flac",
+     "seconds": 2.5,
+     "source": "MuldjordKit CC BY 4.0 key54 vel118",
+     "gainDb": 0.0
+    },
+    {
+     "root": 52,
+     "layer": 0,
+     "file": "drums/52_0.flac",
+     "seconds": 3.0,
+     "source": "MuldjordKit CC BY 4.0 key60 vel35",
+     "gainDb": 0.0
+    },
+    {
+     "root": 52,
+     "layer": 1,
+     "file": "drums/52_1.flac",
+     "seconds": 3.0,
+     "source": "MuldjordKit CC BY 4.0 key60 vel75",
+     "gainDb": 0.0
+    },
+    {
+     "root": 52,
+     "layer": 2,
+     "file": "drums/52_2.flac",
+     "seconds": 3.0,
+     "source": "MuldjordKit CC BY 4.0 key60 vel118",
+     "gainDb": 0.0
+    },
+    {
+     "root": 53,
+     "layer": 0,
+     "file": "drums/53_0.flac",
+     "seconds": 2.0,
+     "source": "MuldjordKit CC BY 4.0 key56 vel35",
+     "gainDb": 0.0
+    },
+    {
+     "root": 53,
+     "layer": 1,
+     "file": "drums/53_1.flac",
+     "seconds": 2.0,
+     "source": "MuldjordKit CC BY 4.0 key56 vel75",
+     "gainDb": 0.0
+    },
+    {
+     "root": 53,
+     "layer": 2,
+     "file": "drums/53_2.flac",
+     "seconds": 2.0,
+     "source": "MuldjordKit CC BY 4.0 key56 vel118",
+     "gainDb": 0.0
+    },
+    {
+     "root": 54,
+     "layer": 0,
+     "file": "drums/54_0.flac",
+     "seconds": 0.514,
+     "source": "MuseScore_General MIT Standard kit: Tambourine",
+     "gainDb": 0.0
+    },
+    {
+     "root": 54,
+     "layer": 1,
+     "file": "drums/54_1.flac",
+     "seconds": 0.514,
+     "source": "MuseScore_General MIT Standard kit: Tambourine",
+     "gainDb": 0.0
+    },
+    {
+     "root": 54,
+     "layer": 2,
+     "file": "drums/54_2.flac",
+     "seconds": 0.514,
+     "source": "MuseScore_General MIT Standard kit: Tambourine",
+     "gainDb": 0.0
+    },
+    {
+     "root": 55,
+     "layer": 0,
+     "file": "drums/55_0.flac",
+     "seconds": 1.6,
+     "source": "MuldjordKit CC BY 4.0 key58 vel35",
+     "gainDb": 0.0
+    },
+    {
+     "root": 55,
+     "layer": 1,
+     "file": "drums/55_1.flac",
+     "seconds": 1.6,
+     "source": "MuldjordKit CC BY 4.0 key58 vel75",
+     "gainDb": 0.0
+    },
+    {
+     "root": 55,
+     "layer": 2,
+     "file": "drums/55_2.flac",
+     "seconds": 1.6,
+     "source": "MuldjordKit CC BY 4.0 key58 vel118",
+     "gainDb": 0.0
+    },
+    {
+     "root": 56,
+     "layer": 0,
+     "file": "drums/56_0.flac",
+     "seconds": 0.385,
+     "source": "MuseScore_General MIT Standard kit: Cow Bell",
+     "gainDb": 0.0
+    },
+    {
+     "root": 56,
+     "layer": 1,
+     "file": "drums/56_1.flac",
+     "seconds": 0.385,
+     "source": "MuseScore_General MIT Standard kit: Cow Bell",
+     "gainDb": 0.0
+    },
+    {
+     "root": 56,
+     "layer": 2,
+     "file": "drums/56_2.flac",
+     "seconds": 0.385,
+     "source": "MuseScore_General MIT Standard kit: Cow Bell",
+     "gainDb": 0.0
+    },
+    {
+     "root": 57,
+     "layer": 0,
+     "file": "drums/57_0.flac",
+     "seconds": 3.5,
+     "source": "MuldjordKit CC BY 4.0 key59 vel35",
+     "gainDb": 0.0
+    },
+    {
+     "root": 57,
+     "layer": 1,
+     "file": "drums/57_1.flac",
+     "seconds": 3.5,
+     "source": "MuldjordKit CC BY 4.0 key59 vel75",
+     "gainDb": 0.0
+    },
+    {
+     "root": 57,
+     "layer": 2,
+     "file": "drums/57_2.flac",
+     "seconds": 3.5,
+     "source": "MuldjordKit CC BY 4.0 key59 vel118",
+     "gainDb": 0.0
+    },
+    {
+     "root": 58,
+     "layer": 0,
+     "file": "drums/58_0.flac",
+     "seconds": 1.4,
+     "source": "MuseScore_General MIT Standard kit: Vibra Slap",
+     "gainDb": 0.0
+    },
+    {
+     "root": 58,
+     "layer": 1,
+     "file": "drums/58_1.flac",
+     "seconds": 1.4,
+     "source": "MuseScore_General MIT Standard kit: Vibra Slap",
+     "gainDb": 0.0
+    },
+    {
+     "root": 58,
+     "layer": 2,
+     "file": "drums/58_2.flac",
+     "seconds": 1.4,
+     "source": "MuseScore_General MIT Standard kit: Vibra Slap",
+     "gainDb": 0.0
+    },
+    {
+     "root": 59,
+     "layer": 0,
+     "file": "drums/59_0.flac",
+     "seconds": 2.5,
+     "source": "MuldjordKit CC BY 4.0 key55 vel35",
+     "gainDb": 0.0
+    },
+    {
+     "root": 59,
+     "layer": 1,
+     "file": "drums/59_1.flac",
+     "seconds": 2.5,
+     "source": "MuldjordKit CC BY 4.0 key55 vel75",
+     "gainDb": 0.0
+    },
+    {
+     "root": 59,
+     "layer": 2,
+     "file": "drums/59_2.flac",
+     "seconds": 2.5,
+     "source": "MuldjordKit CC BY 4.0 key55 vel118",
+     "gainDb": 0.0
+    },
+    {
+     "root": 60,
+     "layer": 0,
+     "file": "drums/60_0.flac",
+     "seconds": 0.315,
+     "source": "MuseScore_General MIT Standard kit: Bongo Rim",
+     "gainDb": 0.0
+    },
+    {
+     "root": 60,
+     "layer": 1,
+     "file": "drums/60_1.flac",
+     "seconds": 0.315,
+     "source": "MuseScore_General MIT Standard kit: Bongo Rim",
+     "gainDb": 0.0
+    },
+    {
+     "root": 60,
+     "layer": 2,
+     "file": "drums/60_2.flac",
+     "seconds": 0.315,
+     "source": "MuseScore_General MIT Standard kit: Bongo Rim",
+     "gainDb": 0.0
+    },
+    {
+     "root": 61,
+     "layer": 0,
+     "file": "drums/61_0.flac",
+     "seconds": 0.389,
+     "source": "MuseScore_General MIT Standard kit: Low Bongo",
+     "gainDb": 0.0
+    },
+    {
+     "root": 61,
+     "layer": 1,
+     "file": "drums/61_1.flac",
+     "seconds": 0.389,
+     "source": "MuseScore_General MIT Standard kit: Low Bongo",
+     "gainDb": 0.0
+    },
+    {
+     "root": 61,
+     "layer": 2,
+     "file": "drums/61_2.flac",
+     "seconds": 0.389,
+     "source": "MuseScore_General MIT Standard kit: Low Bongo",
+     "gainDb": 0.0
+    },
+    {
+     "root": 62,
+     "layer": 0,
+     "file": "drums/62_0.flac",
+     "seconds": 0.27,
+     "source": "MuseScore_General MIT Standard kit: Closed Slap",
+     "gainDb": 0.0
+    },
+    {
+     "root": 62,
+     "layer": 1,
+     "file": "drums/62_1.flac",
+     "seconds": 0.27,
+     "source": "MuseScore_General MIT Standard kit: Closed Slap",
+     "gainDb": 0.0
+    },
+    {
+     "root": 62,
+     "layer": 2,
+     "file": "drums/62_2.flac",
+     "seconds": 0.27,
+     "source": "MuseScore_General MIT Standard kit: Closed Slap",
+     "gainDb": 0.0
+    },
+    {
+     "root": 63,
+     "layer": 0,
+     "file": "drums/63_0.flac",
+     "seconds": 0.709,
+     "source": "MuseScore_General MIT Standard kit: High Conga",
+     "gainDb": 0.0
+    },
+    {
+     "root": 63,
+     "layer": 1,
+     "file": "drums/63_1.flac",
+     "seconds": 0.709,
+     "source": "MuseScore_General MIT Standard kit: High Conga",
+     "gainDb": 0.0
+    },
+    {
+     "root": 63,
+     "layer": 2,
+     "file": "drums/63_2.flac",
+     "seconds": 0.709,
+     "source": "MuseScore_General MIT Standard kit: High Conga",
+     "gainDb": 0.0
+    },
+    {
+     "root": 64,
+     "layer": 0,
+     "file": "drums/64_0.flac",
+     "seconds": 0.639,
+     "source": "MuseScore_General MIT Standard kit: Low Tumba",
+     "gainDb": 0.0
+    },
+    {
+     "root": 64,
+     "layer": 1,
+     "file": "drums/64_1.flac",
+     "seconds": 0.639,
+     "source": "MuseScore_General MIT Standard kit: Low Tumba",
+     "gainDb": 0.0
+    },
+    {
+     "root": 64,
+     "layer": 2,
+     "file": "drums/64_2.flac",
+     "seconds": 0.639,
+     "source": "MuseScore_General MIT Standard kit: Low Tumba",
+     "gainDb": 0.0
+    },
+    {
+     "root": 65,
+     "layer": 0,
+     "file": "drums/65_0.flac",
+     "seconds": 1.4,
+     "source": "MuseScore_General MIT Standard kit: High Timbale",
+     "gainDb": 0.0
+    },
+    {
+     "root": 65,
+     "layer": 1,
+     "file": "drums/65_1.flac",
+     "seconds": 1.4,
+     "source": "MuseScore_General MIT Standard kit: High Timbale",
+     "gainDb": 0.0
+    },
+    {
+     "root": 65,
+     "layer": 2,
+     "file": "drums/65_2.flac",
+     "seconds": 1.4,
+     "source": "MuseScore_General MIT Standard kit: High Timbale",
+     "gainDb": 0.0
+    },
+    {
+     "root": 66,
+     "layer": 0,
+     "file": "drums/66_0.flac",
+     "seconds": 1.4,
+     "source": "MuseScore_General MIT Standard kit: Low Timbale",
+     "gainDb": 0.0
+    },
+    {
+     "root": 66,
+     "layer": 1,
+     "file": "drums/66_1.flac",
+     "seconds": 1.4,
+     "source": "MuseScore_General MIT Standard kit: Low Timbale",
+     "gainDb": 0.0
+    },
+    {
+     "root": 66,
+     "layer": 2,
+     "file": "drums/66_2.flac",
+     "seconds": 1.4,
+     "source": "MuseScore_General MIT Standard kit: Low Timbale",
+     "gainDb": 0.0
+    },
+    {
+     "root": 67,
+     "layer": 0,
+     "file": "drums/67_0.flac",
+     "seconds": 0.281,
+     "source": "MuseScore_General MIT Standard kit: High Agogo",
+     "gainDb": 0.0
+    },
+    {
+     "root": 67,
+     "layer": 1,
+     "file": "drums/67_1.flac",
+     "seconds": 0.281,
+     "source": "MuseScore_General MIT Standard kit: High Agogo",
+     "gainDb": 0.0
+    },
+    {
+     "root": 67,
+     "layer": 2,
+     "file": "drums/67_2.flac",
+     "seconds": 0.281,
+     "source": "MuseScore_General MIT Standard kit: High Agogo",
+     "gainDb": 0.0
+    },
+    {
+     "root": 68,
+     "layer": 0,
+     "file": "drums/68_0.flac",
+     "seconds": 0.404,
+     "source": "MuseScore_General MIT Standard kit: Low Agogo",
+     "gainDb": 0.0
+    },
+    {
+     "root": 68,
+     "layer": 1,
+     "file": "drums/68_1.flac",
+     "seconds": 0.404,
+     "source": "MuseScore_General MIT Standard kit: Low Agogo",
+     "gainDb": 0.0
+    },
+    {
+     "root": 68,
+     "layer": 2,
+     "file": "drums/68_2.flac",
+     "seconds": 0.404,
+     "source": "MuseScore_General MIT Standard kit: Low Agogo",
+     "gainDb": 0.0
+    },
+    {
+     "root": 69,
+     "layer": 0,
+     "file": "drums/69_0.flac",
+     "seconds": 0.172,
+     "source": "MuseScore_General MIT Standard kit: Cabasa",
+     "gainDb": 0.0
+    },
+    {
+     "root": 69,
+     "layer": 1,
+     "file": "drums/69_1.flac",
+     "seconds": 0.172,
+     "source": "MuseScore_General MIT Standard kit: Cabasa",
+     "gainDb": 0.0
+    },
+    {
+     "root": 69,
+     "layer": 2,
+     "file": "drums/69_2.flac",
+     "seconds": 0.172,
+     "source": "MuseScore_General MIT Standard kit: Cabasa",
+     "gainDb": 0.0
+    },
+    {
+     "root": 70,
+     "layer": 0,
+     "file": "drums/70_0.flac",
+     "seconds": 0.101,
+     "source": "MuseScore_General MIT Standard kit: Maracas",
+     "gainDb": 0.0
+    },
+    {
+     "root": 70,
+     "layer": 1,
+     "file": "drums/70_1.flac",
+     "seconds": 0.101,
+     "source": "MuseScore_General MIT Standard kit: Maracas",
+     "gainDb": 0.0
+    },
+    {
+     "root": 70,
+     "layer": 2,
+     "file": "drums/70_2.flac",
+     "seconds": 0.101,
+     "source": "MuseScore_General MIT Standard kit: Maracas",
+     "gainDb": 0.0
+    },
+    {
+     "root": 71,
+     "layer": 0,
+     "file": "drums/71_0.flac",
+     "seconds": 0.189,
+     "source": "MuseScore_General MIT Standard kit: Short Whistle",
+     "gainDb": 0.0
+    },
+    {
+     "root": 71,
+     "layer": 1,
+     "file": "drums/71_1.flac",
+     "seconds": 0.189,
+     "source": "MuseScore_General MIT Standard kit: Short Whistle",
+     "gainDb": 0.0
+    },
+    {
+     "root": 71,
+     "layer": 2,
+     "file": "drums/71_2.flac",
+     "seconds": 0.189,
+     "source": "MuseScore_General MIT Standard kit: Short Whistle",
+     "gainDb": 0.0
+    },
+    {
+     "root": 72,
+     "layer": 0,
+     "file": "drums/72_0.flac",
+     "seconds": 0.446,
+     "source": "MuseScore_General MIT Standard kit: Long Whistle",
+     "gainDb": 0.0
+    },
+    {
+     "root": 72,
+     "layer": 1,
+     "file": "drums/72_1.flac",
+     "seconds": 0.446,
+     "source": "MuseScore_General MIT Standard kit: Long Whistle",
+     "gainDb": 0.0
+    },
+    {
+     "root": 72,
+     "layer": 2,
+     "file": "drums/72_2.flac",
+     "seconds": 0.446,
+     "source": "MuseScore_General MIT Standard kit: Long Whistle",
+     "gainDb": 0.0
+    },
+    {
+     "root": 73,
+     "layer": 0,
+     "file": "drums/73_0.flac",
+     "seconds": 0.211,
+     "source": "MuseScore_General MIT Standard kit: Guiro Down",
+     "gainDb": 0.0
+    },
+    {
+     "root": 73,
+     "layer": 1,
+     "file": "drums/73_1.flac",
+     "seconds": 0.211,
+     "source": "MuseScore_General MIT Standard kit: Guiro Down",
+     "gainDb": 0.0
+    },
+    {
+     "root": 73,
+     "layer": 2,
+     "file": "drums/73_2.flac",
+     "seconds": 0.211,
+     "source": "MuseScore_General MIT Standard kit: Guiro Down",
+     "gainDb": 0.0
+    },
+    {
+     "root": 74,
+     "layer": 0,
+     "file": "drums/74_0.flac",
+     "seconds": 0.5,
+     "source": "MuseScore_General MIT Standard kit: Guiro Up",
+     "gainDb": 0.0
+    },
+    {
+     "root": 74,
+     "layer": 1,
+     "file": "drums/74_1.flac",
+     "seconds": 0.5,
+     "source": "MuseScore_General MIT Standard kit: Guiro Up",
+     "gainDb": 0.0
+    },
+    {
+     "root": 74,
+     "layer": 2,
+     "file": "drums/74_2.flac",
+     "seconds": 0.5,
+     "source": "MuseScore_General MIT Standard kit: Guiro Up",
+     "gainDb": 0.0
+    },
+    {
+     "root": 75,
+     "layer": 0,
+     "file": "drums/75_0.flac",
+     "seconds": 0.101,
+     "source": "MuseScore_General MIT Standard kit: Clave",
+     "gainDb": 0.0
+    },
+    {
+     "root": 75,
+     "layer": 1,
+     "file": "drums/75_1.flac",
+     "seconds": 0.101,
+     "source": "MuseScore_General MIT Standard kit: Clave",
+     "gainDb": 0.0
+    },
+    {
+     "root": 75,
+     "layer": 2,
+     "file": "drums/75_2.flac",
+     "seconds": 0.101,
+     "source": "MuseScore_General MIT Standard kit: Clave",
+     "gainDb": 0.0
+    },
+    {
+     "root": 76,
+     "layer": 0,
+     "file": "drums/76_0.flac",
+     "seconds": 0.303,
+     "source": "MuseScore_General MIT Standard kit: High Woodblock",
+     "gainDb": 0.0
+    },
+    {
+     "root": 76,
+     "layer": 1,
+     "file": "drums/76_1.flac",
+     "seconds": 0.303,
+     "source": "MuseScore_General MIT Standard kit: High Woodblock",
+     "gainDb": 0.0
+    },
+    {
+     "root": 76,
+     "layer": 2,
+     "file": "drums/76_2.flac",
+     "seconds": 0.303,
+     "source": "MuseScore_General MIT Standard kit: High Woodblock",
+     "gainDb": 0.0
+    },
+    {
+     "root": 77,
+     "layer": 0,
+     "file": "drums/77_0.flac",
+     "seconds": 0.325,
+     "source": "MuseScore_General MIT Standard kit: Low Woodblock",
+     "gainDb": 0.0
+    },
+    {
+     "root": 77,
+     "layer": 1,
+     "file": "drums/77_1.flac",
+     "seconds": 0.325,
+     "source": "MuseScore_General MIT Standard kit: Low Woodblock",
+     "gainDb": 0.0
+    },
+    {
+     "root": 77,
+     "layer": 2,
+     "file": "drums/77_2.flac",
+     "seconds": 0.325,
+     "source": "MuseScore_General MIT Standard kit: Low Woodblock",
+     "gainDb": 0.0
+    },
+    {
+     "root": 78,
+     "layer": 0,
+     "file": "drums/78_0.flac",
+     "seconds": 1.4,
+     "source": "MuseScore_General MIT Standard kit: Quica Hi",
+     "gainDb": 0.0
+    },
+    {
+     "root": 78,
+     "layer": 1,
+     "file": "drums/78_1.flac",
+     "seconds": 1.4,
+     "source": "MuseScore_General MIT Standard kit: Quica Hi",
+     "gainDb": 0.0
+    },
+    {
+     "root": 78,
+     "layer": 2,
+     "file": "drums/78_2.flac",
+     "seconds": 1.4,
+     "source": "MuseScore_General MIT Standard kit: Quica Hi",
+     "gainDb": 0.0
+    },
+    {
+     "root": 79,
+     "layer": 0,
+     "file": "drums/79_0.flac",
+     "seconds": 1.4,
+     "source": "MuseScore_General MIT Standard kit: Quica Low",
+     "gainDb": 0.0
+    },
+    {
+     "root": 79,
+     "layer": 1,
+     "file": "drums/79_1.flac",
+     "seconds": 1.4,
+     "source": "MuseScore_General MIT Standard kit: Quica Low",
+     "gainDb": 0.0
+    },
+    {
+     "root": 79,
+     "layer": 2,
+     "file": "drums/79_2.flac",
+     "seconds": 1.4,
+     "source": "MuseScore_General MIT Standard kit: Quica Low",
+     "gainDb": 0.0
+    },
+    {
+     "root": 80,
+     "layer": 0,
+     "file": "drums/80_0.flac",
+     "seconds": 1.4,
+     "source": "MuseScore_General MIT Standard kit: Triangle",
+     "gainDb": 0.0
+    },
+    {
+     "root": 80,
+     "layer": 1,
+     "file": "drums/80_1.flac",
+     "seconds": 1.4,
+     "source": "MuseScore_General MIT Standard kit: Triangle",
+     "gainDb": 0.0
+    },
+    {
+     "root": 80,
+     "layer": 2,
+     "file": "drums/80_2.flac",
+     "seconds": 1.4,
+     "source": "MuseScore_General MIT Standard kit: Triangle",
+     "gainDb": 0.0
+    },
+    {
+     "root": 81,
+     "layer": 0,
+     "file": "drums/81_0.flac",
+     "seconds": 1.4,
+     "source": "MuseScore_General MIT Standard kit: Triangle",
+     "gainDb": 0.0
+    },
+    {
+     "root": 81,
+     "layer": 1,
+     "file": "drums/81_1.flac",
+     "seconds": 1.4,
+     "source": "MuseScore_General MIT Standard kit: Triangle",
+     "gainDb": 0.0
+    },
+    {
+     "root": 81,
+     "layer": 2,
+     "file": "drums/81_2.flac",
+     "seconds": 1.4,
+     "source": "MuseScore_General MIT Standard kit: Triangle",
+     "gainDb": 0.0
+    }
+   ]
+  },
+  "epiano": {
+   "license": "MIT (MuseScore_General)",
+   "samples": [
+    {
+     "root": 36,
+     "layer": 0,
+     "file": "epiano/36_0.flac",
+     "seconds": 4.5,
+     "source": "MuseScore_General MIT prog4",
+     "gainDb": -0.0
+    },
+    {
+     "root": 38,
+     "layer": 0,
+     "file": "epiano/38_0.flac",
+     "seconds": 4.157,
+     "source": "MuseScore_General MIT prog4",
+     "gainDb": -0.0
+    },
+    {
+     "root": 40,
+     "layer": 0,
+     "file": "epiano/40_0.flac",
+     "seconds": 3.757,
+     "source": "MuseScore_General MIT prog4",
+     "gainDb": -0.0
+    },
+    {
+     "root": 42,
+     "layer": 0,
+     "file": "epiano/42_0.flac",
+     "seconds": 3.347,
+     "source": "MuseScore_General MIT prog4",
+     "gainDb": -0.0
+    },
+    {
+     "root": 44,
+     "layer": 0,
+     "file": "epiano/44_0.flac",
+     "seconds": 2.982,
+     "source": "MuseScore_General MIT prog4",
+     "gainDb": -0.0
+    },
+    {
+     "root": 46,
+     "layer": 0,
+     "file": "epiano/46_0.flac",
+     "seconds": 3.667,
+     "source": "MuseScore_General MIT prog4",
+     "gainDb": -0.0
+    },
+    {
+     "root": 48,
+     "layer": 0,
+     "file": "epiano/48_0.flac",
+     "seconds": 3.267,
+     "source": "MuseScore_General MIT prog4",
+     "gainDb": -0.0
+    },
+    {
+     "root": 50,
+     "layer": 0,
+     "file": "epiano/50_0.flac",
+     "seconds": 2.911,
+     "source": "MuseScore_General MIT prog4",
+     "gainDb": -0.0
+    },
+    {
+     "root": 52,
+     "layer": 0,
+     "file": "epiano/52_0.flac",
+     "seconds": 2.428,
+     "source": "MuseScore_General MIT prog4",
+     "gainDb": -0.0
+    },
+    {
+     "root": 54,
+     "layer": 0,
+     "file": "epiano/54_0.flac",
+     "seconds": 2.163,
+     "source": "MuseScore_General MIT prog4",
+     "gainDb": -0.0
+    },
+    {
+     "root": 56,
+     "layer": 0,
+     "file": "epiano/56_0.flac",
+     "seconds": 1.927,
+     "source": "MuseScore_General MIT prog4",
+     "gainDb": -0.0
+    },
+    {
+     "root": 58,
+     "layer": 0,
+     "file": "epiano/58_0.flac",
+     "seconds": 1.632,
+     "source": "MuseScore_General MIT prog4",
+     "gainDb": 0.0
+    },
+    {
+     "root": 60,
+     "layer": 0,
+     "file": "epiano/60_0.flac",
+     "seconds": 1.454,
+     "source": "MuseScore_General MIT prog4",
+     "gainDb": -0.0
+    },
+    {
+     "root": 62,
+     "layer": 0,
+     "file": "epiano/62_0.flac",
+     "seconds": 1.295,
+     "source": "MuseScore_General MIT prog4",
+     "gainDb": 0.0
+    },
+    {
+     "root": 64,
+     "layer": 0,
+     "file": "epiano/64_0.flac",
+     "seconds": 2.14,
+     "source": "MuseScore_General MIT prog4",
+     "gainDb": 0.0
+    },
+    {
+     "root": 66,
+     "layer": 0,
+     "file": "epiano/66_0.flac",
+     "seconds": 1.907,
+     "source": "MuseScore_General MIT prog4",
+     "gainDb": 0.0
+    },
+    {
+     "root": 68,
+     "layer": 0,
+     "file": "epiano/68_0.flac",
+     "seconds": 1.699,
+     "source": "MuseScore_General MIT prog4",
+     "gainDb": 0.0
+    },
+    {
+     "root": 70,
+     "layer": 0,
+     "file": "epiano/70_0.flac",
+     "seconds": 1.981,
+     "source": "MuseScore_General MIT prog4",
+     "gainDb": 0.0
+    },
+    {
+     "root": 72,
+     "layer": 0,
+     "file": "epiano/72_0.flac",
+     "seconds": 1.765,
+     "source": "MuseScore_General MIT prog4",
+     "gainDb": 0.0
+    },
+    {
+     "root": 74,
+     "layer": 0,
+     "file": "epiano/74_0.flac",
+     "seconds": 1.572,
+     "source": "MuseScore_General MIT prog4",
+     "gainDb": 0.0
+    },
+    {
+     "root": 76,
+     "layer": 0,
+     "file": "epiano/76_0.flac",
+     "seconds": 1.622,
+     "source": "MuseScore_General MIT prog4",
+     "gainDb": 0.0
+    },
+    {
+     "root": 78,
+     "layer": 0,
+     "file": "epiano/78_0.flac",
+     "seconds": 1.445,
+     "source": "MuseScore_General MIT prog4",
+     "gainDb": 0.0
+    },
+    {
+     "root": 80,
+     "layer": 0,
+     "file": "epiano/80_0.flac",
+     "seconds": 1.287,
+     "source": "MuseScore_General MIT prog4",
+     "gainDb": 0.0
+    },
+    {
+     "root": 82,
+     "layer": 0,
+     "file": "epiano/82_0.flac",
+     "seconds": 2.376,
+     "source": "MuseScore_General MIT prog4",
+     "gainDb": 0.0
+    },
+    {
+     "root": 84,
+     "layer": 0,
+     "file": "epiano/84_0.flac",
+     "seconds": 2.117,
+     "source": "MuseScore_General MIT prog4",
+     "gainDb": 0.0
+    }
+   ]
+  },
+  "flute": {
+   "license": "CC0 1.0 (VSCO 2 CE)",
+   "samples": [
+    {
+     "root": 57,
+     "layer": 0,
+     "file": "flute/57_0.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: flute:LDFlute_susvib_C3_v1_1.wav",
+     "gainDb": 0.06
+    },
+    {
+     "root": 57,
+     "layer": 1,
+     "file": "flute/57_1.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: flute:LDFlute_susvib_C3_v1_1.wav",
+     "gainDb": 0.06
+    },
+    {
+     "root": 59,
+     "layer": 0,
+     "file": "flute/59_0.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: flute:LDFlute_susvib_C3_v1_1.wav",
+     "gainDb": -0.14
+    },
+    {
+     "root": 59,
+     "layer": 1,
+     "file": "flute/59_1.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: flute:LDFlute_susvib_C3_v1_1.wav",
+     "gainDb": -0.14
+    },
+    {
+     "root": 61,
+     "layer": 0,
+     "file": "flute/61_0.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: flute:LDFlute_susvib_C3_v1_1.wav",
+     "gainDb": -0.82
+    },
+    {
+     "root": 61,
+     "layer": 1,
+     "file": "flute/61_1.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: flute:LDFlute_susvib_C3_v1_1.wav",
+     "gainDb": -0.82
+    },
+    {
+     "root": 63,
+     "layer": 0,
+     "file": "flute/63_0.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: flute:LDFlute_susvib_E3_v1_1.wav",
+     "gainDb": 0.0
+    },
+    {
+     "root": 63,
+     "layer": 1,
+     "file": "flute/63_1.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: flute:LDFlute_susvib_E3_v1_1.wav",
+     "gainDb": 0.0
+    },
+    {
+     "root": 65,
+     "layer": 0,
+     "file": "flute/65_0.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: flute:LDFlute_susvib_E3_v1_1.wav",
+     "gainDb": -0.2
+    },
+    {
+     "root": 65,
+     "layer": 1,
+     "file": "flute/65_1.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: flute:LDFlute_susvib_E3_v1_1.wav",
+     "gainDb": -0.2
+    },
+    {
+     "root": 67,
+     "layer": 0,
+     "file": "flute/67_0.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: flute:LDFlute_susvib_A3_v1_1.wav",
+     "gainDb": -1.53
+    },
+    {
+     "root": 67,
+     "layer": 1,
+     "file": "flute/67_1.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: flute:LDFlute_susvib_A3_v1_1.wav",
+     "gainDb": -1.53
+    },
+    {
+     "root": 69,
+     "layer": 0,
+     "file": "flute/69_0.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: flute:LDFlute_susvib_A3_v1_1.wav",
+     "gainDb": -1.49
+    },
+    {
+     "root": 69,
+     "layer": 1,
+     "file": "flute/69_1.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: flute:LDFlute_susvib_A3_v1_1.wav",
+     "gainDb": -1.49
+    },
+    {
+     "root": 71,
+     "layer": 0,
+     "file": "flute/71_0.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: flute:LDFlute_susvib_C4_v1_2.wav",
+     "gainDb": 1.16
+    },
+    {
+     "root": 71,
+     "layer": 1,
+     "file": "flute/71_1.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: flute:LDFlute_susvib_C4_v1_2.wav",
+     "gainDb": 1.16
+    },
+    {
+     "root": 73,
+     "layer": 0,
+     "file": "flute/73_0.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: flute:LDFlute_susvib_C4_v1_2.wav",
+     "gainDb": 0.94
+    },
+    {
+     "root": 73,
+     "layer": 1,
+     "file": "flute/73_1.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: flute:LDFlute_susvib_C4_v1_2.wav",
+     "gainDb": 0.94
+    },
+    {
+     "root": 75,
+     "layer": 0,
+     "file": "flute/75_0.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: flute:LDFlute_susvib_E4_v1_2.wav",
+     "gainDb": 1.31
+    },
+    {
+     "root": 75,
+     "layer": 1,
+     "file": "flute/75_1.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: flute:LDFlute_susvib_E4_v1_2.wav",
+     "gainDb": 1.31
+    },
+    {
+     "root": 77,
+     "layer": 0,
+     "file": "flute/77_0.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: flute:LDFlute_susvib_E4_v1_2.wav",
+     "gainDb": 1.33
+    },
+    {
+     "root": 77,
+     "layer": 1,
+     "file": "flute/77_1.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: flute:LDFlute_susvib_E4_v1_2.wav",
+     "gainDb": 1.33
+    },
+    {
+     "root": 79,
+     "layer": 0,
+     "file": "flute/79_0.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: flute:LDFlute_susvib_A4_v1_1.wav",
+     "gainDb": -1.44
+    },
+    {
+     "root": 79,
+     "layer": 1,
+     "file": "flute/79_1.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: flute:LDFlute_susvib_A4_v1_1.wav",
+     "gainDb": -1.44
+    },
+    {
+     "root": 81,
+     "layer": 0,
+     "file": "flute/81_0.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: flute:LDFlute_susvib_A4_v1_1.wav",
+     "gainDb": -1.39
+    },
+    {
+     "root": 81,
+     "layer": 1,
+     "file": "flute/81_1.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: flute:LDFlute_susvib_A4_v1_1.wav",
+     "gainDb": -1.39
+    },
+    {
+     "root": 83,
+     "layer": 0,
+     "file": "flute/83_0.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: flute:LDFlute_susvib_C5_v1_1.wav",
+     "gainDb": 0.76
+    },
+    {
+     "root": 83,
+     "layer": 1,
+     "file": "flute/83_1.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: flute:LDFlute_susvib_C5_v1_1.wav",
+     "gainDb": 0.76
+    },
+    {
+     "root": 85,
+     "layer": 0,
+     "file": "flute/85_0.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: flute:LDFlute_susvib_C5_v1_1.wav",
+     "gainDb": 0.74
+    },
+    {
+     "root": 85,
+     "layer": 1,
+     "file": "flute/85_1.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: flute:LDFlute_susvib_C5_v1_1.wav",
+     "gainDb": 0.74
+    },
+    {
+     "root": 87,
+     "layer": 0,
+     "file": "flute/87_0.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: flute:LDFlute_susvib_E5_v1_2.wav",
+     "gainDb": -1.92
+    },
+    {
+     "root": 87,
+     "layer": 1,
+     "file": "flute/87_1.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: flute:LDFlute_susvib_E5_v1_2.wav",
+     "gainDb": -1.92
+    },
+    {
+     "root": 89,
+     "layer": 0,
+     "file": "flute/89_0.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: flute:LDFlute_susvib_E5_v1_2.wav",
+     "gainDb": -2.11
+    },
+    {
+     "root": 89,
+     "layer": 1,
+     "file": "flute/89_1.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: flute:LDFlute_susvib_E5_v1_2.wav",
+     "gainDb": -2.11
+    },
+    {
+     "root": 91,
+     "layer": 0,
+     "file": "flute/91_0.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: flute:LDFlute_susvib_A5_v1_1.wav",
+     "gainDb": 0.15
+    },
+    {
+     "root": 91,
+     "layer": 1,
+     "file": "flute/91_1.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: flute:LDFlute_susvib_A5_v1_1.wav",
+     "gainDb": 0.15
+    },
+    {
+     "root": 93,
+     "layer": 0,
+     "file": "flute/93_0.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: flute:LDFlute_susvib_A5_v1_1.wav",
+     "gainDb": 0.25
+    },
+    {
+     "root": 93,
+     "layer": 1,
+     "file": "flute/93_1.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: flute:LDFlute_susvib_A5_v1_1.wav",
+     "gainDb": 0.25
+    }
+   ]
+  },
+  "jazz": {
+   "license": "CC0 1.0 (Karoryfer Shinyguitar)",
+   "samples": [
+    {
+     "root": 40,
+     "layer": 0,
+     "file": "jazz/40_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: e2_vl1_rr1_1.wav",
+     "gainDb": 0.05
+    },
+    {
+     "root": 40,
+     "layer": 1,
+     "file": "jazz/40_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: e2_vl2_rr1_1.wav",
+     "gainDb": 0.09
+    },
+    {
+     "root": 40,
+     "layer": 2,
+     "file": "jazz/40_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: e2_vl3_rr1_1.wav",
+     "gainDb": 0.02
+    },
+    {
+     "root": 42,
+     "layer": 0,
+     "file": "jazz/42_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: gb2_vl1_rr1_1.wav",
+     "gainDb": 0.06
+    },
+    {
+     "root": 42,
+     "layer": 1,
+     "file": "jazz/42_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: gb2_vl2_rr1_1.wav",
+     "gainDb": 0.05
+    },
+    {
+     "root": 42,
+     "layer": 2,
+     "file": "jazz/42_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: gb2_vl3_rr1_1.wav",
+     "gainDb": 0.07
+    },
+    {
+     "root": 44,
+     "layer": 0,
+     "file": "jazz/44_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a2_vl1_rr1_1.wav",
+     "gainDb": -0.01
+    },
+    {
+     "root": 44,
+     "layer": 1,
+     "file": "jazz/44_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a2_vl2_rr1_1.wav",
+     "gainDb": 0.08
+    },
+    {
+     "root": 44,
+     "layer": 2,
+     "file": "jazz/44_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a2_vl3_rr1_1.wav",
+     "gainDb": 0.14
+    },
+    {
+     "root": 46,
+     "layer": 0,
+     "file": "jazz/46_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a2_vl1_rr1_1.wav",
+     "gainDb": 0.0
+    },
+    {
+     "root": 46,
+     "layer": 1,
+     "file": "jazz/46_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a2_vl2_rr1_1.wav",
+     "gainDb": 0.09
+    },
+    {
+     "root": 46,
+     "layer": 2,
+     "file": "jazz/46_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a2_vl3_rr1_1.wav",
+     "gainDb": 0.15
+    },
+    {
+     "root": 48,
+     "layer": 0,
+     "file": "jazz/48_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: c3_vl1_rr1_1.wav",
+     "gainDb": -0.15
+    },
+    {
+     "root": 48,
+     "layer": 1,
+     "file": "jazz/48_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: c3_vl2_rr1_1.wav",
+     "gainDb": -0.07
+    },
+    {
+     "root": 48,
+     "layer": 2,
+     "file": "jazz/48_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: c3_vl3_rr1_1.wav",
+     "gainDb": -0.04
+    },
+    {
+     "root": 50,
+     "layer": 0,
+     "file": "jazz/50_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb3_vl1_rr1_1.wav",
+     "gainDb": -0.48
+    },
+    {
+     "root": 50,
+     "layer": 1,
+     "file": "jazz/50_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb3_vl2_rr1_1.wav",
+     "gainDb": -0.35
+    },
+    {
+     "root": 50,
+     "layer": 2,
+     "file": "jazz/50_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb3_vl3_rr1_1.wav",
+     "gainDb": -0.35
+    },
+    {
+     "root": 52,
+     "layer": 0,
+     "file": "jazz/52_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb3_vl1_rr1_1.wav",
+     "gainDb": -0.45
+    },
+    {
+     "root": 52,
+     "layer": 1,
+     "file": "jazz/52_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb3_vl2_rr1_1.wav",
+     "gainDb": -0.32
+    },
+    {
+     "root": 52,
+     "layer": 2,
+     "file": "jazz/52_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb3_vl3_rr1_1.wav",
+     "gainDb": -0.31
+    },
+    {
+     "root": 54,
+     "layer": 0,
+     "file": "jazz/54_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: gb3_vl1_rr1_1.wav",
+     "gainDb": -0.26
+    },
+    {
+     "root": 54,
+     "layer": 1,
+     "file": "jazz/54_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: gb3_vl2_rr1_1.wav",
+     "gainDb": -0.19
+    },
+    {
+     "root": 54,
+     "layer": 2,
+     "file": "jazz/54_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: gb3_vl3_rr1_1.wav",
+     "gainDb": -0.11
+    },
+    {
+     "root": 56,
+     "layer": 0,
+     "file": "jazz/56_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a3_vl1_rr1_1.wav",
+     "gainDb": -0.61
+    },
+    {
+     "root": 56,
+     "layer": 1,
+     "file": "jazz/56_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a3_vl2_rr1_1.wav",
+     "gainDb": -0.42
+    },
+    {
+     "root": 56,
+     "layer": 2,
+     "file": "jazz/56_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a3_vl3_rr1_1.wav",
+     "gainDb": -0.33
+    },
+    {
+     "root": 58,
+     "layer": 0,
+     "file": "jazz/58_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a3_vl1_rr1_1.wav",
+     "gainDb": -0.56
+    },
+    {
+     "root": 58,
+     "layer": 1,
+     "file": "jazz/58_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a3_vl2_rr1_1.wav",
+     "gainDb": -0.37
+    },
+    {
+     "root": 58,
+     "layer": 2,
+     "file": "jazz/58_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a3_vl3_rr1_1.wav",
+     "gainDb": -0.3
+    },
+    {
+     "root": 60,
+     "layer": 0,
+     "file": "jazz/60_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: c4_vl1_rr1_1.wav",
+     "gainDb": -0.2
+    },
+    {
+     "root": 60,
+     "layer": 1,
+     "file": "jazz/60_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: c4_vl2_rr1_1.wav",
+     "gainDb": -0.19
+    },
+    {
+     "root": 60,
+     "layer": 2,
+     "file": "jazz/60_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: c4_vl3_rr1_1.wav",
+     "gainDb": -0.16
+    },
+    {
+     "root": 62,
+     "layer": 0,
+     "file": "jazz/62_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb4_vl1_rr1_1.wav",
+     "gainDb": -0.03
+    },
+    {
+     "root": 62,
+     "layer": 1,
+     "file": "jazz/62_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb4_vl2_rr1_1.wav",
+     "gainDb": 0.04
+    },
+    {
+     "root": 62,
+     "layer": 2,
+     "file": "jazz/62_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb4_vl3_rr1_1.wav",
+     "gainDb": 0.04
+    },
+    {
+     "root": 64,
+     "layer": 0,
+     "file": "jazz/64_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb4_vl1_rr1_1.wav",
+     "gainDb": 0.01
+    },
+    {
+     "root": 64,
+     "layer": 1,
+     "file": "jazz/64_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb4_vl2_rr1_1.wav",
+     "gainDb": 0.07
+    },
+    {
+     "root": 64,
+     "layer": 2,
+     "file": "jazz/64_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb4_vl3_rr1_1.wav",
+     "gainDb": 0.08
+    },
+    {
+     "root": 66,
+     "layer": 0,
+     "file": "jazz/66_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: gb4_vl1_rr1_1.wav",
+     "gainDb": -0.26
+    },
+    {
+     "root": 66,
+     "layer": 1,
+     "file": "jazz/66_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: gb4_vl2_rr1_1.wav",
+     "gainDb": -0.15
+    },
+    {
+     "root": 66,
+     "layer": 2,
+     "file": "jazz/66_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: gb4_vl3_rr1_1.wav",
+     "gainDb": -0.19
+    },
+    {
+     "root": 68,
+     "layer": 0,
+     "file": "jazz/68_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a4_vl1_rr1_1.wav",
+     "gainDb": -0.03
+    },
+    {
+     "root": 68,
+     "layer": 1,
+     "file": "jazz/68_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a4_vl2_rr1_1.wav",
+     "gainDb": 0.01
+    },
+    {
+     "root": 68,
+     "layer": 2,
+     "file": "jazz/68_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a4_vl3_rr1_1.wav",
+     "gainDb": 0.5
+    },
+    {
+     "root": 70,
+     "layer": 0,
+     "file": "jazz/70_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a4_vl1_rr1_1.wav",
+     "gainDb": 0.02
+    },
+    {
+     "root": 70,
+     "layer": 1,
+     "file": "jazz/70_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a4_vl2_rr1_1.wav",
+     "gainDb": 0.05
+    },
+    {
+     "root": 70,
+     "layer": 2,
+     "file": "jazz/70_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a4_vl3_rr1_1.wav",
+     "gainDb": 0.75
+    },
+    {
+     "root": 72,
+     "layer": 0,
+     "file": "jazz/72_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: c5_vl1_rr1_1.wav",
+     "gainDb": -0.23
+    },
+    {
+     "root": 72,
+     "layer": 1,
+     "file": "jazz/72_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: c5_vl2_rr1_1.wav",
+     "gainDb": -0.14
+    },
+    {
+     "root": 72,
+     "layer": 2,
+     "file": "jazz/72_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: c5_vl3_rr1_1.wav",
+     "gainDb": -0.17
+    },
+    {
+     "root": 74,
+     "layer": 0,
+     "file": "jazz/74_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb5_vl1_rr1_1.wav",
+     "gainDb": -0.05
+    },
+    {
+     "root": 74,
+     "layer": 1,
+     "file": "jazz/74_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb5_vl2_rr1_1.wav",
+     "gainDb": 0.0
+    },
+    {
+     "root": 74,
+     "layer": 2,
+     "file": "jazz/74_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb5_vl3_rr1_1.wav",
+     "gainDb": 0.03
+    },
+    {
+     "root": 76,
+     "layer": 0,
+     "file": "jazz/76_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb5_vl1_rr1_1.wav",
+     "gainDb": -0.0
+    },
+    {
+     "root": 76,
+     "layer": 1,
+     "file": "jazz/76_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb5_vl2_rr1_1.wav",
+     "gainDb": 0.04
+    },
+    {
+     "root": 76,
+     "layer": 2,
+     "file": "jazz/76_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb5_vl3_rr1_1.wav",
+     "gainDb": 0.07
+    },
+    {
+     "root": 78,
+     "layer": 0,
+     "file": "jazz/78_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: gb5_vl1_rr1_1.wav",
+     "gainDb": -0.11
+    },
+    {
+     "root": 78,
+     "layer": 1,
+     "file": "jazz/78_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: gb5_vl2_rr1_1.wav",
+     "gainDb": -0.09
+    },
+    {
+     "root": 78,
+     "layer": 2,
+     "file": "jazz/78_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: gb5_vl3_rr1_1.wav",
+     "gainDb": 0.07
+    },
+    {
+     "root": 80,
+     "layer": 0,
+     "file": "jazz/80_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a5_vl1_rr1_1.wav",
+     "gainDb": 0.09
+    },
+    {
+     "root": 80,
+     "layer": 1,
+     "file": "jazz/80_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a5_vl2_rr1_1.wav",
+     "gainDb": 0.1
+    },
+    {
+     "root": 80,
+     "layer": 2,
+     "file": "jazz/80_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a5_vl3_rr1_1.wav",
+     "gainDb": 0.11
+    },
+    {
+     "root": 82,
+     "layer": 0,
+     "file": "jazz/82_0.flac",
+     "seconds": 3.982,
+     "source": "Karoryfer Shinyguitar CC0: a5_vl1_rr1_1.wav",
+     "gainDb": 0.12
+    },
+    {
+     "root": 82,
+     "layer": 1,
+     "file": "jazz/82_1.flac",
+     "seconds": 3.982,
+     "source": "Karoryfer Shinyguitar CC0: a5_vl2_rr1_1.wav",
+     "gainDb": 0.13
+    },
+    {
+     "root": 82,
+     "layer": 2,
+     "file": "jazz/82_2.flac",
+     "seconds": 3.982,
+     "source": "Karoryfer Shinyguitar CC0: a5_vl3_rr1_1.wav",
+     "gainDb": 0.14
+    },
+    {
+     "root": 84,
+     "layer": 0,
+     "file": "jazz/84_0.flac",
+     "seconds": 3.984,
+     "source": "Karoryfer Shinyguitar CC0: c6_vl1_rr1_1.wav",
+     "gainDb": 0.22
+    },
+    {
+     "root": 84,
+     "layer": 1,
+     "file": "jazz/84_1.flac",
+     "seconds": 3.984,
+     "source": "Karoryfer Shinyguitar CC0: c6_vl2_rr1_1.wav",
+     "gainDb": 0.22
+    },
+    {
+     "root": 84,
+     "layer": 2,
+     "file": "jazz/84_2.flac",
+     "seconds": 3.984,
+     "source": "Karoryfer Shinyguitar CC0: c6_vl3_rr1_1.wav",
+     "gainDb": 0.22
+    }
+   ]
+  },
+  "lead": {
+   "license": "CC0 1.0 (Karoryfer Shinyguitar DI + amp-sim)",
+   "samples": [
+    {
+     "root": 40,
+     "layer": 0,
+     "file": "lead/40_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: e2_vl2_rr1_2.wav + amp-sim",
+     "gainDb": 0.29
+    },
+    {
+     "root": 40,
+     "layer": 1,
+     "file": "lead/40_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: e2_vl3_rr1_2.wav + amp-sim",
+     "gainDb": 0.15
+    },
+    {
+     "root": 40,
+     "layer": 2,
+     "file": "lead/40_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: e2_vl4_rr1_2.wav + amp-sim",
+     "gainDb": -0.1
+    },
+    {
+     "root": 42,
+     "layer": 0,
+     "file": "lead/42_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: gb2_vl2_rr1_2.wav + amp-sim",
+     "gainDb": 0.16
+    },
+    {
+     "root": 42,
+     "layer": 1,
+     "file": "lead/42_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: gb2_vl3_rr1_2.wav + amp-sim",
+     "gainDb": 0.2
+    },
+    {
+     "root": 42,
+     "layer": 2,
+     "file": "lead/42_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: gb2_vl4_rr1_2.wav + amp-sim",
+     "gainDb": 0.01
+    },
+    {
+     "root": 44,
+     "layer": 0,
+     "file": "lead/44_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a2_vl2_rr1_2.wav + amp-sim",
+     "gainDb": 0.08
+    },
+    {
+     "root": 44,
+     "layer": 1,
+     "file": "lead/44_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a2_vl3_rr1_2.wav + amp-sim",
+     "gainDb": 0.16
+    },
+    {
+     "root": 44,
+     "layer": 2,
+     "file": "lead/44_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a2_vl4_rr1_2.wav + amp-sim",
+     "gainDb": 0.22
+    },
+    {
+     "root": 46,
+     "layer": 0,
+     "file": "lead/46_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a2_vl2_rr1_2.wav + amp-sim",
+     "gainDb": 0.03
+    },
+    {
+     "root": 46,
+     "layer": 1,
+     "file": "lead/46_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a2_vl3_rr1_2.wav + amp-sim",
+     "gainDb": 0.11
+    },
+    {
+     "root": 46,
+     "layer": 2,
+     "file": "lead/46_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a2_vl4_rr1_2.wav + amp-sim",
+     "gainDb": 0.23
+    },
+    {
+     "root": 48,
+     "layer": 0,
+     "file": "lead/48_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: c3_vl2_rr1_2.wav + amp-sim",
+     "gainDb": 0.04
+    },
+    {
+     "root": 48,
+     "layer": 1,
+     "file": "lead/48_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: c3_vl3_rr1_2.wav + amp-sim",
+     "gainDb": 0.2
+    },
+    {
+     "root": 48,
+     "layer": 2,
+     "file": "lead/48_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: c3_vl4_rr1_2.wav + amp-sim",
+     "gainDb": 0.05
+    },
+    {
+     "root": 50,
+     "layer": 0,
+     "file": "lead/50_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb3_vl2_rr1_2.wav + amp-sim",
+     "gainDb": -0.13
+    },
+    {
+     "root": 50,
+     "layer": 1,
+     "file": "lead/50_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb3_vl3_rr1_2.wav + amp-sim",
+     "gainDb": -0.22
+    },
+    {
+     "root": 50,
+     "layer": 2,
+     "file": "lead/50_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb3_vl4_rr1_2.wav + amp-sim",
+     "gainDb": -0.21
+    },
+    {
+     "root": 52,
+     "layer": 0,
+     "file": "lead/52_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb3_vl2_rr1_2.wav + amp-sim",
+     "gainDb": -0.13
+    },
+    {
+     "root": 52,
+     "layer": 1,
+     "file": "lead/52_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb3_vl3_rr1_2.wav + amp-sim",
+     "gainDb": -0.21
+    },
+    {
+     "root": 52,
+     "layer": 2,
+     "file": "lead/52_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb3_vl4_rr1_2.wav + amp-sim",
+     "gainDb": -0.13
+    },
+    {
+     "root": 54,
+     "layer": 0,
+     "file": "lead/54_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: gb3_vl2_rr1_2.wav + amp-sim",
+     "gainDb": -0.17
+    },
+    {
+     "root": 54,
+     "layer": 1,
+     "file": "lead/54_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: gb3_vl3_rr1_2.wav + amp-sim",
+     "gainDb": -0.15
+    },
+    {
+     "root": 54,
+     "layer": 2,
+     "file": "lead/54_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: gb3_vl4_rr1_2.wav + amp-sim",
+     "gainDb": -0.08
+    },
+    {
+     "root": 56,
+     "layer": 0,
+     "file": "lead/56_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a3_vl2_rr1_2.wav + amp-sim",
+     "gainDb": -0.5
+    },
+    {
+     "root": 56,
+     "layer": 1,
+     "file": "lead/56_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a3_vl3_rr1_2.wav + amp-sim",
+     "gainDb": -0.6
+    },
+    {
+     "root": 56,
+     "layer": 2,
+     "file": "lead/56_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a3_vl4_rr1_2.wav + amp-sim",
+     "gainDb": -0.49
+    },
+    {
+     "root": 58,
+     "layer": 0,
+     "file": "lead/58_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a3_vl2_rr1_2.wav + amp-sim",
+     "gainDb": -0.52
+    },
+    {
+     "root": 58,
+     "layer": 1,
+     "file": "lead/58_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a3_vl3_rr1_2.wav + amp-sim",
+     "gainDb": -0.57
+    },
+    {
+     "root": 58,
+     "layer": 2,
+     "file": "lead/58_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a3_vl4_rr1_2.wav + amp-sim",
+     "gainDb": -0.48
+    },
+    {
+     "root": 60,
+     "layer": 0,
+     "file": "lead/60_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: c4_vl2_rr1_2.wav + amp-sim",
+     "gainDb": -0.23
+    },
+    {
+     "root": 60,
+     "layer": 1,
+     "file": "lead/60_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: c4_vl3_rr1_2.wav + amp-sim",
+     "gainDb": -0.2
+    },
+    {
+     "root": 60,
+     "layer": 2,
+     "file": "lead/60_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: c4_vl4_rr1_2.wav + amp-sim",
+     "gainDb": -0.2
+    },
+    {
+     "root": 62,
+     "layer": 0,
+     "file": "lead/62_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb4_vl2_rr1_2.wav + amp-sim",
+     "gainDb": 0.02
+    },
+    {
+     "root": 62,
+     "layer": 1,
+     "file": "lead/62_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb4_vl3_rr1_2.wav + amp-sim",
+     "gainDb": -0.15
+    },
+    {
+     "root": 62,
+     "layer": 2,
+     "file": "lead/62_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb4_vl4_rr1_2.wav + amp-sim",
+     "gainDb": -0.1
+    },
+    {
+     "root": 64,
+     "layer": 0,
+     "file": "lead/64_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb4_vl2_rr1_2.wav + amp-sim",
+     "gainDb": 0.0
+    },
+    {
+     "root": 64,
+     "layer": 1,
+     "file": "lead/64_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb4_vl3_rr1_2.wav + amp-sim",
+     "gainDb": -0.08
+    },
+    {
+     "root": 64,
+     "layer": 2,
+     "file": "lead/64_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb4_vl4_rr1_2.wav + amp-sim",
+     "gainDb": 0.01
+    },
+    {
+     "root": 66,
+     "layer": 0,
+     "file": "lead/66_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: gb4_vl2_rr1_2.wav + amp-sim",
+     "gainDb": -0.14
+    },
+    {
+     "root": 66,
+     "layer": 1,
+     "file": "lead/66_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: gb4_vl3_rr1_2.wav + amp-sim",
+     "gainDb": -0.01
+    },
+    {
+     "root": 66,
+     "layer": 2,
+     "file": "lead/66_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: gb4_vl4_rr1_2.wav + amp-sim",
+     "gainDb": -0.14
+    },
+    {
+     "root": 68,
+     "layer": 0,
+     "file": "lead/68_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a4_vl2_rr1_2.wav + amp-sim",
+     "gainDb": 0.09
+    },
+    {
+     "root": 68,
+     "layer": 1,
+     "file": "lead/68_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a4_vl3_rr1_2.wav + amp-sim",
+     "gainDb": 0.35
+    },
+    {
+     "root": 68,
+     "layer": 2,
+     "file": "lead/68_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a4_vl4_rr1_2.wav + amp-sim",
+     "gainDb": 0.03
+    },
+    {
+     "root": 70,
+     "layer": 0,
+     "file": "lead/70_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a4_vl2_rr1_2.wav + amp-sim",
+     "gainDb": 0.18
+    },
+    {
+     "root": 70,
+     "layer": 1,
+     "file": "lead/70_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a4_vl3_rr1_2.wav + amp-sim",
+     "gainDb": 0.42
+    },
+    {
+     "root": 70,
+     "layer": 2,
+     "file": "lead/70_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a4_vl4_rr1_2.wav + amp-sim",
+     "gainDb": 0.07
+    },
+    {
+     "root": 72,
+     "layer": 0,
+     "file": "lead/72_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: c5_vl2_rr1_2.wav + amp-sim",
+     "gainDb": -0.3
+    },
+    {
+     "root": 72,
+     "layer": 1,
+     "file": "lead/72_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: c5_vl3_rr1_2.wav + amp-sim",
+     "gainDb": -0.31
+    },
+    {
+     "root": 72,
+     "layer": 2,
+     "file": "lead/72_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: c5_vl4_rr1_2.wav + amp-sim",
+     "gainDb": -0.19
+    },
+    {
+     "root": 74,
+     "layer": 0,
+     "file": "lead/74_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb5_vl2_rr1_2.wav + amp-sim",
+     "gainDb": -0.04
+    },
+    {
+     "root": 74,
+     "layer": 1,
+     "file": "lead/74_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb5_vl3_rr1_2.wav + amp-sim",
+     "gainDb": 0.05
+    },
+    {
+     "root": 74,
+     "layer": 2,
+     "file": "lead/74_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb5_vl4_rr1_2.wav + amp-sim",
+     "gainDb": 0.31
+    },
+    {
+     "root": 76,
+     "layer": 0,
+     "file": "lead/76_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb5_vl2_rr1_2.wav + amp-sim",
+     "gainDb": 0.04
+    },
+    {
+     "root": 76,
+     "layer": 1,
+     "file": "lead/76_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb5_vl3_rr1_2.wav + amp-sim",
+     "gainDb": 0.09
+    },
+    {
+     "root": 76,
+     "layer": 2,
+     "file": "lead/76_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: eb5_vl4_rr1_2.wav + amp-sim",
+     "gainDb": 0.46
+    },
+    {
+     "root": 78,
+     "layer": 0,
+     "file": "lead/78_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: gb5_vl2_rr1_2.wav + amp-sim",
+     "gainDb": -0.34
+    },
+    {
+     "root": 78,
+     "layer": 1,
+     "file": "lead/78_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: gb5_vl3_rr1_2.wav + amp-sim",
+     "gainDb": -0.43
+    },
+    {
+     "root": 78,
+     "layer": 2,
+     "file": "lead/78_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: gb5_vl4_rr1_2.wav + amp-sim",
+     "gainDb": -0.49
+    },
+    {
+     "root": 80,
+     "layer": 0,
+     "file": "lead/80_0.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a5_vl2_rr1_2.wav + amp-sim",
+     "gainDb": 0.05
+    },
+    {
+     "root": 80,
+     "layer": 1,
+     "file": "lead/80_1.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a5_vl3_rr1_2.wav + amp-sim",
+     "gainDb": -0.05
+    },
+    {
+     "root": 80,
+     "layer": 2,
+     "file": "lead/80_2.flac",
+     "seconds": 4.0,
+     "source": "Karoryfer Shinyguitar CC0: a5_vl4_rr1_2.wav + amp-sim",
+     "gainDb": -0.05
+    },
+    {
+     "root": 82,
+     "layer": 0,
+     "file": "lead/82_0.flac",
+     "seconds": 3.982,
+     "source": "Karoryfer Shinyguitar CC0: a5_vl2_rr1_2.wav + amp-sim",
+     "gainDb": 0.08
+    },
+    {
+     "root": 82,
+     "layer": 1,
+     "file": "lead/82_1.flac",
+     "seconds": 3.982,
+     "source": "Karoryfer Shinyguitar CC0: a5_vl3_rr1_2.wav + amp-sim",
+     "gainDb": 0.04
+    },
+    {
+     "root": 82,
+     "layer": 2,
+     "file": "lead/82_2.flac",
+     "seconds": 3.982,
+     "source": "Karoryfer Shinyguitar CC0: a5_vl4_rr1_2.wav + amp-sim",
+     "gainDb": 0.07
+    },
+    {
+     "root": 84,
+     "layer": 0,
+     "file": "lead/84_0.flac",
+     "seconds": 3.984,
+     "source": "Karoryfer Shinyguitar CC0: c6_vl2_rr1_2.wav + amp-sim",
+     "gainDb": 0.55
+    },
+    {
+     "root": 84,
+     "layer": 1,
+     "file": "lead/84_1.flac",
+     "seconds": 3.984,
+     "source": "Karoryfer Shinyguitar CC0: c6_vl3_rr1_2.wav + amp-sim",
+     "gainDb": 0.46
+    },
+    {
+     "root": 84,
+     "layer": 2,
+     "file": "lead/84_2.flac",
+     "seconds": 3.984,
+     "source": "Karoryfer Shinyguitar CC0: c6_vl4_rr1_2.wav + amp-sim",
+     "gainDb": 0.38
+    }
+   ]
+  },
+  "mute": {
+   "license": "CC0 1.0 (Karoryfer Shinyguitar)",
+   "samples": [
+    {
+     "root": 40,
+     "layer": 0,
+     "file": "mute/40_0.flac",
+     "seconds": 0.469,
+     "source": "Karoryfer Shinyguitar CC0 mute: mute_string6_rr1_2.wav",
+     "gainDb": -0.49
+    },
+    {
+     "root": 42,
+     "layer": 0,
+     "file": "mute/42_0.flac",
+     "seconds": 0.418,
+     "source": "Karoryfer Shinyguitar CC0 mute: mute_string6_rr1_2.wav",
+     "gainDb": -0.57
+    },
+    {
+     "root": 44,
+     "layer": 0,
+     "file": "mute/44_0.flac",
+     "seconds": 0.497,
+     "source": "Karoryfer Shinyguitar CC0 mute: mute_string5_rr1_2.wav",
+     "gainDb": 0.76
+    },
+    {
+     "root": 46,
+     "layer": 0,
+     "file": "mute/46_0.flac",
+     "seconds": 0.442,
+     "source": "Karoryfer Shinyguitar CC0 mute: mute_string5_rr1_2.wav",
+     "gainDb": 0.67
+    },
+    {
+     "root": 48,
+     "layer": 0,
+     "file": "mute/48_0.flac",
+     "seconds": 0.5,
+     "source": "Karoryfer Shinyguitar CC0 mute: mute_string4_rr1_2.wav",
+     "gainDb": 1.17
+    },
+    {
+     "root": 50,
+     "layer": 0,
+     "file": "mute/50_0.flac",
+     "seconds": 0.469,
+     "source": "Karoryfer Shinyguitar CC0 mute: mute_string4_rr1_2.wav",
+     "gainDb": 1.34
+    },
+    {
+     "root": 52,
+     "layer": 0,
+     "file": "mute/52_0.flac",
+     "seconds": 0.418,
+     "source": "Karoryfer Shinyguitar CC0 mute: mute_string4_rr1_2.wav",
+     "gainDb": 1.37
+    },
+    {
+     "root": 54,
+     "layer": 0,
+     "file": "mute/54_0.flac",
+     "seconds": 0.497,
+     "source": "Karoryfer Shinyguitar CC0 mute: mute_string3_rr1_2.wav",
+     "gainDb": 0.88
+    },
+    {
+     "root": 56,
+     "layer": 0,
+     "file": "mute/56_0.flac",
+     "seconds": 0.442,
+     "source": "Karoryfer Shinyguitar CC0 mute: mute_string3_rr1_2.wav",
+     "gainDb": 0.87
+    },
+    {
+     "root": 58,
+     "layer": 0,
+     "file": "mute/58_0.flac",
+     "seconds": 0.497,
+     "source": "Karoryfer Shinyguitar CC0 mute: mute_string2_rr1_2.wav",
+     "gainDb": 0.74
+    },
+    {
+     "root": 60,
+     "layer": 0,
+     "file": "mute/60_0.flac",
+     "seconds": 0.442,
+     "source": "Karoryfer Shinyguitar CC0 mute: mute_string2_rr1_2.wav",
+     "gainDb": 0.71
+    },
+    {
+     "root": 62,
+     "layer": 0,
+     "file": "mute/62_0.flac",
+     "seconds": 0.5,
+     "source": "Karoryfer Shinyguitar CC0 mute: mute_string1_rr1_2.wav",
+     "gainDb": -0.22
+    },
+    {
+     "root": 64,
+     "layer": 0,
+     "file": "mute/64_0.flac",
+     "seconds": 0.469,
+     "source": "Karoryfer Shinyguitar CC0 mute: mute_string1_rr1_2.wav",
+     "gainDb": 0.0
+    },
+    {
+     "root": 66,
+     "layer": 0,
+     "file": "mute/66_0.flac",
+     "seconds": 0.418,
+     "source": "Karoryfer Shinyguitar CC0 mute: mute_string1_rr1_2.wav",
+     "gainDb": 0.0
+    },
+    {
+     "root": 68,
+     "layer": 0,
+     "file": "mute/68_0.flac",
+     "seconds": 0.372,
+     "source": "Karoryfer Shinyguitar CC0 mute: mute_string1_rr1_2.wav",
+     "gainDb": -0.0
+    },
+    {
+     "root": 70,
+     "layer": 0,
+     "file": "mute/70_0.flac",
+     "seconds": 0.331,
+     "source": "Karoryfer Shinyguitar CC0 mute: mute_string1_rr1_2.wav",
+     "gainDb": -0.02
+    },
+    {
+     "root": 72,
+     "layer": 0,
+     "file": "mute/72_0.flac",
+     "seconds": 0.295,
+     "source": "Karoryfer Shinyguitar CC0 mute: mute_string1_rr1_2.wav",
+     "gainDb": -0.01
+    },
+    {
+     "root": 74,
+     "layer": 0,
+     "file": "mute/74_0.flac",
+     "seconds": 0.263,
+     "source": "Karoryfer Shinyguitar CC0 mute: mute_string1_rr1_2.wav",
+     "gainDb": -0.01
+    },
+    {
+     "root": 76,
+     "layer": 0,
+     "file": "mute/76_0.flac",
+     "seconds": 0.234,
+     "source": "Karoryfer Shinyguitar CC0 mute: mute_string1_rr1_2.wav",
+     "gainDb": -0.02
+    },
+    {
+     "root": 78,
+     "layer": 0,
+     "file": "mute/78_0.flac",
+     "seconds": 0.209,
+     "source": "Karoryfer Shinyguitar CC0 mute: mute_string1_rr1_2.wav",
+     "gainDb": 0.0
+    },
+    {
+     "root": 80,
+     "layer": 0,
+     "file": "mute/80_0.flac",
+     "seconds": 0.186,
+     "source": "Karoryfer Shinyguitar CC0 mute: mute_string1_rr1_2.wav",
+     "gainDb": -0.01
+    },
+    {
+     "root": 82,
+     "layer": 0,
+     "file": "mute/82_0.flac",
+     "seconds": 0.166,
+     "source": "Karoryfer Shinyguitar CC0 mute: mute_string1_rr1_2.wav",
+     "gainDb": -0.01
+    },
+    {
+     "root": 84,
+     "layer": 0,
+     "file": "mute/84_0.flac",
+     "seconds": 0.148,
+     "source": "Karoryfer Shinyguitar CC0 mute: mute_string1_rr1_2.wav",
+     "gainDb": -0.03
+    }
+   ]
+  },
+  "nylon": {
+   "license": "CC0 1.0 (Meta Open Sound)",
+   "samples": [
+    {
+     "root": 40,
+     "layer": 0,
+     "file": "nylon/40_0.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarNylon_StringLowE_Vel01Finger_E2_01.ogg",
+     "gainDb": -0.22
+    },
+    {
+     "root": 40,
+     "layer": 1,
+     "file": "nylon/40_1.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarNylon_StringLowE_Vel02Pick_E2_01.ogg",
+     "gainDb": -0.15
+    },
+    {
+     "root": 40,
+     "layer": 2,
+     "file": "nylon/40_2.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarNylon_StringLowE_Vel03Pick_E2_01.ogg",
+     "gainDb": -0.18
+    },
+    {
+     "root": 42,
+     "layer": 0,
+     "file": "nylon/42_0.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarNylon_StringLowE_Vel01Finger_Fs2_01.ogg",
+     "gainDb": 0.18
+    },
+    {
+     "root": 42,
+     "layer": 1,
+     "file": "nylon/42_1.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarNylon_StringLowE_Vel02Pick_Fs2_01.ogg",
+     "gainDb": 0.18
+    },
+    {
+     "root": 42,
+     "layer": 2,
+     "file": "nylon/42_2.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarNylon_StringLowE_Vel03Pick_Fs2_01.ogg",
+     "gainDb": 0.15
+    },
+    {
+     "root": 44,
+     "layer": 0,
+     "file": "nylon/44_0.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarNylon_StringLowE_Vel01Finger_Gs2_01.ogg",
+     "gainDb": -0.23
+    },
+    {
+     "root": 44,
+     "layer": 1,
+     "file": "nylon/44_1.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarNylon_StringLowE_Vel02Pick_Gs2_01.ogg",
+     "gainDb": -0.26
+    },
+    {
+     "root": 44,
+     "layer": 2,
+     "file": "nylon/44_2.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarNylon_StringLowE_Vel03Pick_Gs2_01.ogg",
+     "gainDb": -0.29
+    },
+    {
+     "root": 46,
+     "layer": 0,
+     "file": "nylon/46_0.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarNylon_StringA_Vel01Finger_As2_01.ogg",
+     "gainDb": -0.28
+    },
+    {
+     "root": 46,
+     "layer": 1,
+     "file": "nylon/46_1.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarNylon_StringA_Vel02Pick_As2_01.ogg",
+     "gainDb": -0.2
+    },
+    {
+     "root": 46,
+     "layer": 2,
+     "file": "nylon/46_2.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarNylon_StringA_Vel03Pick_As2_01.ogg",
+     "gainDb": -0.21
+    },
+    {
+     "root": 48,
+     "layer": 0,
+     "file": "nylon/48_0.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarNylon_StringA_Vel01Finger_C3_01.ogg",
+     "gainDb": -0.39
+    },
+    {
+     "root": 48,
+     "layer": 1,
+     "file": "nylon/48_1.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarNylon_StringA_Vel02Pick_C3_01.ogg",
+     "gainDb": -0.26
+    },
+    {
+     "root": 48,
+     "layer": 2,
+     "file": "nylon/48_2.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarNylon_StringA_Vel03Pick_C3_01.ogg",
+     "gainDb": -0.2
+    },
+    {
+     "root": 50,
+     "layer": 0,
+     "file": "nylon/50_0.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarNylon_StringD_Vel01Finger_D3_01.ogg",
+     "gainDb": -0.35
+    },
+    {
+     "root": 50,
+     "layer": 1,
+     "file": "nylon/50_1.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarNylon_StringD_Vel02Pick_D3_01.ogg",
+     "gainDb": -0.25
+    },
+    {
+     "root": 50,
+     "layer": 2,
+     "file": "nylon/50_2.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarNylon_StringD_Vel03Pick_D3_01.ogg",
+     "gainDb": -0.17
+    },
+    {
+     "root": 52,
+     "layer": 0,
+     "file": "nylon/52_0.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarNylon_StringD_Vel01Finger_E3_01.ogg",
+     "gainDb": -0.11
+    },
+    {
+     "root": 52,
+     "layer": 1,
+     "file": "nylon/52_1.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarNylon_StringD_Vel02Pick_E3_01.ogg",
+     "gainDb": -0.17
+    },
+    {
+     "root": 52,
+     "layer": 2,
+     "file": "nylon/52_2.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarNylon_StringD_Vel03Pick_E3_01.ogg",
+     "gainDb": -0.26
+    },
+    {
+     "root": 54,
+     "layer": 0,
+     "file": "nylon/54_0.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarNylon_StringD_Vel01Finger_Fs3_01.ogg",
+     "gainDb": 0.24
+    },
+    {
+     "root": 54,
+     "layer": 1,
+     "file": "nylon/54_1.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarNylon_StringD_Vel02Pick_Fs3_01.ogg",
+     "gainDb": 0.21
+    },
+    {
+     "root": 54,
+     "layer": 2,
+     "file": "nylon/54_2.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarNylon_StringD_Vel03Pick_Fs3_01.ogg",
+     "gainDb": 0.21
+    },
+    {
+     "root": 56,
+     "layer": 0,
+     "file": "nylon/56_0.flac",
+     "seconds": 3.832,
+     "source": "Meta Open Sound CC0: INSGuitarNylon_StringG_Vel01Finger_Gs3_01.ogg",
+     "gainDb": 0.09
+    },
+    {
+     "root": 56,
+     "layer": 1,
+     "file": "nylon/56_1.flac",
+     "seconds": 3.765,
+     "source": "Meta Open Sound CC0: INSGuitarNylon_StringG_Vel02Pick_Gs3_01.ogg",
+     "gainDb": -0.02
+    },
+    {
+     "root": 56,
+     "layer": 2,
+     "file": "nylon/56_2.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarNylon_StringG_Vel03Pick_Gs3_01.ogg",
+     "gainDb": -0.16
+    },
+    {
+     "root": 58,
+     "layer": 0,
+     "file": "nylon/58_0.flac",
+     "seconds": 4.194,
+     "source": "Meta Open Sound CC0: INSGuitarNylon_StringG_Vel01Finger_As3_01.ogg",
+     "gainDb": 0.0
+    },
+    {
+     "root": 58,
+     "layer": 1,
+     "file": "nylon/58_1.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarNylon_StringG_Vel02Pick_As3_01.ogg",
+     "gainDb": -0.16
+    },
+    {
+     "root": 58,
+     "layer": 2,
+     "file": "nylon/58_2.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarNylon_StringG_Vel03Pick_As3_01.ogg",
+     "gainDb": -0.01
+    },
+    {
+     "root": 60,
+     "layer": 0,
+     "file": "nylon/60_0.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarNylon_StringB_Vel01Finger_C4_01.ogg",
+     "gainDb": -0.06
+    },
+    {
+     "root": 60,
+     "layer": 1,
+     "file": "nylon/60_1.flac",
+     "seconds": 4.129,
+     "source": "Meta Open Sound CC0: INSGuitarNylon_StringB_Vel02Pick_C4_01.ogg",
+     "gainDb": -0.07
+    },
+    {
+     "root": 60,
+     "layer": 2,
+     "file": "nylon/60_2.flac",
+     "seconds": 3.889,
+     "source": "Meta Open Sound CC0: INSGuitarNylon_StringB_Vel03Pick_C4_01.ogg",
+     "gainDb": 0.0
+    },
+    {
+     "root": 62,
+     "layer": 0,
+     "file": "nylon/62_0.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarNylon_StringB_Vel01Finger_D4_01.ogg",
+     "gainDb": -0.09
+    },
+    {
+     "root": 62,
+     "layer": 1,
+     "file": "nylon/62_1.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarNylon_StringB_Vel02Pick_D4_01.ogg",
+     "gainDb": 0.0
+    },
+    {
+     "root": 62,
+     "layer": 2,
+     "file": "nylon/62_2.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarNylon_StringB_Vel03Pick_D4_01.ogg",
+     "gainDb": 0.04
+    },
+    {
+     "root": 64,
+     "layer": 0,
+     "file": "nylon/64_0.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarNylon_StringHighE_Vel01Finger_E4_01.ogg",
+     "gainDb": -0.03
+    },
+    {
+     "root": 64,
+     "layer": 1,
+     "file": "nylon/64_1.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarNylon_StringHighE_Vel02Pick_E4_01.ogg",
+     "gainDb": -0.09
+    },
+    {
+     "root": 64,
+     "layer": 2,
+     "file": "nylon/64_2.flac",
+     "seconds": 4.2,
+     "source": "Meta Open Sound CC0: INSGuitarNylon_StringHighE_Vel03Pick_E4_01.ogg",
+     "gainDb": 0.14
+    },
+    {
+     "root": 66,
+     "layer": 0,
+     "file": "nylon/66_0.flac",
+     "seconds": 3.602,
+     "source": "Meta Open Sound CC0: INSGuitarNylon_StringHighE_Vel01Finger_Fs4_01.ogg",
+     "gainDb": 0.04
+    },
+    {
+     "root": 66,
+     "layer": 1,
+     "file": "nylon/66_1.flac",
+     "seconds": 3.862,
+     "source": "Meta Open Sound CC0: INSGuitarNylon_StringHighE_Vel02Pick_Fs4_01.ogg",
+     "gainDb": 0.03
+    },
+    {
+     "root": 66,
+     "layer": 2,
+     "file": "nylon/66_2.flac",
+     "seconds": 4.034,
+     "source": "Meta Open Sound CC0: INSGuitarNylon_StringHighE_Vel03Pick_Fs4_01.ogg",
+     "gainDb": 0.75
+    },
+    {
+     "root": 68,
+     "layer": 0,
+     "file": "nylon/68_0.flac",
+     "seconds": 3.548,
+     "source": "Meta Open Sound CC0: INSGuitarNylon_StringHighE_Vel01Finger_Gs4_01.ogg",
+     "gainDb": -0.01
+    },
+    {
+     "root": 68,
+     "layer": 1,
+     "file": "nylon/68_1.flac",
+     "seconds": 3.763,
+     "source": "Meta Open Sound CC0: INSGuitarNylon_StringHighE_Vel02Pick_Gs4_01.ogg",
+     "gainDb": 0.01
+    },
+    {
+     "root": 68,
+     "layer": 2,
+     "file": "nylon/68_2.flac",
+     "seconds": 4.129,
+     "source": "Meta Open Sound CC0: INSGuitarNylon_StringHighE_Vel03Pick_Gs4_01.ogg",
+     "gainDb": 0.11
+    },
+    {
+     "root": 70,
+     "layer": 0,
+     "file": "nylon/70_0.flac",
+     "seconds": 2.084,
+     "source": "Meta Open Sound CC0: INSGuitarNylon_StringHighE_Vel01Finger_As4_01.ogg",
+     "gainDb": 0.15
+    },
+    {
+     "root": 70,
+     "layer": 1,
+     "file": "nylon/70_1.flac",
+     "seconds": 3.39,
+     "source": "Meta Open Sound CC0: INSGuitarNylon_StringHighE_Vel02Pick_As4_01.ogg",
+     "gainDb": 0.04
+    },
+    {
+     "root": 70,
+     "layer": 2,
+     "file": "nylon/70_2.flac",
+     "seconds": 3.303,
+     "source": "Meta Open Sound CC0: INSGuitarNylon_StringHighE_Vel03Pick_As4_01.ogg",
+     "gainDb": 0.14
+    },
+    {
+     "root": 72,
+     "layer": 0,
+     "file": "nylon/72_0.flac",
+     "seconds": 2.091,
+     "source": "Meta Open Sound CC0: INSGuitarNylon_StringHighE_Vel01Finger_C5_01.ogg",
+     "gainDb": 0.22
+    },
+    {
+     "root": 72,
+     "layer": 1,
+     "file": "nylon/72_1.flac",
+     "seconds": 2.592,
+     "source": "Meta Open Sound CC0: INSGuitarNylon_StringHighE_Vel02Pick_C5_01.ogg",
+     "gainDb": 0.21
+    },
+    {
+     "root": 72,
+     "layer": 2,
+     "file": "nylon/72_2.flac",
+     "seconds": 2.635,
+     "source": "Meta Open Sound CC0: INSGuitarNylon_StringHighE_Vel03Pick_C5_01.ogg",
+     "gainDb": 0.75
+    },
+    {
+     "root": 74,
+     "layer": 0,
+     "file": "nylon/74_0.flac",
+     "seconds": 1.504,
+     "source": "Meta Open Sound CC0: INSGuitarNylon_StringHighE_Vel01Finger_D5_01.ogg",
+     "gainDb": 0.21
+    },
+    {
+     "root": 74,
+     "layer": 1,
+     "file": "nylon/74_1.flac",
+     "seconds": 2.494,
+     "source": "Meta Open Sound CC0: INSGuitarNylon_StringHighE_Vel02Pick_D5_01.ogg",
+     "gainDb": 0.21
+    },
+    {
+     "root": 74,
+     "layer": 2,
+     "file": "nylon/74_2.flac",
+     "seconds": 2.671,
+     "source": "Meta Open Sound CC0: INSGuitarNylon_StringHighE_Vel03Pick_D5_01.ogg",
+     "gainDb": 0.23
+    },
+    {
+     "root": 76,
+     "layer": 0,
+     "file": "nylon/76_0.flac",
+     "seconds": 1.619,
+     "source": "Meta Open Sound CC0: INSGuitarNylon_StringHighE_Vel01Finger_E5_01.ogg",
+     "gainDb": 0.74
+    },
+    {
+     "root": 76,
+     "layer": 1,
+     "file": "nylon/76_1.flac",
+     "seconds": 2.512,
+     "source": "Meta Open Sound CC0: INSGuitarNylon_StringHighE_Vel02Pick_E5_01.ogg",
+     "gainDb": 0.17
+    },
+    {
+     "root": 76,
+     "layer": 2,
+     "file": "nylon/76_2.flac",
+     "seconds": 2.284,
+     "source": "Meta Open Sound CC0: INSGuitarNylon_StringHighE_Vel03Pick_E5_01.ogg",
+     "gainDb": 0.75
+    }
+   ]
+  },
+  "organ": {
+   "license": "MIT (MuseScore_General)",
+   "samples": [
+    {
+     "root": 36,
+     "layer": 0,
+     "file": "organ/36_0.flac",
+     "seconds": 7.0,
+     "source": "MuseScore_General MIT prog16",
+     "gainDb": 0.0
+    },
+    {
+     "root": 39,
+     "layer": 0,
+     "file": "organ/39_0.flac",
+     "seconds": 7.0,
+     "source": "MuseScore_General MIT prog16",
+     "gainDb": -0.0
+    },
+    {
+     "root": 42,
+     "layer": 0,
+     "file": "organ/42_0.flac",
+     "seconds": 7.0,
+     "source": "MuseScore_General MIT prog16",
+     "gainDb": -0.0
+    },
+    {
+     "root": 45,
+     "layer": 0,
+     "file": "organ/45_0.flac",
+     "seconds": 7.0,
+     "source": "MuseScore_General MIT prog16",
+     "gainDb": -0.0
+    },
+    {
+     "root": 48,
+     "layer": 0,
+     "file": "organ/48_0.flac",
+     "seconds": 7.0,
+     "source": "MuseScore_General MIT prog16",
+     "gainDb": 0.0
+    },
+    {
+     "root": 51,
+     "layer": 0,
+     "file": "organ/51_0.flac",
+     "seconds": 7.0,
+     "source": "MuseScore_General MIT prog16",
+     "gainDb": -0.0
+    },
+    {
+     "root": 54,
+     "layer": 0,
+     "file": "organ/54_0.flac",
+     "seconds": 7.0,
+     "source": "MuseScore_General MIT prog16",
+     "gainDb": 0.0
+    },
+    {
+     "root": 57,
+     "layer": 0,
+     "file": "organ/57_0.flac",
+     "seconds": 7.0,
+     "source": "MuseScore_General MIT prog16",
+     "gainDb": -0.0
+    },
+    {
+     "root": 60,
+     "layer": 0,
+     "file": "organ/60_0.flac",
+     "seconds": 7.0,
+     "source": "MuseScore_General MIT prog16",
+     "gainDb": -0.0
+    },
+    {
+     "root": 63,
+     "layer": 0,
+     "file": "organ/63_0.flac",
+     "seconds": 7.0,
+     "source": "MuseScore_General MIT prog16",
+     "gainDb": -0.0
+    },
+    {
+     "root": 66,
+     "layer": 0,
+     "file": "organ/66_0.flac",
+     "seconds": 7.0,
+     "source": "MuseScore_General MIT prog16",
+     "gainDb": -0.0
+    },
+    {
+     "root": 69,
+     "layer": 0,
+     "file": "organ/69_0.flac",
+     "seconds": 7.0,
+     "source": "MuseScore_General MIT prog16",
+     "gainDb": 0.0
+    },
+    {
+     "root": 72,
+     "layer": 0,
+     "file": "organ/72_0.flac",
+     "seconds": 7.0,
+     "source": "MuseScore_General MIT prog16",
+     "gainDb": 0.0
+    },
+    {
+     "root": 75,
+     "layer": 0,
+     "file": "organ/75_0.flac",
+     "seconds": 7.0,
+     "source": "MuseScore_General MIT prog16",
+     "gainDb": 0.0
+    },
+    {
+     "root": 78,
+     "layer": 0,
+     "file": "organ/78_0.flac",
+     "seconds": 7.0,
+     "source": "MuseScore_General MIT prog16",
+     "gainDb": 0.0
+    },
+    {
+     "root": 81,
+     "layer": 0,
+     "file": "organ/81_0.flac",
+     "seconds": 7.0,
+     "source": "MuseScore_General MIT prog16",
+     "gainDb": 0.0
+    },
+    {
+     "root": 84,
+     "layer": 0,
+     "file": "organ/84_0.flac",
+     "seconds": 7.0,
+     "source": "MuseScore_General MIT prog16",
+     "gainDb": 0.0
+    }
+   ]
+  },
+  "pad": {
+   "license": "MIT (MuseScore_General)",
+   "samples": [
+    {
+     "root": 36,
+     "layer": 0,
+     "file": "pad/36_0.flac",
+     "seconds": 7.0,
+     "source": "MuseScore_General MIT prog89",
+     "gainDb": -0.0
+    },
+    {
+     "root": 39,
+     "layer": 0,
+     "file": "pad/39_0.flac",
+     "seconds": 7.0,
+     "source": "MuseScore_General MIT prog89",
+     "gainDb": -0.0
+    },
+    {
+     "root": 42,
+     "layer": 0,
+     "file": "pad/42_0.flac",
+     "seconds": 7.0,
+     "source": "MuseScore_General MIT prog89",
+     "gainDb": -0.0
+    },
+    {
+     "root": 45,
+     "layer": 0,
+     "file": "pad/45_0.flac",
+     "seconds": 7.0,
+     "source": "MuseScore_General MIT prog89",
+     "gainDb": -0.0
+    },
+    {
+     "root": 48,
+     "layer": 0,
+     "file": "pad/48_0.flac",
+     "seconds": 7.0,
+     "source": "MuseScore_General MIT prog89",
+     "gainDb": -0.0
+    },
+    {
+     "root": 51,
+     "layer": 0,
+     "file": "pad/51_0.flac",
+     "seconds": 3.5,
+     "source": "MuseScore_General MIT prog89",
+     "gainDb": 0.0
+    },
+    {
+     "root": 54,
+     "layer": 0,
+     "file": "pad/54_0.flac",
+     "seconds": 3.5,
+     "source": "MuseScore_General MIT prog89",
+     "gainDb": 0.0
+    },
+    {
+     "root": 57,
+     "layer": 0,
+     "file": "pad/57_0.flac",
+     "seconds": 7.0,
+     "source": "MuseScore_General MIT prog89",
+     "gainDb": 0.0
+    },
+    {
+     "root": 60,
+     "layer": 0,
+     "file": "pad/60_0.flac",
+     "seconds": 7.0,
+     "source": "MuseScore_General MIT prog89",
+     "gainDb": 0.0
+    },
+    {
+     "root": 63,
+     "layer": 0,
+     "file": "pad/63_0.flac",
+     "seconds": 7.0,
+     "source": "MuseScore_General MIT prog89",
+     "gainDb": 0.0
+    },
+    {
+     "root": 66,
+     "layer": 0,
+     "file": "pad/66_0.flac",
+     "seconds": 7.0,
+     "source": "MuseScore_General MIT prog89",
+     "gainDb": 0.0
+    },
+    {
+     "root": 69,
+     "layer": 0,
+     "file": "pad/69_0.flac",
+     "seconds": 7.0,
+     "source": "MuseScore_General MIT prog89",
+     "gainDb": 0.0
+    },
+    {
+     "root": 72,
+     "layer": 0,
+     "file": "pad/72_0.flac",
+     "seconds": 7.0,
+     "source": "MuseScore_General MIT prog89",
+     "gainDb": 0.0
+    },
+    {
+     "root": 75,
+     "layer": 0,
+     "file": "pad/75_0.flac",
+     "seconds": 7.0,
+     "source": "MuseScore_General MIT prog89",
+     "gainDb": -0.0
+    },
+    {
+     "root": 78,
+     "layer": 0,
+     "file": "pad/78_0.flac",
+     "seconds": 7.0,
+     "source": "MuseScore_General MIT prog89",
+     "gainDb": 0.0
+    },
+    {
+     "root": 81,
+     "layer": 0,
+     "file": "pad/81_0.flac",
+     "seconds": 7.0,
+     "source": "MuseScore_General MIT prog89",
+     "gainDb": -0.0
+    },
+    {
+     "root": 84,
+     "layer": 0,
+     "file": "pad/84_0.flac",
+     "seconds": 7.0,
+     "source": "MuseScore_General MIT prog89",
+     "gainDb": -0.0
+    }
+   ]
+  },
+  "piano": {
+   "license": "CC BY 3.0 (Salamander Grand Piano V3, Alexander Holm)",
+   "samples": [
+    {
+     "root": 33,
+     "layer": 0,
+     "file": "piano/33_0.flac",
+     "seconds": 8.0,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": 1.47
+    },
+    {
+     "root": 33,
+     "layer": 1,
+     "file": "piano/33_1.flac",
+     "seconds": 8.0,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": 0.13
+    },
+    {
+     "root": 33,
+     "layer": 2,
+     "file": "piano/33_2.flac",
+     "seconds": 8.0,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": -1.0
+    },
+    {
+     "root": 33,
+     "layer": 3,
+     "file": "piano/33_3.flac",
+     "seconds": 8.0,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": -2.08
+    },
+    {
+     "root": 36,
+     "layer": 0,
+     "file": "piano/36_0.flac",
+     "seconds": 8.0,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": 1.61
+    },
+    {
+     "root": 36,
+     "layer": 1,
+     "file": "piano/36_1.flac",
+     "seconds": 8.0,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": 0.33
+    },
+    {
+     "root": 36,
+     "layer": 2,
+     "file": "piano/36_2.flac",
+     "seconds": 8.0,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": -0.83
+    },
+    {
+     "root": 36,
+     "layer": 3,
+     "file": "piano/36_3.flac",
+     "seconds": 8.0,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": -1.89
+    },
+    {
+     "root": 39,
+     "layer": 0,
+     "file": "piano/39_0.flac",
+     "seconds": 8.0,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": 0.68
+    },
+    {
+     "root": 39,
+     "layer": 1,
+     "file": "piano/39_1.flac",
+     "seconds": 8.0,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": -0.46
+    },
+    {
+     "root": 39,
+     "layer": 2,
+     "file": "piano/39_2.flac",
+     "seconds": 8.0,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": -1.49
+    },
+    {
+     "root": 39,
+     "layer": 3,
+     "file": "piano/39_3.flac",
+     "seconds": 8.0,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": -2.31
+    },
+    {
+     "root": 42,
+     "layer": 0,
+     "file": "piano/42_0.flac",
+     "seconds": 8.0,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": 1.25
+    },
+    {
+     "root": 42,
+     "layer": 1,
+     "file": "piano/42_1.flac",
+     "seconds": 8.0,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": 0.06
+    },
+    {
+     "root": 42,
+     "layer": 2,
+     "file": "piano/42_2.flac",
+     "seconds": 8.0,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": -0.98
+    },
+    {
+     "root": 42,
+     "layer": 3,
+     "file": "piano/42_3.flac",
+     "seconds": 8.0,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": -2.13
+    },
+    {
+     "root": 45,
+     "layer": 0,
+     "file": "piano/45_0.flac",
+     "seconds": 8.0,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": -0.07
+    },
+    {
+     "root": 45,
+     "layer": 1,
+     "file": "piano/45_1.flac",
+     "seconds": 8.0,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": -1.27
+    },
+    {
+     "root": 45,
+     "layer": 2,
+     "file": "piano/45_2.flac",
+     "seconds": 8.0,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": -2.36
+    },
+    {
+     "root": 45,
+     "layer": 3,
+     "file": "piano/45_3.flac",
+     "seconds": 8.0,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": -3.17
+    },
+    {
+     "root": 48,
+     "layer": 0,
+     "file": "piano/48_0.flac",
+     "seconds": 6.0,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": 0.45
+    },
+    {
+     "root": 48,
+     "layer": 1,
+     "file": "piano/48_1.flac",
+     "seconds": 6.0,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": -0.82
+    },
+    {
+     "root": 48,
+     "layer": 2,
+     "file": "piano/48_2.flac",
+     "seconds": 6.0,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": -1.9
+    },
+    {
+     "root": 48,
+     "layer": 3,
+     "file": "piano/48_3.flac",
+     "seconds": 6.0,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": -2.89
+    },
+    {
+     "root": 51,
+     "layer": 0,
+     "file": "piano/51_0.flac",
+     "seconds": 6.0,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": -0.19
+    },
+    {
+     "root": 51,
+     "layer": 1,
+     "file": "piano/51_1.flac",
+     "seconds": 6.0,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": -1.43
+    },
+    {
+     "root": 51,
+     "layer": 2,
+     "file": "piano/51_2.flac",
+     "seconds": 6.0,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": -2.53
+    },
+    {
+     "root": 51,
+     "layer": 3,
+     "file": "piano/51_3.flac",
+     "seconds": 6.0,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": -3.49
+    },
+    {
+     "root": 54,
+     "layer": 0,
+     "file": "piano/54_0.flac",
+     "seconds": 6.0,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": 3.45
+    },
+    {
+     "root": 54,
+     "layer": 1,
+     "file": "piano/54_1.flac",
+     "seconds": 6.0,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": 2.16
+    },
+    {
+     "root": 54,
+     "layer": 2,
+     "file": "piano/54_2.flac",
+     "seconds": 6.0,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": 1.04
+    },
+    {
+     "root": 54,
+     "layer": 3,
+     "file": "piano/54_3.flac",
+     "seconds": 6.0,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": 0.04
+    },
+    {
+     "root": 57,
+     "layer": 0,
+     "file": "piano/57_0.flac",
+     "seconds": 6.0,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": 4.54
+    },
+    {
+     "root": 57,
+     "layer": 1,
+     "file": "piano/57_1.flac",
+     "seconds": 6.0,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": 3.17
+    },
+    {
+     "root": 57,
+     "layer": 2,
+     "file": "piano/57_2.flac",
+     "seconds": 6.0,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": 2.02
+    },
+    {
+     "root": 57,
+     "layer": 3,
+     "file": "piano/57_3.flac",
+     "seconds": 6.0,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": 0.84
+    },
+    {
+     "root": 60,
+     "layer": 0,
+     "file": "piano/60_0.flac",
+     "seconds": 6.0,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": 0.65
+    },
+    {
+     "root": 60,
+     "layer": 1,
+     "file": "piano/60_1.flac",
+     "seconds": 6.0,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": -0.72
+    },
+    {
+     "root": 60,
+     "layer": 2,
+     "file": "piano/60_2.flac",
+     "seconds": 6.0,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": -1.88
+    },
+    {
+     "root": 60,
+     "layer": 3,
+     "file": "piano/60_3.flac",
+     "seconds": 6.0,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": -2.9
+    },
+    {
+     "root": 63,
+     "layer": 0,
+     "file": "piano/63_0.flac",
+     "seconds": 6.0,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": 0.24
+    },
+    {
+     "root": 63,
+     "layer": 1,
+     "file": "piano/63_1.flac",
+     "seconds": 6.0,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": -1.0
+    },
+    {
+     "root": 63,
+     "layer": 2,
+     "file": "piano/63_2.flac",
+     "seconds": 6.0,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": -2.08
+    },
+    {
+     "root": 63,
+     "layer": 3,
+     "file": "piano/63_3.flac",
+     "seconds": 6.0,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": -3.04
+    },
+    {
+     "root": 66,
+     "layer": 0,
+     "file": "piano/66_0.flac",
+     "seconds": 6.0,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": 0.01
+    },
+    {
+     "root": 66,
+     "layer": 1,
+     "file": "piano/66_1.flac",
+     "seconds": 6.0,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": -1.28
+    },
+    {
+     "root": 66,
+     "layer": 2,
+     "file": "piano/66_2.flac",
+     "seconds": 6.0,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": -2.4
+    },
+    {
+     "root": 66,
+     "layer": 3,
+     "file": "piano/66_3.flac",
+     "seconds": 6.0,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": -3.38
+    },
+    {
+     "root": 69,
+     "layer": 0,
+     "file": "piano/69_0.flac",
+     "seconds": 6.0,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": 3.11
+    },
+    {
+     "root": 69,
+     "layer": 1,
+     "file": "piano/69_1.flac",
+     "seconds": 6.0,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": 1.8
+    },
+    {
+     "root": 69,
+     "layer": 2,
+     "file": "piano/69_2.flac",
+     "seconds": 6.0,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": 0.6
+    },
+    {
+     "root": 69,
+     "layer": 3,
+     "file": "piano/69_3.flac",
+     "seconds": 6.0,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": -0.21
+    },
+    {
+     "root": 72,
+     "layer": 0,
+     "file": "piano/72_0.flac",
+     "seconds": 4.5,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": 6.0
+    },
+    {
+     "root": 72,
+     "layer": 1,
+     "file": "piano/72_1.flac",
+     "seconds": 4.5,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": 6.0
+    },
+    {
+     "root": 72,
+     "layer": 2,
+     "file": "piano/72_2.flac",
+     "seconds": 4.5,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": 4.87
+    },
+    {
+     "root": 72,
+     "layer": 3,
+     "file": "piano/72_3.flac",
+     "seconds": 4.5,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": 3.82
+    },
+    {
+     "root": 75,
+     "layer": 0,
+     "file": "piano/75_0.flac",
+     "seconds": 4.5,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": 2.92
+    },
+    {
+     "root": 75,
+     "layer": 1,
+     "file": "piano/75_1.flac",
+     "seconds": 4.5,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": 1.65
+    },
+    {
+     "root": 75,
+     "layer": 2,
+     "file": "piano/75_2.flac",
+     "seconds": 4.5,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": 0.55
+    },
+    {
+     "root": 75,
+     "layer": 3,
+     "file": "piano/75_3.flac",
+     "seconds": 4.5,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": -0.47
+    },
+    {
+     "root": 78,
+     "layer": 0,
+     "file": "piano/78_0.flac",
+     "seconds": 4.5,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": 2.06
+    },
+    {
+     "root": 78,
+     "layer": 1,
+     "file": "piano/78_1.flac",
+     "seconds": 4.5,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": 0.77
+    },
+    {
+     "root": 78,
+     "layer": 2,
+     "file": "piano/78_2.flac",
+     "seconds": 4.5,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": -0.34
+    },
+    {
+     "root": 78,
+     "layer": 3,
+     "file": "piano/78_3.flac",
+     "seconds": 4.5,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": -1.3
+    },
+    {
+     "root": 81,
+     "layer": 0,
+     "file": "piano/81_0.flac",
+     "seconds": 4.5,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": 0.6
+    },
+    {
+     "root": 81,
+     "layer": 1,
+     "file": "piano/81_1.flac",
+     "seconds": 4.5,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": -0.52
+    },
+    {
+     "root": 81,
+     "layer": 2,
+     "file": "piano/81_2.flac",
+     "seconds": 4.5,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": -1.67
+    },
+    {
+     "root": 81,
+     "layer": 3,
+     "file": "piano/81_3.flac",
+     "seconds": 4.5,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": -2.59
+    },
+    {
+     "root": 84,
+     "layer": 0,
+     "file": "piano/84_0.flac",
+     "seconds": 4.5,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": 1.41
+    },
+    {
+     "root": 84,
+     "layer": 1,
+     "file": "piano/84_1.flac",
+     "seconds": 4.5,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": 0.32
+    },
+    {
+     "root": 84,
+     "layer": 2,
+     "file": "piano/84_2.flac",
+     "seconds": 4.5,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": -0.82
+    },
+    {
+     "root": 84,
+     "layer": 3,
+     "file": "piano/84_3.flac",
+     "seconds": 4.5,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": -1.67
+    },
+    {
+     "root": 87,
+     "layer": 0,
+     "file": "piano/87_0.flac",
+     "seconds": 4.5,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": 2.94
+    },
+    {
+     "root": 87,
+     "layer": 1,
+     "file": "piano/87_1.flac",
+     "seconds": 4.5,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": 1.77
+    },
+    {
+     "root": 87,
+     "layer": 2,
+     "file": "piano/87_2.flac",
+     "seconds": 4.5,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": 0.38
+    },
+    {
+     "root": 87,
+     "layer": 3,
+     "file": "piano/87_3.flac",
+     "seconds": 4.5,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": -0.35
+    },
+    {
+     "root": 90,
+     "layer": 0,
+     "file": "piano/90_0.flac",
+     "seconds": 4.5,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": 0.78
+    },
+    {
+     "root": 90,
+     "layer": 1,
+     "file": "piano/90_1.flac",
+     "seconds": 4.5,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": -0.4
+    },
+    {
+     "root": 90,
+     "layer": 2,
+     "file": "piano/90_2.flac",
+     "seconds": 4.5,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": -0.74
+    },
+    {
+     "root": 90,
+     "layer": 3,
+     "file": "piano/90_3.flac",
+     "seconds": 4.5,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": -0.01
+    },
+    {
+     "root": 93,
+     "layer": 0,
+     "file": "piano/93_0.flac",
+     "seconds": 4.5,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": 3.92
+    },
+    {
+     "root": 93,
+     "layer": 1,
+     "file": "piano/93_1.flac",
+     "seconds": 4.5,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": 2.62
+    },
+    {
+     "root": 93,
+     "layer": 2,
+     "file": "piano/93_2.flac",
+     "seconds": 4.5,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": 1.23
+    },
+    {
+     "root": 93,
+     "layer": 3,
+     "file": "piano/93_3.flac",
+     "seconds": 4.5,
+     "source": "Salamander Grand Piano V3 CC BY 3.0 (Alexander Holm)",
+     "gainDb": 0.54
+    }
+   ]
+  },
+  "sax": {
+   "license": "CC0 1.0 (VCSL)",
+   "samples": [
+    {
+     "root": 43,
+     "layer": 0,
+     "file": "sax/43_0.flac",
+     "seconds": 6.0,
+     "source": "VCSL CC0 tenor sax: BrettTenor_Vib_Main_A#1_var2.wav",
+     "gainDb": -1.05
+    },
+    {
+     "root": 45,
+     "layer": 0,
+     "file": "sax/45_0.flac",
+     "seconds": 6.0,
+     "source": "VCSL CC0 tenor sax: BrettTenor_Vib_Main_A#1_var2.wav",
+     "gainDb": -1.07
+    },
+    {
+     "root": 47,
+     "layer": 0,
+     "file": "sax/47_0.flac",
+     "seconds": 6.0,
+     "source": "VCSL CC0 tenor sax: BrettTenor_Vib_Main_A#1_var2.wav",
+     "gainDb": -1.11
+    },
+    {
+     "root": 49,
+     "layer": 0,
+     "file": "sax/49_0.flac",
+     "seconds": 6.0,
+     "source": "VCSL CC0 tenor sax: BrettTenor_Vib_Main_C2_var4.wav",
+     "gainDb": -0.85
+    },
+    {
+     "root": 51,
+     "layer": 0,
+     "file": "sax/51_0.flac",
+     "seconds": 6.0,
+     "source": "VCSL CC0 tenor sax: BrettTenor_Vib_Main_D2_var2.wav",
+     "gainDb": -0.97
+    },
+    {
+     "root": 53,
+     "layer": 0,
+     "file": "sax/53_0.flac",
+     "seconds": 6.0,
+     "source": "VCSL CC0 tenor sax: BrettTenor_Vib_Main_E2_var2.wav",
+     "gainDb": -1.61
+    },
+    {
+     "root": 55,
+     "layer": 0,
+     "file": "sax/55_0.flac",
+     "seconds": 6.0,
+     "source": "VCSL CC0 tenor sax: BrettTenor_Vib_Main_F#2_var3.wav",
+     "gainDb": -1.59
+    },
+    {
+     "root": 57,
+     "layer": 0,
+     "file": "sax/57_0.flac",
+     "seconds": 6.0,
+     "source": "VCSL CC0 tenor sax: BrettTenor_Vib_Main_A#2_var4.wav",
+     "gainDb": 0.82
+    },
+    {
+     "root": 59,
+     "layer": 0,
+     "file": "sax/59_0.flac",
+     "seconds": 6.0,
+     "source": "VCSL CC0 tenor sax: BrettTenor_Vib_Main_A#2_var4.wav",
+     "gainDb": 0.69
+    },
+    {
+     "root": 61,
+     "layer": 0,
+     "file": "sax/61_0.flac",
+     "seconds": 6.0,
+     "source": "VCSL CC0 tenor sax: BrettTenor_Vib_Main_C3_var1.wav",
+     "gainDb": -0.52
+    },
+    {
+     "root": 63,
+     "layer": 0,
+     "file": "sax/63_0.flac",
+     "seconds": 6.0,
+     "source": "VCSL CC0 tenor sax: BrettTenor_Vib_Main_D3_var1.wav",
+     "gainDb": 0.9
+    },
+    {
+     "root": 65,
+     "layer": 0,
+     "file": "sax/65_0.flac",
+     "seconds": 6.0,
+     "source": "VCSL CC0 tenor sax: BrettTenor_Vib_Main_E3_var3.wav",
+     "gainDb": -1.95
+    },
+    {
+     "root": 67,
+     "layer": 0,
+     "file": "sax/67_0.flac",
+     "seconds": 6.0,
+     "source": "VCSL CC0 tenor sax: BrettTenor_Vib_Main_F#3_var2.wav",
+     "gainDb": -1.87
+    },
+    {
+     "root": 69,
+     "layer": 0,
+     "file": "sax/69_0.flac",
+     "seconds": 6.0,
+     "source": "VCSL CC0 tenor sax: BrettTenor_Vib_Main_A#3_var3.wav",
+     "gainDb": 2.54
+    },
+    {
+     "root": 71,
+     "layer": 0,
+     "file": "sax/71_0.flac",
+     "seconds": 6.0,
+     "source": "VCSL CC0 tenor sax: BrettTenor_Vib_Main_A#3_var3.wav",
+     "gainDb": 2.45
+    },
+    {
+     "root": 73,
+     "layer": 0,
+     "file": "sax/73_0.flac",
+     "seconds": 6.0,
+     "source": "VCSL CC0 tenor sax: BrettTenor_Vib_Main_C4_var2.wav",
+     "gainDb": 1.2
+    },
+    {
+     "root": 75,
+     "layer": 0,
+     "file": "sax/75_0.flac",
+     "seconds": 6.0,
+     "source": "VCSL CC0 tenor sax: BrettTenor_Vib_Main_D4_var1.wav",
+     "gainDb": 1.34
+    },
+    {
+     "root": 77,
+     "layer": 0,
+     "file": "sax/77_0.flac",
+     "seconds": 6.0,
+     "source": "VCSL CC0 tenor sax: BrettTenor_Vib_Main_E4_var4.wav",
+     "gainDb": 0.55
+    },
+    {
+     "root": 79,
+     "layer": 0,
+     "file": "sax/79_0.flac",
+     "seconds": 6.0,
+     "source": "VCSL CC0 tenor sax: BrettTenor_Vib_Main_G4_var3.wav",
+     "gainDb": 0.75
+    },
+    {
+     "root": 81,
+     "layer": 0,
+     "file": "sax/81_0.flac",
+     "seconds": 6.0,
+     "source": "VCSL CC0 tenor sax: BrettTenor_Vib_Main_A#4_var2.wav",
+     "gainDb": 5.73
+    }
+   ]
+  },
+  "strings": {
+   "license": "CC0 1.0 (VSCO 2 CE)",
+   "samples": [
+    {
+     "root": 36,
+     "layer": 0,
+     "file": "strings/36_0.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: cello:susvib_C1_v1_1.wav",
+     "gainDb": 2.86
+    },
+    {
+     "root": 36,
+     "layer": 1,
+     "file": "strings/36_1.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: cello:susvib_C1_v3_1.wav",
+     "gainDb": -1.76
+    },
+    {
+     "root": 38,
+     "layer": 0,
+     "file": "strings/38_0.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: cello:susvib_C1_v1_1.wav",
+     "gainDb": 1.54
+    },
+    {
+     "root": 38,
+     "layer": 1,
+     "file": "strings/38_1.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: cello:susvib_C1_v3_1.wav",
+     "gainDb": -1.72
+    },
+    {
+     "root": 40,
+     "layer": 0,
+     "file": "strings/40_0.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: cello:susvib_E1_v1_2.wav",
+     "gainDb": -0.83
+    },
+    {
+     "root": 40,
+     "layer": 1,
+     "file": "strings/40_1.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: cello:susvib_E1_v3_1.wav",
+     "gainDb": -1.98
+    },
+    {
+     "root": 42,
+     "layer": 0,
+     "file": "strings/42_0.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: cello:susvib_G1_v1_1.wav",
+     "gainDb": 0.36
+    },
+    {
+     "root": 42,
+     "layer": 1,
+     "file": "strings/42_1.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: cello:susvib_G1_v3_1.wav",
+     "gainDb": -3.48
+    },
+    {
+     "root": 44,
+     "layer": 0,
+     "file": "strings/44_0.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: cello:susvib_G1_v1_1.wav",
+     "gainDb": 0.15
+    },
+    {
+     "root": 44,
+     "layer": 1,
+     "file": "strings/44_1.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: cello:susvib_G1_v3_1.wav",
+     "gainDb": -3.42
+    },
+    {
+     "root": 46,
+     "layer": 0,
+     "file": "strings/46_0.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: cello:susvib_B1_v1_1.wav",
+     "gainDb": -1.58
+    },
+    {
+     "root": 46,
+     "layer": 1,
+     "file": "strings/46_1.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: cello:susvib_B1_v3_1.wav",
+     "gainDb": -3.97
+    },
+    {
+     "root": 48,
+     "layer": 0,
+     "file": "strings/48_0.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: cello:susvib_B1_v1_1.wav, viola:ViolaEns_susvib_C2_v1_1.wav",
+     "gainDb": -1.34
+    },
+    {
+     "root": 48,
+     "layer": 1,
+     "file": "strings/48_1.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: cello:susvib_B1_v3_1.wav, viola:ViolaEns_susvib_C2_v2_1.wav",
+     "gainDb": -3.47
+    },
+    {
+     "root": 50,
+     "layer": 0,
+     "file": "strings/50_0.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: cello:susvib_D2_v1_1.wav, viola:ViolaEns_susvib_D2_v1_1.wav",
+     "gainDb": -0.9
+    },
+    {
+     "root": 50,
+     "layer": 1,
+     "file": "strings/50_1.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: cello:susvib_D2_v3_1.wav, viola:ViolaEns_susvib_D2_v2_1.wav",
+     "gainDb": -2.9
+    },
+    {
+     "root": 52,
+     "layer": 0,
+     "file": "strings/52_0.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: cello:susvib_F2_v1_1.wav, viola:ViolaEns_susvib_E2_v1_1.wav",
+     "gainDb": 0.42
+    },
+    {
+     "root": 52,
+     "layer": 1,
+     "file": "strings/52_1.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: cello:susvib_F2_v3_1.wav, viola:ViolaEns_susvib_E2_v2_1.wav",
+     "gainDb": -2.16
+    },
+    {
+     "root": 54,
+     "layer": 0,
+     "file": "strings/54_0.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: cello:susvib_F2_v1_1.wav, viola:ViolaEns_susvib_G2_v1_1.wav, violin:VlnEns_susVib_G2_v1.wav",
+     "gainDb": 0.82
+    },
+    {
+     "root": 54,
+     "layer": 1,
+     "file": "strings/54_1.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: cello:susvib_F2_v3_1.wav, viola:ViolaEns_susvib_G2_v2_1.wav, violin:VlnEns_susVib_G2_v2.wav",
+     "gainDb": -1.91
+    },
+    {
+     "root": 56,
+     "layer": 0,
+     "file": "strings/56_0.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: cello:susvib_A2_v1_1.wav, viola:ViolaEns_susvib_G2_v1_1.wav, violin:VlnEns_susVib_A2_v1.wav",
+     "gainDb": 1.12
+    },
+    {
+     "root": 56,
+     "layer": 1,
+     "file": "strings/56_1.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: cello:susvib_A2_v3_1.wav, viola:ViolaEns_susvib_G2_v2_1.wav, violin:VlnEns_susVib_A2_v2.wav",
+     "gainDb": -3.07
+    },
+    {
+     "root": 58,
+     "layer": 0,
+     "file": "strings/58_0.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: cello:susvib_A2_v1_1.wav, viola:ViolaEns_susvib_B2_v1_1.wav, violin:VlnEns_susVib_A2_v1.wav",
+     "gainDb": 0.83
+    },
+    {
+     "root": 58,
+     "layer": 1,
+     "file": "strings/58_1.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: cello:susvib_A2_v3_1.wav, viola:ViolaEns_susvib_B2_v2_1.wav, violin:VlnEns_susVib_A2_v2.wav",
+     "gainDb": -3.14
+    },
+    {
+     "root": 60,
+     "layer": 0,
+     "file": "strings/60_0.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: cello:susvib_C3_v1_1.wav, viola:ViolaEns_susvib_B2_v1_1.wav, violin:VlnEns_susVib_B2_v1.wav",
+     "gainDb": 0.56
+    },
+    {
+     "root": 60,
+     "layer": 1,
+     "file": "strings/60_1.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: cello:susvib_C3_v3_1.wav, viola:ViolaEns_susvib_B2_v2_1.wav, violin:VlnEns_susVib_B2_v2.wav",
+     "gainDb": -1.79
+    },
+    {
+     "root": 62,
+     "layer": 0,
+     "file": "strings/62_0.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: cello:susvib_C3_v1_1.wav, viola:ViolaEns_susvib_D3_v1_1.wav, violin:VlnEns_susVib_D3_v1.wav",
+     "gainDb": 1.52
+    },
+    {
+     "root": 62,
+     "layer": 1,
+     "file": "strings/62_1.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: cello:susvib_C3_v3_1.wav, viola:ViolaEns_susvib_D3_v2_1.wav, violin:VlnEns_susVib_D3_v2.wav",
+     "gainDb": -1.79
+    },
+    {
+     "root": 64,
+     "layer": 0,
+     "file": "strings/64_0.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: cello:susvib_E3_v1_1.wav, viola:ViolaEns_susvib_F3_v1_1.wav, violin:VlnEns_susVib_D3_v1.wav",
+     "gainDb": 1.04
+    },
+    {
+     "root": 64,
+     "layer": 1,
+     "file": "strings/64_1.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: cello:susvib_E3_v3_1.wav, viola:ViolaEns_susvib_F3_v2_1.wav, violin:VlnEns_susVib_D3_v2.wav",
+     "gainDb": -0.35
+    },
+    {
+     "root": 66,
+     "layer": 0,
+     "file": "strings/66_0.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: cello:susvib_G3_v1_1.wav, viola:ViolaEns_susvib_F3_v1_1.wav, violin:VlnEns_susVib_F#3_v1.wav",
+     "gainDb": 1.7
+    },
+    {
+     "root": 66,
+     "layer": 1,
+     "file": "strings/66_1.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: cello:susvib_G3_v3_1.wav, viola:ViolaEns_susvib_F3_v2_1.wav, violin:VlnEns_susVib_F#3_v2.wav",
+     "gainDb": -0.15
+    },
+    {
+     "root": 68,
+     "layer": 0,
+     "file": "strings/68_0.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: viola:ViolaEns_susvib_A3_v1_1.wav, violin:VlnEns_susVib_A3_v1.wav",
+     "gainDb": 0.61
+    },
+    {
+     "root": 68,
+     "layer": 1,
+     "file": "strings/68_1.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: viola:ViolaEns_susvib_A3_v2_1.wav, violin:VlnEns_susVib_A3_v2.wav",
+     "gainDb": -1.13
+    },
+    {
+     "root": 70,
+     "layer": 0,
+     "file": "strings/70_0.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: viola:ViolaEns_susvib_A3_v1_1.wav, violin:VlnEns_susVib_A3_v1.wav",
+     "gainDb": 0.43
+    },
+    {
+     "root": 70,
+     "layer": 1,
+     "file": "strings/70_1.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: viola:ViolaEns_susvib_A3_v2_1.wav, violin:VlnEns_susVib_A3_v2.wav",
+     "gainDb": -1.38
+    },
+    {
+     "root": 72,
+     "layer": 0,
+     "file": "strings/72_0.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: viola:ViolaEns_susvib_C4_v1_1.wav, violin:VlnEns_susVib_C4_v1.wav",
+     "gainDb": 3.5
+    },
+    {
+     "root": 72,
+     "layer": 1,
+     "file": "strings/72_1.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: viola:ViolaEns_susvib_C4_v2_1.wav, violin:VlnEns_susVib_C4_v2.wav",
+     "gainDb": -1.75
+    },
+    {
+     "root": 74,
+     "layer": 0,
+     "file": "strings/74_0.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: viola:ViolaEns_susvib_C4_v1_1.wav, violin:VlnEns_susVib_C4_v1.wav",
+     "gainDb": 3.41
+    },
+    {
+     "root": 74,
+     "layer": 1,
+     "file": "strings/74_1.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: viola:ViolaEns_susvib_C4_v2_1.wav, violin:VlnEns_susVib_C4_v2.wav",
+     "gainDb": -1.55
+    },
+    {
+     "root": 76,
+     "layer": 0,
+     "file": "strings/76_0.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: viola:ViolaEns_susvib_E4_v1_1.wav, violin:VlnEns_susVib_E4_v1.wav",
+     "gainDb": 3.67
+    },
+    {
+     "root": 76,
+     "layer": 1,
+     "file": "strings/76_1.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: viola:ViolaEns_susvib_E4_v2_1.wav, violin:VlnEns_susVib_E4_v2.wav",
+     "gainDb": -0.29
+    },
+    {
+     "root": 78,
+     "layer": 0,
+     "file": "strings/78_0.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: violin:VlnEns_susVib_G4_v1.wav",
+     "gainDb": 5.34
+    },
+    {
+     "root": 78,
+     "layer": 1,
+     "file": "strings/78_1.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: violin:VlnEns_susVib_G4_v2.wav",
+     "gainDb": 4.98
+    },
+    {
+     "root": 80,
+     "layer": 0,
+     "file": "strings/80_0.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: violin:VlnEns_susVib_G4_v1.wav",
+     "gainDb": 5.29
+    },
+    {
+     "root": 80,
+     "layer": 1,
+     "file": "strings/80_1.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: violin:VlnEns_susVib_G4_v2.wav",
+     "gainDb": 4.56
+    },
+    {
+     "root": 82,
+     "layer": 0,
+     "file": "strings/82_0.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: violin:VlnEns_susVib_B4_v1.wav",
+     "gainDb": 3.01
+    },
+    {
+     "root": 82,
+     "layer": 1,
+     "file": "strings/82_1.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: violin:VlnEns_susVib_B4_v2.wav",
+     "gainDb": 1.3
+    },
+    {
+     "root": 84,
+     "layer": 0,
+     "file": "strings/84_0.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: violin:VlnEns_susVib_B4_v1.wav",
+     "gainDb": 3.16
+    },
+    {
+     "root": 84,
+     "layer": 1,
+     "file": "strings/84_1.flac",
+     "seconds": 6.5,
+     "source": "VSCO 2 CE CC0: violin:VlnEns_susVib_B4_v2.wav",
+     "gainDb": 1.02
+    }
+   ]
+  },
+  "synthLead": {
+   "license": "MIT (MuseScore_General)",
+   "samples": [
+    {
+     "root": 36,
+     "layer": 0,
+     "file": "synthLead/36_0.flac",
+     "seconds": 5.0,
+     "source": "MuseScore_General MIT prog81",
+     "gainDb": 0.0
+    },
+    {
+     "root": 39,
+     "layer": 0,
+     "file": "synthLead/39_0.flac",
+     "seconds": 5.0,
+     "source": "MuseScore_General MIT prog81",
+     "gainDb": 0.0
+    },
+    {
+     "root": 42,
+     "layer": 0,
+     "file": "synthLead/42_0.flac",
+     "seconds": 5.0,
+     "source": "MuseScore_General MIT prog81",
+     "gainDb": 0.0
+    },
+    {
+     "root": 45,
+     "layer": 0,
+     "file": "synthLead/45_0.flac",
+     "seconds": 5.0,
+     "source": "MuseScore_General MIT prog81",
+     "gainDb": 0.0
+    },
+    {
+     "root": 48,
+     "layer": 0,
+     "file": "synthLead/48_0.flac",
+     "seconds": 5.0,
+     "source": "MuseScore_General MIT prog81",
+     "gainDb": -0.0
+    },
+    {
+     "root": 51,
+     "layer": 0,
+     "file": "synthLead/51_0.flac",
+     "seconds": 5.0,
+     "source": "MuseScore_General MIT prog81",
+     "gainDb": 0.0
+    },
+    {
+     "root": 54,
+     "layer": 0,
+     "file": "synthLead/54_0.flac",
+     "seconds": 5.0,
+     "source": "MuseScore_General MIT prog81",
+     "gainDb": 0.0
+    },
+    {
+     "root": 57,
+     "layer": 0,
+     "file": "synthLead/57_0.flac",
+     "seconds": 5.0,
+     "source": "MuseScore_General MIT prog81",
+     "gainDb": -0.0
+    },
+    {
+     "root": 60,
+     "layer": 0,
+     "file": "synthLead/60_0.flac",
+     "seconds": 5.0,
+     "source": "MuseScore_General MIT prog81",
+     "gainDb": 0.0
+    },
+    {
+     "root": 63,
+     "layer": 0,
+     "file": "synthLead/63_0.flac",
+     "seconds": 5.0,
+     "source": "MuseScore_General MIT prog81",
+     "gainDb": -0.0
+    },
+    {
+     "root": 66,
+     "layer": 0,
+     "file": "synthLead/66_0.flac",
+     "seconds": 5.0,
+     "source": "MuseScore_General MIT prog81",
+     "gainDb": -0.0
+    },
+    {
+     "root": 69,
+     "layer": 0,
+     "file": "synthLead/69_0.flac",
+     "seconds": 5.0,
+     "source": "MuseScore_General MIT prog81",
+     "gainDb": -0.0
+    },
+    {
+     "root": 72,
+     "layer": 0,
+     "file": "synthLead/72_0.flac",
+     "seconds": 5.0,
+     "source": "MuseScore_General MIT prog81",
+     "gainDb": 0.0
+    },
+    {
+     "root": 75,
+     "layer": 0,
+     "file": "synthLead/75_0.flac",
+     "seconds": 5.0,
+     "source": "MuseScore_General MIT prog81",
+     "gainDb": 0.0
+    },
+    {
+     "root": 78,
+     "layer": 0,
+     "file": "synthLead/78_0.flac",
+     "seconds": 5.0,
+     "source": "MuseScore_General MIT prog81",
+     "gainDb": -0.0
+    },
+    {
+     "root": 81,
+     "layer": 0,
+     "file": "synthLead/81_0.flac",
+     "seconds": 5.0,
+     "source": "MuseScore_General MIT prog81",
+     "gainDb": -0.0
+    },
+    {
+     "root": 84,
+     "layer": 0,
+     "file": "synthLead/84_0.flac",
+     "seconds": 5.0,
+     "source": "MuseScore_General MIT prog81",
+     "gainDb": -0.0
+    }
+   ]
+  },
+  "vibraphone": {
+   "license": "MIT (MuseScore_General)",
+   "samples": [
+    {
+     "root": 36,
+     "layer": 0,
+     "file": "vibraphone/36_0.flac",
+     "seconds": 1.352,
+     "source": "MuseScore_General MIT prog11",
+     "gainDb": 0.0
+    },
+    {
+     "root": 38,
+     "layer": 0,
+     "file": "vibraphone/38_0.flac",
+     "seconds": 1.205,
+     "source": "MuseScore_General MIT prog11",
+     "gainDb": 0.0
+    },
+    {
+     "root": 40,
+     "layer": 0,
+     "file": "vibraphone/40_0.flac",
+     "seconds": 1.073,
+     "source": "MuseScore_General MIT prog11",
+     "gainDb": 0.0
+    },
+    {
+     "root": 42,
+     "layer": 0,
+     "file": "vibraphone/42_0.flac",
+     "seconds": 0.956,
+     "source": "MuseScore_General MIT prog11",
+     "gainDb": 0.0
+    },
+    {
+     "root": 44,
+     "layer": 0,
+     "file": "vibraphone/44_0.flac",
+     "seconds": 0.852,
+     "source": "MuseScore_General MIT prog11",
+     "gainDb": 0.0
+    },
+    {
+     "root": 46,
+     "layer": 0,
+     "file": "vibraphone/46_0.flac",
+     "seconds": 0.759,
+     "source": "MuseScore_General MIT prog11",
+     "gainDb": 0.0
+    },
+    {
+     "root": 48,
+     "layer": 0,
+     "file": "vibraphone/48_0.flac",
+     "seconds": 0.676,
+     "source": "MuseScore_General MIT prog11",
+     "gainDb": 0.0
+    },
+    {
+     "root": 50,
+     "layer": 0,
+     "file": "vibraphone/50_0.flac",
+     "seconds": 0.602,
+     "source": "MuseScore_General MIT prog11",
+     "gainDb": 0.0
+    },
+    {
+     "root": 52,
+     "layer": 0,
+     "file": "vibraphone/52_0.flac",
+     "seconds": 0.537,
+     "source": "MuseScore_General MIT prog11",
+     "gainDb": 0.0
+    },
+    {
+     "root": 54,
+     "layer": 0,
+     "file": "vibraphone/54_0.flac",
+     "seconds": 0.478,
+     "source": "MuseScore_General MIT prog11",
+     "gainDb": 0.0
+    },
+    {
+     "root": 56,
+     "layer": 0,
+     "file": "vibraphone/56_0.flac",
+     "seconds": 0.426,
+     "source": "MuseScore_General MIT prog11",
+     "gainDb": 0.0
+    },
+    {
+     "root": 58,
+     "layer": 0,
+     "file": "vibraphone/58_0.flac",
+     "seconds": 0.282,
+     "source": "MuseScore_General MIT prog11",
+     "gainDb": -0.0
+    },
+    {
+     "root": 60,
+     "layer": 0,
+     "file": "vibraphone/60_0.flac",
+     "seconds": 0.251,
+     "source": "MuseScore_General MIT prog11",
+     "gainDb": -0.0
+    },
+    {
+     "root": 62,
+     "layer": 0,
+     "file": "vibraphone/62_0.flac",
+     "seconds": 0.223,
+     "source": "MuseScore_General MIT prog11",
+     "gainDb": -0.0
+    },
+    {
+     "root": 64,
+     "layer": 0,
+     "file": "vibraphone/64_0.flac",
+     "seconds": 0.241,
+     "source": "MuseScore_General MIT prog11",
+     "gainDb": -0.0
+    },
+    {
+     "root": 66,
+     "layer": 0,
+     "file": "vibraphone/66_0.flac",
+     "seconds": 0.215,
+     "source": "MuseScore_General MIT prog11",
+     "gainDb": -0.0
+    },
+    {
+     "root": 68,
+     "layer": 0,
+     "file": "vibraphone/68_0.flac",
+     "seconds": 0.216,
+     "source": "MuseScore_General MIT prog11",
+     "gainDb": -0.0
+    },
+    {
+     "root": 70,
+     "layer": 0,
+     "file": "vibraphone/70_0.flac",
+     "seconds": 0.192,
+     "source": "MuseScore_General MIT prog11",
+     "gainDb": -0.0
+    },
+    {
+     "root": 72,
+     "layer": 0,
+     "file": "vibraphone/72_0.flac",
+     "seconds": 0.197,
+     "source": "MuseScore_General MIT prog11",
+     "gainDb": -0.0
+    },
+    {
+     "root": 74,
+     "layer": 0,
+     "file": "vibraphone/74_0.flac",
+     "seconds": 0.176,
+     "source": "MuseScore_General MIT prog11",
+     "gainDb": -0.0
+    },
+    {
+     "root": 76,
+     "layer": 0,
+     "file": "vibraphone/76_0.flac",
+     "seconds": 0.156,
+     "source": "MuseScore_General MIT prog11",
+     "gainDb": -0.0
+    },
+    {
+     "root": 78,
+     "layer": 0,
+     "file": "vibraphone/78_0.flac",
+     "seconds": 0.139,
+     "source": "MuseScore_General MIT prog11",
+     "gainDb": -0.0
+    },
+    {
+     "root": 80,
+     "layer": 0,
+     "file": "vibraphone/80_0.flac",
+     "seconds": 0.108,
+     "source": "MuseScore_General MIT prog11",
+     "gainDb": 0.39
+    },
+    {
+     "root": 82,
+     "layer": 0,
+     "file": "vibraphone/82_0.flac",
+     "seconds": 0.14,
+     "source": "MuseScore_General MIT prog11",
+     "gainDb": 0.75
+    },
+    {
+     "root": 84,
+     "layer": 0,
+     "file": "vibraphone/84_0.flac",
+     "seconds": 0.125,
+     "source": "MuseScore_General MIT prog11",
+     "gainDb": -0.0
+    }
+   ]
+  },
+  "voice": {
+   "license": "MIT (MuseScore_General)",
+   "samples": [
+    {
+     "root": 48,
+     "layer": 0,
+     "file": "voice/48_0.flac",
+     "seconds": 7.0,
+     "source": "MuseScore_General MIT prog53",
+     "gainDb": 0.0
+    },
+    {
+     "root": 51,
+     "layer": 0,
+     "file": "voice/51_0.flac",
+     "seconds": 7.0,
+     "source": "MuseScore_General MIT prog53",
+     "gainDb": 0.0
+    },
+    {
+     "root": 54,
+     "layer": 0,
+     "file": "voice/54_0.flac",
+     "seconds": 7.0,
+     "source": "MuseScore_General MIT prog53",
+     "gainDb": 0.0
+    },
+    {
+     "root": 57,
+     "layer": 0,
+     "file": "voice/57_0.flac",
+     "seconds": 7.0,
+     "source": "MuseScore_General MIT prog53",
+     "gainDb": 0.0
+    },
+    {
+     "root": 60,
+     "layer": 0,
+     "file": "voice/60_0.flac",
+     "seconds": 7.0,
+     "source": "MuseScore_General MIT prog53",
+     "gainDb": -0.0
+    },
+    {
+     "root": 63,
+     "layer": 0,
+     "file": "voice/63_0.flac",
+     "seconds": 7.0,
+     "source": "MuseScore_General MIT prog53",
+     "gainDb": -0.0
+    },
+    {
+     "root": 66,
+     "layer": 0,
+     "file": "voice/66_0.flac",
+     "seconds": 7.0,
+     "source": "MuseScore_General MIT prog53",
+     "gainDb": -0.0
+    },
+    {
+     "root": 69,
+     "layer": 0,
+     "file": "voice/69_0.flac",
+     "seconds": 7.0,
+     "source": "MuseScore_General MIT prog53",
+     "gainDb": -0.0
+    },
+    {
+     "root": 72,
+     "layer": 0,
+     "file": "voice/72_0.flac",
+     "seconds": 7.0,
+     "source": "MuseScore_General MIT prog53",
+     "gainDb": -0.0
+    },
+    {
+     "root": 75,
+     "layer": 0,
+     "file": "voice/75_0.flac",
+     "seconds": 7.0,
+     "source": "MuseScore_General MIT prog53",
+     "gainDb": 0.0
+    },
+    {
+     "root": 78,
+     "layer": 0,
+     "file": "voice/78_0.flac",
+     "seconds": 7.0,
+     "source": "MuseScore_General MIT prog53",
+     "gainDb": 0.0
+    },
+    {
+     "root": 81,
+     "layer": 0,
+     "file": "voice/81_0.flac",
+     "seconds": 7.0,
+     "source": "MuseScore_General MIT prog53",
+     "gainDb": 0.0
+    },
+    {
+     "root": 84,
+     "layer": 0,
+     "file": "voice/84_0.flac",
+     "seconds": 7.0,
+     "source": "MuseScore_General MIT prog53",
+     "gainDb": -0.0
+    }
+   ]
+  }
+ }
+}

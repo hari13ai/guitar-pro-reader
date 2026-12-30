@@ -1,0 +1,1760 @@
+import Foundation
+
+// MARK: - Sample provider (bundled samples / GP soundbank)
+//
+// The app layer decodes FLAC (bundled) and Ogg Vorbis (GP bank) into mono
+// PCM and vends it through this protocol; the renderer pitch-shifts by
+// resampling. Returning nil falls back to synthesis for that note.
+
+public struct SampleBuffer: Sendable {
+    public var samples: [Float]
+    public var sampleRate: Double
+    /// Pitch the sample was recorded at (repitch already applied).
+    public var rootPitch: Double
+    public var gainDb: Double
+    public init(samples: [Float], sampleRate: Double, rootPitch: Double,
+                gainDb: Double = 0) {
+        self.samples = samples
+        self.sampleRate = sampleRate
+        self.rootPitch = rootPitch
+        self.gainDb = gainDb
+    }
+}
+
+public protocol NoteSampleProvider: AnyObject, Sendable {
+    func sample(trackIndex: Int, tone: ToneSettings, pitch: Int,
+                note: Note, isPercussion: Bool) -> SampleBuffer?
+}
+
+// MARK: - Render options / result
+
+public struct RenderOptions: Sendable {
+    public var sampleRate: Double = 44100
+    public var speed: Double = 1.0
+    public var startQuarter: Double = 0
+    public var endQuarter: Double? = nil
+    public var metronome: Bool = false
+    public var mutedTracks: Set<Int> = []
+    public var soloTracks: Set<Int> = []
+    /// Focus track: only this track sounds (GP8 Focus), overrides solo.
+    public var focusTrack: Int? = nil
+    public var tones: [Int: ToneSettings] = [:]
+    public var transpose: Int = 0
+    public var capoSimulation: Int = 0
+    public var repeatExpand: Bool = false
+    /// Count-in clicks before the music (0 = off).
+    public var countInBeats: Int = 0
+    public var countInBeatQuarters: Double = 1
+    public var tailSeconds: Double = 1.5
+    /// Accompaniment volume multiplier (master = compensation * this).
+    public var accompanimentGain: Double = 1.0
+    public var sampleProvider: NoteSampleProvider?
+
+    public init() {}
+}
+
+public struct RenderedAudio: Sendable {
+    public var samples: [Float] // interleaved stereo
+    public var sampleRate: Double
+    public var musicalSeconds: Double
+    public var countInSeconds: Double
+    public var startQuarter: Double
+    /// (expandedStart, scoreStart, lengthQuarters, secondsStart, secondsLength)
+    public var segments: [(Double, Double, Double, Double, Double)]
+    public var score: Score
+    public var speed: Double
+
+    public var durationSeconds: Double {
+        Double(samples.count / 2) / sampleRate
+    }
+
+    /// Score quarter at a playback position (seconds from buffer start).
+    public func quarter(atSeconds seconds: Double) -> Double {
+        let musical = seconds - countInSeconds
+        if musical <= 0 { return startQuarter }
+        for segment in segments {
+            let (_, scoreStart, _, secondsStart, secondsLength) = segment
+            if musical <= secondsStart + secondsLength {
+                let within = max(0, musical - secondsStart)
+                // Convert within-segment seconds back through the tempo map.
+                let baseSeconds = score.seconds(atQuarter: scoreStart)
+                return score.quarter(atSeconds: baseSeconds + within * speed)
+            }
+        }
+        if let last = segments.last {
+            return last.1 + last.2
+        }
+        return startQuarter
+    }
+}
+
+// MARK: - Render plan (timing without audio)
+
+/// Timing layout of a performance: segments, count-in and total length.
+/// Computed instantly on play; audio is rendered in streaming windows
+/// behind the playhead instead of rendering the whole song first
+/// (a 16-track 12-minute score used to take ~1e9 frame-passes before
+/// the first sound).
+public struct RenderPlan: Sendable {
+    public var sampleRate: Double
+    public var musicalSeconds: Double
+    public var countInSeconds: Double
+    public var countInBeatSeconds: Double
+    public var tailSeconds: Double
+    public var startQuarter: Double
+    /// (expandedStart, scoreStart, lengthQuarters, secondsStart, secondsLength)
+    public var segments: [(Double, Double, Double, Double, Double)]
+    public var score: Score
+    public var speed: Double
+
+    public var totalSeconds: Double {
+        countInSeconds + musicalSeconds + tailSeconds
+    }
+
+    /// Score quarter at a playback position (seconds from buffer start).
+    public func quarter(atSeconds seconds: Double) -> Double {
+        let musical = seconds - countInSeconds
+        if musical <= 0 { return startQuarter }
+        for segment in segments {
+            let (_, scoreStart, _, secondsStart, secondsLength) = segment
+            if musical <= secondsStart + secondsLength {
+                let within = max(0, musical - secondsStart)
+                let baseSeconds = score.seconds(atQuarter: scoreStart)
+                return score.quarter(atSeconds: baseSeconds + within * speed)
+            }
+        }
+        if let last = segments.last {
+            return last.1 + last.2
+        }
+        return startQuarter
+    }
+}
+
+// MARK: - Streaming render session
+
+/// Renders a score in time windows (chunks) so playback starts after
+/// the first ~1 s window instead of the whole song. Each window is
+/// rendered with a short preroll that is discarded, which warms the
+/// reverb/delay/chorus state and note tails crossing the boundary, so
+/// chunk joins are inaudible. Tracks render in parallel across cores.
+/// The voice cache persists across windows of one performance.
+public final class RenderSession: @unchecked Sendable {
+    public let score: Score
+    public let options: RenderOptions
+    public let plan: RenderPlan
+
+    private let audible: [Int]
+    private let measureStarts: [Double]
+    private let trackGain: [Int: Float]
+    private let trackPan: [Int: (Float, Float)]
+    private let trackTone: [Int: ToneSettings]
+    /// Program-change tone switches per track, by score quarter.
+    /// Only for tracks without a user-chosen tone: a manual tone
+    /// choice overrides the file's instrument changes.
+    private let trackToneChanges: [Int: [(quarter: Double,
+                                          tone: ToneSettings)]]
+    private let trackPitchOffset: [Int: Int]
+    /// Tie extension in quarters per origin note id, per track.
+    private let tieExtraQuarters: [Int: [UUID: Double]]
+    private var voiceCache: [String: [Float]] = [:]
+    private var voiceCacheOrder: [String] = []
+    private var voiceCacheBytes = 0
+    /// Byte-capped LRU (alphaTab-style: release what is far from use
+    /// instead of clearing everything at a count threshold, which
+    /// caused re-render thrash on dense scores).
+    private static let voiceCacheByteCap = 64 * 1024 * 1024
+    private let cacheLock = NSLock()
+
+    public init(score: Score, options: RenderOptions) {
+        self.score = score
+        self.options = options
+        self.plan = Synth.makePlan(score: score, options: options)
+        self.audible = Synth.audibleTracks(score: score, options: options)
+        self.measureStarts = score.measureStartQuarters()
+        let volumes = score.tracks.map(\.volume).sorted()
+        let medianVolume = volumes.isEmpty ? 0.8 : volumes[volumes.count / 2]
+        var gains: [Int: Float] = [:]
+        var pans: [Int: (Float, Float)] = [:]
+        var tones: [Int: ToneSettings] = [:]
+        var offsets: [Int: Int] = [:]
+        for trackIndex in audible {
+            let track = score.tracks[trackIndex]
+            let tone = options.tones[trackIndex]
+                ?? ToneSettings.default(for: track)
+            let role = Mixer.role(track: track, tone: tone,
+                                  allTracks: score.tracks,
+                                  trackIndex: trackIndex)
+            let normalized = Mixer.normalizedVolume(track.volume,
+                                                    median: medianVolume)
+            gains[trackIndex] = Float(normalized * tone.gain * role.gain)
+            pans[trackIndex] = (Float(cos((role.pan + 1) * Double.pi / 4)),
+                                Float(sin((role.pan + 1) * Double.pi / 4)))
+            tones[trackIndex] = tone
+            offsets[trackIndex] = track.isPercussion ? 0
+                : options.transpose
+                    + (track.tuning.count >= 4 ? options.capoSimulation : 0)
+        }
+        self.trackGain = gains
+        self.trackPan = pans
+        self.trackTone = tones
+        var toneChanges: [Int: [(quarter: Double, tone: ToneSettings)]] = [:]
+        let starts = score.measureStartQuarters()
+        for trackIndex in audible where options.tones[trackIndex] == nil {
+            let track = score.tracks[trackIndex]
+            guard !track.isPercussion,
+                  !track.programChanges.isEmpty else { continue }
+            toneChanges[trackIndex] = track.programChanges.map { change in
+                let quarter = (starts[safe: change.measure]
+                    ?? Double(change.measure * 4)) + change.quarterOffset
+                return (quarter: quarter,
+                        tone: ToneSettings.preset(
+                            kind: ToneSettings.kind(
+                                for: track, program: change.program)))
+            }
+        }
+        self.trackToneChanges = toneChanges
+        self.trackPitchOffset = offsets
+        // Tie chains: flatten each voice in measure order; an origin
+        // note absorbs the durations of following tie destinations on
+        // the same string/pitch. Without this sustained tracks
+        // retriggered every beat (Shine On Drawbar: 1088 ties).
+        var tieMap: [Int: [UUID: Double]] = [:]
+        for trackIndex in audible {
+            let track = score.tracks[trackIndex]
+            let voiceCount = track.measures.map(\.voices.count).max() ?? 0
+            var perNote: [UUID: Double] = [:]
+            for voiceIndex in 0..<voiceCount {
+                var beats: [Beat] = []
+                for measure in track.measures
+                where voiceIndex < measure.voices.count {
+                    beats.append(contentsOf: measure.voices[voiceIndex])
+                }
+                for (beatIndex, beat) in beats.enumerated() {
+                    for note in beat.notes
+                    where !note.techniques.contains(.tie) {
+                        var extra = 0.0
+                        var next = beatIndex + 1
+                        while next < beats.count {
+                            let candidate = beats[next].notes.first {
+                                $0.techniques.contains(.tie)
+                                    && $0.string == note.string
+                                    && $0.explicitPitch
+                                        == note.explicitPitch
+                            }
+                            guard candidate != nil else { break }
+                            extra += beats[next].quarterNotes
+                            next += 1
+                        }
+                        if extra > 0 { perNote[note.id] = extra }
+                    }
+                }
+            }
+            tieMap[trackIndex] = perNote
+        }
+        self.tieExtraQuarters = tieMap
+    }
+
+    func cachedVoice(key: String, make: () -> [Float]) -> [Float] {
+        cacheLock.lock()
+        if let cached = voiceCache[key] {
+            if let index = voiceCacheOrder.firstIndex(of: key) {
+                voiceCacheOrder.remove(at: index)
+                voiceCacheOrder.append(key)
+            }
+            cacheLock.unlock()
+            return cached
+        }
+        cacheLock.unlock()
+        let rendered = make()
+        cacheLock.lock()
+        if voiceCache[key] == nil {
+            voiceCache[key] = rendered
+            voiceCacheOrder.append(key)
+            voiceCacheBytes += rendered.count
+                * MemoryLayout<Float>.stride
+            while voiceCacheBytes > Self.voiceCacheByteCap,
+                  voiceCacheOrder.count > 1 {
+                let victim = voiceCacheOrder.removeFirst()
+                if let evicted = voiceCache.removeValue(
+                    forKey: victim) {
+                    voiceCacheBytes -= evicted.count
+                        * MemoryLayout<Float>.stride
+                }
+            }
+        }
+        cacheLock.unlock()
+        return rendered
+    }
+
+    /// Interleaved stereo samples for [start, start+duration) of the
+    /// performance timeline (count-in included). Exact frame count,
+    /// except a short final window at the end of the song.
+    public func renderWindow(start: Double, duration: Double) -> [Float] {
+        let sampleRate = plan.sampleRate
+        let speed = plan.speed
+        let windowStart = max(0, start)
+        let windowEnd = min(plan.totalSeconds, start + duration)
+        guard windowEnd > windowStart else { return [] }
+        // Preroll warms effect state / tails; discarded after render.
+        let preroll = windowStart > 0 ? min(1.25, windowStart) : 0
+        let renderStart = windowStart - preroll
+        let frameCount = max(1, Int(((windowEnd - renderStart)
+            * sampleRate).rounded()))
+        let offsetFrames = Int((preroll * sampleRate).rounded())
+        var mix = [Float](repeating: 0, count: frameCount * 2)
+
+        // Count-in clicks.
+        for beat in 0..<options.countInBeats {
+            Synth.renderClick(
+                into: &mix, frameCount: frameCount,
+                startSeconds: Double(beat) * plan.countInBeatSeconds
+                    - renderStart,
+                accent: beat == 0, sampleRate: sampleRate)
+        }
+
+        // Render each track's wet buffer in parallel. Results go
+        // through a lock-protected box so no captured var is mutated
+        // in concurrently-executing code.
+        final class WetBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var dict: [Int: [Float]] = [:]
+            func set(_ value: [Float], for key: Int) {
+                lock.lock(); dict[key] = value; lock.unlock()
+            }
+            func get(_ key: Int) -> [Float]? {
+                lock.lock(); defer { lock.unlock() }; return dict[key]
+            }
+        }
+        let wets = WetBox()
+        DispatchQueue.concurrentPerform(iterations: audible.count) { slot in
+            let trackIndex = audible[slot]
+            let wet = renderTrack(trackIndex: trackIndex,
+                                  renderStart: renderStart,
+                                  windowEnd: windowEnd,
+                                  frameCount: frameCount,
+                                  speed: speed)
+            wets.set(wet, for: trackIndex)
+        }
+        for trackIndex in audible {
+            guard let wet = wets.get(trackIndex),
+                  let gain = trackGain[trackIndex],
+                  let pan = trackPan[trackIndex] else { continue }
+            let left = gain * pan.0
+            let right = gain * pan.1
+            if left == 0 && right == 0 { continue }
+            // Only the kept window needs mixing; preroll is discarded.
+            for frame in offsetFrames..<frameCount {
+                let sample = wet[frame]
+                if sample != 0 {
+                    mix[frame * 2] += sample * left
+                    mix[frame * 2 + 1] += sample * right
+                }
+            }
+        }
+
+        if options.metronome {
+            Synth.renderMetronome(
+                score: score, segments: plan.segments,
+                countInSeconds: plan.countInSeconds - renderStart,
+                speed: speed, into: &mix, frameCount: frameCount,
+                sampleRate: sampleRate)
+        }
+
+        let master = Float(Mixer.masterGain(score: score,
+                                            audible: audible)
+            * options.accompanimentGain * 0.9)
+        let keptFrames = frameCount - offsetFrames
+        var output = [Float](repeating: 0, count: keptFrames * 2)
+        for frame in 0..<keptFrames {
+            output[frame * 2] = tanhf(mix[(offsetFrames + frame) * 2]
+                * master)
+            output[frame * 2 + 1] = tanhf(
+                mix[(offsetFrames + frame) * 2 + 1] * master)
+        }
+        return output
+    }
+
+    private func renderTrack(trackIndex: Int, renderStart: Double,
+                             windowEnd: Double, frameCount: Int,
+                             speed: Double) -> [Float] {
+        let sampleRate = plan.sampleRate
+        let track = score.tracks[trackIndex]
+        let tone = trackTone[trackIndex]
+            ?? ToneSettings.default(for: track)
+        let pitchOffset = trackPitchOffset[trackIndex] ?? 0
+        var dry = [Float](repeating: 0, count: frameCount)
+        var anyNote = false
+
+        for segment in plan.segments {
+            let segmentStart = segment.1
+            let segmentEnd = segment.1 + segment.2
+            let segmentSecondsStart = segment.3
+            // Segment time span on the performance timeline.
+            let segmentAbsStart = plan.countInSeconds + segmentSecondsStart
+            let segmentAbsEnd = segmentAbsStart + segment.4
+            if segmentAbsEnd < renderStart - 7
+                || segmentAbsStart > windowEnd {
+                continue
+            }
+            for (measureIndex, measure) in track.measures.enumerated() {
+                let measureStart = measureStarts[safe: measureIndex]
+                    ?? Double(measureIndex * 4)
+                if measureStart + measure.quarterNotes <= segmentStart
+                    || measureStart >= segmentEnd {
+                    continue
+                }
+                for voice in measure.voices {
+                    var cursor = measureStart
+                    for beat in voice {
+                        let beatStart = cursor
+                        cursor += beat.quarterNotes
+                        if beat.isRest || beat.notes.isEmpty { continue }
+                        if beatStart < segmentStart
+                            || beatStart >= segmentEnd { continue }
+                        let startSeconds = plan.countInSeconds
+                            + segmentSecondsStart
+                            + (score.seconds(atQuarter: beatStart)
+                                - score.seconds(atQuarter: segmentStart))
+                                / speed
+                        // Window filter: skip notes that cannot sound
+                        // in [renderStart, windowEnd]. The 7 s tail
+                        // bound covers let-ring samples; long beats
+                        // extend it. This also avoids decoding samples
+                        // for notes outside the window.
+                        let beatSeconds = (score.seconds(
+                            atQuarter: beatStart + beat.quarterNotes)
+                            - score.seconds(atQuarter: beatStart)) / speed
+                        if startSeconds > windowEnd { continue }
+                        if startSeconds + max(7, beatSeconds + 3)
+                            < renderStart { continue }
+                        // Follow program changes by position: the
+                        // note tone switches, while the track effect
+                        // chain (reverb/delay/chorus below) stays on
+                        // the starting tone.
+                        var beatTone = tone
+                        if let changes = trackToneChanges[trackIndex] {
+                            for change in changes
+                            where beatStart >= change.quarter - 1e-9 {
+                                beatTone = change.tone
+                            }
+                        }
+                        let ordered = beat.notes.sorted {
+                            $0.string > $1.string
+                        }
+                        for (noteIndex, note) in ordered.enumerated() {
+                            // Tie destinations do not retrigger; the
+                            // origin note's duration is extended below.
+                            if note.techniques.contains(.tie) { continue }
+                            guard let basePitch = track.pitch(for: note)
+                            else { continue }
+                            let pitch = min(127, max(0,
+                                basePitch + pitchOffset))
+                            if track.isPercussion,
+                               !(35...81).contains(pitch) { continue }
+                            let strum = ordered.count > 1
+                                && !track.isPercussion
+                                ? Double(noteIndex) * 0.011 : 0
+                            anyNote = true
+                            let extraQuarters = tieExtraQuarters[
+                                trackIndex]?[note.id] ?? 0
+                            let totalBeatSeconds = extraQuarters > 0
+                                ? (score.seconds(
+                                    atQuarter: beatStart
+                                        + beat.quarterNotes
+                                        + extraQuarters)
+                                    - score.seconds(
+                                        atQuarter: beatStart)) / speed
+                                : beatSeconds
+                            Synth.renderNote(
+                                track: track, trackIndex: trackIndex,
+                                tone: beatTone, pitch: pitch, note: note,
+                                // Chord gain compensation: full-amp
+                                // stacking made 5-note chord tracks
+                                // (The Wall rhythm) far hotter than
+                                // single-note tracks.
+                                gainScale: track.isPercussion ? 1
+                                    : pow(Double(ordered.count),
+                                          beatTone.kind.isSustained
+                                              ? -0.35 : -0.75),
+                                startSeconds: startSeconds + strum
+                                    - renderStart,
+                                beatSeconds: totalBeatSeconds,
+                                into: &dry, sampleRate: sampleRate,
+                                options: options, session: self)
+                        }
+                    }
+                }
+            }
+        }
+        if !anyNote { return dry }
+        return Synth.applyEffects(dry, tone: tone, sampleRate: sampleRate)
+    }
+}
+
+// MARK: - Renderer
+
+public enum Synth: Sendable {
+    public static func makePlan(score: Score,
+                                options: RenderOptions) -> RenderPlan {
+        let speed = max(0.1, options.speed)
+        let totalQuarters = score.totalQuarters
+        let startQuarter = max(0, options.startQuarter)
+        let endQuarter = min(totalQuarters, options.endQuarter ?? totalQuarters)
+
+        var rawSegments: [(Double, Double)] = [(startQuarter, endQuarter)]
+        if options.repeatExpand, options.endQuarter == nil,
+           let expanded = RepeatExpander.segments(score: score) {
+            var clipped: [(Double, Double)] = []
+            var started = startQuarter <= 0.001
+            for segment in expanded {
+                if !started {
+                    if startQuarter >= segment.scoreStart,
+                       startQuarter < segment.scoreEnd {
+                        clipped.append((startQuarter, segment.scoreEnd))
+                        started = true
+                    }
+                    continue
+                }
+                clipped.append((segment.scoreStart, segment.scoreEnd))
+            }
+            if !clipped.isEmpty { rawSegments = clipped }
+        }
+
+        var segments: [(Double, Double, Double, Double, Double)] = []
+        var expandedCursor = 0.0
+        var secondsCursor = 0.0
+        for (segmentStart, segmentEnd) in rawSegments {
+            let length = max(0, segmentEnd - segmentStart)
+            let seconds = (score.seconds(atQuarter: segmentEnd)
+                - score.seconds(atQuarter: segmentStart)) / speed
+            segments.append((expandedCursor, segmentStart, length,
+                             secondsCursor, seconds))
+            expandedCursor += length
+            secondsCursor += seconds
+        }
+
+        let countInBeatSeconds = options.countInBeats > 0
+            ? (60.0 / score.tempo(atQuarter: startQuarter)
+                * options.countInBeatQuarters) / speed
+            : 0
+        return RenderPlan(
+            sampleRate: options.sampleRate,
+            musicalSeconds: secondsCursor,
+            countInSeconds: countInBeatSeconds
+                * Double(options.countInBeats),
+            countInBeatSeconds: countInBeatSeconds,
+            tailSeconds: options.tailSeconds,
+            startQuarter: startQuarter,
+            segments: segments, score: score, speed: speed)
+    }
+
+    /// Whole-song render (export / tests). Playback uses RenderSession
+    /// windows instead; this is one window over the full timeline.
+    public static func render(score: Score,
+                              options: RenderOptions) -> RenderedAudio {
+        let session = RenderSession(score: score, options: options)
+        let plan = session.plan
+        let samples = session.renderWindow(start: 0,
+                                           duration: plan.totalSeconds)
+        return RenderedAudio(samples: samples,
+                             sampleRate: plan.sampleRate,
+                             musicalSeconds: plan.musicalSeconds,
+                             countInSeconds: plan.countInSeconds,
+                             startQuarter: plan.startQuarter,
+                             segments: plan.segments, score: score,
+                             speed: plan.speed)
+    }
+
+    public static func audibleTracks(score: Score,
+                                     options: RenderOptions) -> [Int] {
+        if let focus = options.focusTrack,
+           score.tracks.indices.contains(focus) {
+            return [focus]
+        }
+        return score.tracks.indices.filter { index in
+            if !options.soloTracks.isEmpty {
+                return options.soloTracks.contains(index)
+            }
+            return !options.mutedTracks.contains(index)
+        }
+    }
+
+    /// One-note preview (fretboard / piano / chord library taps).
+    public static func preview(track: Track, trackIndex: Int,
+                               tone: ToneSettings, pitch: Int, note: Note,
+                               sampleProvider: NoteSampleProvider?,
+                               transpose: Int = 0) -> RenderedAudio {
+        var options = RenderOptions()
+        options.sampleProvider = sampleProvider
+        let sampleRate = 44100.0
+        let frameCount = Int(1.6 * sampleRate)
+        var dry = [Float](repeating: 0, count: frameCount)
+        renderNote(track: track, trackIndex: trackIndex, tone: tone,
+                   pitch: pitch + transpose, note: note, startSeconds: 0.01,
+                   beatSeconds: 0.9, into: &dry, sampleRate: sampleRate,
+                   options: options, session: nil)
+        let wet = applyEffects(dry, tone: tone, sampleRate: sampleRate)
+        var mix = [Float](repeating: 0, count: frameCount * 2)
+        for frame in 0..<frameCount {
+            let sample = tanhf(wet[frame] * Float(tone.gain) * 0.9)
+            mix[frame * 2] = sample
+            mix[frame * 2 + 1] = sample
+        }
+        var score = Score(tempo: 120)
+        score.tracks = [track]
+        return RenderedAudio(samples: mix, sampleRate: sampleRate,
+                             musicalSeconds: 1.6, countInSeconds: 0,
+                             startQuarter: 0, segments: [(0, 0, 4, 0, 1.6)],
+                             score: score, speed: 1)
+    }
+
+    // MARK: Note rendering
+
+    fileprivate static func renderNote(
+        track: Track, trackIndex: Int,
+        tone: ToneSettings, pitch: Int, note: Note,
+        gainScale: Double = 1,
+        startSeconds: Double, beatSeconds: Double,
+        into buffer: inout [Float],
+        sampleRate: Double,
+        options: RenderOptions,
+        session: RenderSession?) {
+        // Negative startFrame is allowed: a note that began before the
+        // render window still contributes its tail (mixVoice/mixSample
+        // offset into the voice).
+        let startFrame = Int(startSeconds * sampleRate)
+        guard startFrame < buffer.count else { return }
+
+        if track.isPercussion {
+            // Real drum samples first (bundled MuldjordKit, GM pitch,
+            // velocity layers); synth kit as fallback / synth mode.
+            if tone.source != .synth,
+               let provider = options.sampleProvider,
+               let sample = provider.sample(
+                    trackIndex: trackIndex, tone: tone, pitch: pitch,
+                    note: note, isPercussion: true),
+               !sample.samples.isEmpty {
+                mixSample(sample, pitch: pitch, note: note, tone: tone,
+                          beatSeconds: beatSeconds, at: startFrame,
+                          into: &buffer, sampleRate: sampleRate,
+                          isPercussion: true)
+                return
+            }
+            let key = "drum|\(pitch)|\(note.velocity / 16)"
+            let makeVoice = {
+                Voices.drum(sampleRate: sampleRate, pitch: pitch,
+                            velocity: note.velocity)
+            }
+            let voice = session?.cachedVoice(key: key, make: makeVoice)
+                ?? makeVoice()
+            mixVoice(voice, at: startFrame, gain: Float(gainScale),
+                     into: &buffer)
+            return
+        }
+
+        // Sampled path (bundled / GP bank), synth fallback.
+        if tone.source != .synth,
+           !note.techniques.contains(.deadNote),
+           !note.techniques.contains(.harmonic),
+           let provider = options.sampleProvider,
+           let sample = provider.sample(trackIndex: trackIndex, tone: tone,
+                                        pitch: pitch, note: note,
+                                        isPercussion: false),
+           !sample.samples.isEmpty {
+            mixSample(sample, pitch: pitch, note: note, tone: tone,
+                      beatSeconds: beatSeconds, at: startFrame,
+                      into: &buffer, sampleRate: sampleRate,
+                      gainScale: gainScale)
+            return
+        }
+
+        let velocityBucket = note.velocity / 16
+        let beatBucket = Int(min(4, beatSeconds) * 4)
+        let key = "\(tone.kind.rawValue)|\(pitch)|\(velocityBucket)|"
+            + "\(note.techniques.rawValue)|\(Int(note.bendSemitones * 2))|"
+            + "\(beatBucket)|\(Int(tone.brightness * 20))|"
+            + "\(Int(tone.decay * 20))|\(Int(tone.drive * 20))|\(note.string)"
+        let makeVoice = {
+            Voices.pluck(sampleRate: sampleRate, pitch: pitch, note: note,
+                         tone: tone, beatSeconds: beatSeconds,
+                         stringCount: track.stringCount)
+        }
+        let voice = session?.cachedVoice(key: key, make: makeVoice)
+            ?? makeVoice()
+        mixVoice(voice, at: startFrame, gain: Float(gainScale),
+                 into: &buffer)
+    }
+
+    private static func mixVoice(_ voice: [Float], at startFrame: Int,
+                                 gain: Float, into buffer: inout [Float]) {
+        let skip = max(0, -startFrame)
+        let destStart = max(0, startFrame)
+        let frames = min(voice.count - skip, buffer.count - destStart)
+        guard frames > 0 else { return }
+        for index in 0..<frames {
+            buffer[destStart + index] += voice[skip + index] * gain
+        }
+    }
+
+    private static func mixSample(_ sample: SampleBuffer, pitch: Int,
+                                  note: Note, tone: ToneSettings,
+                                  beatSeconds: Double, at startFrame: Int,
+                                  into buffer: inout [Float],
+                                  sampleRate: Double,
+                                  isPercussion: Bool = false,
+                                  gainScale: Double = 1) {
+        let ratio = pow(2.0, (Double(pitch) - sample.rootPitch) / 12.0)
+            * sample.sampleRate / sampleRate
+        let velocity = max(0.05, min(1, Double(note.velocity) / 127))
+        var amplitude = (isPercussion ? 0.95 : 0.9) * pow(velocity, 0.75)
+            * pow(10, sample.gainDb / 20) * gainScale
+        if note.techniques.contains(.ghostNote) { amplitude *= 0.35 }
+        if note.techniques.contains(.accentuated) { amplitude *= 1.18 }
+        if note.techniques.contains(.hammerOn)
+            || note.techniques.contains(.pullOff) { amplitude *= 0.74 }
+
+        var duration = Double(sample.samples.count) / sample.sampleRate
+            / pow(2.0, (Double(pitch) - sample.rootPitch) / 12.0)
+        if isPercussion {
+            // Drums decay naturally (web triggerSampled).
+        } else if tone.kind == .mute || note.techniques.contains(.palmMute) {
+            duration = min(duration, 0.3)
+        } else if note.techniques.contains(.staccato) {
+            duration = min(duration, max(0.16, beatSeconds * 0.7))
+        } else if tone.kind.isSustained {
+            // Sustained kinds stop with the note (+ release tail).
+            let tail = (tone.kind == .choir || tone.kind == .strings)
+                ? 0.35 : 0.2
+            duration = min(duration, beatSeconds + tail)
+        } else if tone.kind == .clean || tone.kind == .jazz
+            || tone.kind == .crunch {
+            duration = min(duration, max(beatSeconds * 1.35 + 0.18, 0.55)
+                * max(0.5, tone.decay))
+        } else if !note.techniques.contains(.letRing) {
+            duration = min(duration, max(beatSeconds * 2.0 + 0.3, 0.9)
+                * max(0.5, tone.decay))
+        }
+        let frames = Int(duration * sampleRate)
+        let firstFrame = max(0, -startFrame)
+        guard frames > firstFrame, startFrame + frames > 0 else { return }
+        let release = min(isPercussion ? 0.05 : 0.16, duration * 0.35)
+
+        // Velocity/brightness/pickup/string one-pole lowpass.
+        let pickupFactor = isPercussion ? 1.0
+            : tone.pickup == .neck ? 0.62
+            : tone.pickup == .bridge ? 1.25 : 1.0
+        let stringDark = isPercussion ? 1.0
+            : max(0.72, 1.08 - Double(max(0, note.string - 1)) * 0.07)
+        let cutoff = isPercussion ? 18000 : max(700, min(15000,
+            (1800 + 9200 * tone.brightness)
+                * (0.32 + 0.68 * pow(velocity, 1.4))
+                * pickupFactor * stringDark))
+        let coefficient = 1 - exp(-2 * Double.pi * cutoff / sampleRate)
+
+        let extraDrive: Double = {
+            if isPercussion { return 0 }
+            switch tone.kind {
+            case .lead: return max(0, tone.drive - 0.8)
+            case .crunch: return max(0, tone.drive - 0.45)
+            default: return tone.drive
+            }
+        }()
+
+        let pitchModulated = !isPercussion
+            && (note.techniques.contains(.bend)
+                || note.techniques.contains(.slide)
+                || (note.techniques.contains(.vibrato)
+                    && !tone.kind.isSustained))
+        let driveGain = 1 + extraDrive * 5
+        let driveNorm = tanh(driveGain * 0.6)
+        let applyDrive = extraDrive > 0.03
+            && (tone.kind == .clean || tone.kind == .jazz
+                || extraDrive > 0.1)
+        var lowpass = 0.0
+        var position = ratio * Double(firstFrame)
+        let lastFrame = min(frames, buffer.count - startFrame)
+        for frame in firstFrame..<lastFrame {
+            let index = Int(position)
+            if index >= sample.samples.count { break }
+            let fraction = position - Double(index)
+            let current = Double(sample.samples[index])
+            let next = index + 1 < sample.samples.count
+                ? Double(sample.samples[index + 1]) : current
+            var value = current * (1 - fraction) + next * fraction
+
+            // Bend / slide / vibrato as playback-rate modulation.
+            let time = Double(frame) / sampleRate
+            var semitones = 0.0
+            if isPercussion {
+                // No pitch automation on drums (web parity).
+            } else if note.techniques.contains(.bend) {
+                let bend = note.bendSemitones > 0 ? note.bendSemitones : 1
+                semitones += bend
+                    * min(1, time / max(0.08, beatSeconds * 0.85))
+            } else if note.techniques.contains(.slide) {
+                semitones += 2 * min(1, time / max(0.06, beatSeconds * 0.7))
+            } else if note.techniques.contains(.vibrato),
+                      !tone.kind.isSustained, time > 0.16 {
+                semitones += 0.32 * min(1, (time - 0.16) / 0.25)
+                    * sin(2 * Double.pi * 5.4 * (time - 0.16))
+            }
+            // pow() per frame was a major render cost; only modulated
+            // notes (bend/slide/vibrato) need it.
+            position += pitchModulated
+                ? ratio * pow(2.0, semitones / 12) : ratio
+
+            lowpass += coefficient * (value - lowpass)
+            value = lowpass
+            if applyDrive {
+                value = tanh(value * driveGain) / driveNorm * 0.6
+            }
+            var envelope = amplitude
+            let remaining = duration - time
+            if remaining < release {
+                envelope *= max(0, remaining / release)
+            }
+            buffer[startFrame + frame] += Float(value * envelope)
+        }
+    }
+
+    // MARK: Clicks / metronome
+
+    fileprivate static func renderClick(into mix: inout [Float], frameCount: Int,
+                                    startSeconds: Double, accent: Bool,
+                                    sampleRate: Double) {
+        let startFrame = Int(startSeconds * sampleRate)
+        let frequency = accent ? 1568.0 : 1046.0
+        let frames = min(frameCount - startFrame, Int(0.05 * sampleRate))
+        guard frames > 0, startFrame >= 0 else { return }
+        for index in 0..<frames {
+            let time = Double(index) / sampleRate
+            let sample = Float(sin(2 * Double.pi * frequency * time)
+                * 0.25 * exp(-time * 60))
+            mix[(startFrame + index) * 2] += sample
+            mix[(startFrame + index) * 2 + 1] += sample
+        }
+    }
+
+    fileprivate static func renderMetronome(
+        score: Score,
+        segments: [(Double, Double, Double, Double, Double)],
+        countInSeconds: Double, speed: Double,
+        into mix: inout [Float], frameCount: Int, sampleRate: Double) {
+        guard let firstTrack = score.tracks.first else { return }
+        let starts = score.measureStartQuarters()
+        for segment in segments {
+            for (index, measure) in firstTrack.measures.enumerated() {
+                let measureStart = starts[safe: index] ?? Double(index * 4)
+                let quartersPerBeat = 4.0
+                    / Double(max(1, measure.timeSignatureDenominator))
+                for beat in 0..<measure.timeSignatureNumerator {
+                    let quarter = measureStart + Double(beat) * quartersPerBeat
+                    guard quarter >= segment.1,
+                          quarter < segment.1 + segment.2 else { continue }
+                    let seconds = countInSeconds + segment.3
+                        + (score.seconds(atQuarter: quarter)
+                            - score.seconds(atQuarter: segment.1)) / speed
+                    renderClick(into: &mix, frameCount: frameCount,
+                                startSeconds: seconds, accent: beat == 0,
+                                sampleRate: sampleRate)
+                }
+            }
+        }
+    }
+
+    // MARK: Effects (chorus + feedback delay + Schroeder reverb)
+
+    fileprivate static func applyEffects(_ dry: [Float],
+                                         tone: ToneSettings,
+                                         sampleRate: Double) -> [Float] {
+        // Only the sounding range needs processing: sparse tracks
+        // (an organ that enters at bar 100) skip whole silent windows,
+        // and effect tails get a bounded decay extension.
+        var first = -1
+        var last = -1
+        for index in dry.indices where dry[index] != 0 {
+            if first < 0 { first = index }
+            last = index
+        }
+        guard first >= 0 else { return dry }
+        let tailSeconds = tone.reverb > 0.01 ? 1.1
+            : tone.delayMix > 0.01 ? tone.delayTime * 4 + 0.1 : 0.05
+        let rangeStart = first
+        let rangeEnd = min(dry.count,
+                           last + Int(tailSeconds * sampleRate) + 1)
+        var output = dry
+        if tone.chorus > 0.01 {
+            let baseDelay = Int(0.012 * sampleRate)
+            let depth = 0.004 * sampleRate
+            let mixAmount = Float(tone.chorus) * 0.5
+            for index in rangeStart..<rangeEnd {
+                let modulated = Double(baseDelay)
+                    + depth * sin(2 * Double.pi * 0.6
+                        * Double(index) / sampleRate)
+                let read = index - Int(modulated)
+                if read >= 0 {
+                    output[index] += dry[read] * mixAmount
+                }
+            }
+        }
+        if tone.delayMix > 0.01 {
+            let delayFrames = max(1, Int(tone.delayTime * sampleRate))
+            var line = [Float](repeating: 0, count: delayFrames)
+            var index = 0
+            var lowpass: Float = 0
+            for frame in rangeStart..<rangeEnd {
+                let delayed = line[index]
+                lowpass += 0.35 * (delayed - lowpass)
+                line[index] = dry[frame] + lowpass * 0.35
+                output[frame] += lowpass * Float(tone.delayMix)
+                index = (index + 1) % delayFrames
+            }
+        }
+        if tone.reverb > 0.01 {
+            let wet = schroederReverb(dry, rangeStart: rangeStart,
+                                      rangeEnd: rangeEnd,
+                                      sampleRate: sampleRate)
+            let amount = Float(tone.reverb)
+            for index in rangeStart..<rangeEnd {
+                output[index] += wet[index] * amount
+            }
+        }
+        return output
+    }
+
+    private static func schroederReverb(_ input: [Float],
+                                        rangeStart: Int, rangeEnd: Int,
+                                        sampleRate: Double) -> [Float] {
+        var output = [Float](repeating: 0, count: input.count)
+        for time in [0.0297, 0.0371, 0.0411, 0.0437] {
+            let length = max(1, Int(time * sampleRate))
+            var line = [Float](repeating: 0, count: length)
+            var index = 0
+            var lowpass: Float = 0
+            for frame in rangeStart..<rangeEnd {
+                let delayed = line[index]
+                lowpass += 0.25 * (delayed - lowpass)
+                line[index] = input[frame] * 0.25 + lowpass * 0.78
+                output[frame] += delayed * 0.25
+                index = (index + 1) % length
+            }
+        }
+        for time in [0.005, 0.0017] {
+            let length = max(1, Int(time * sampleRate))
+            var line = [Float](repeating: 0, count: length)
+            var index = 0
+            for frame in rangeStart..<rangeEnd {
+                let delayed = line[index]
+                let value = output[frame] + delayed * 0.5
+                line[index] = value
+                output[frame] = delayed - value * 0.5
+                index = (index + 1) % length
+            }
+        }
+        return output
+    }
+}
+
+// MARK: - Synthesized voices (ported from the web synth core)
+
+enum Voices {
+    static func pluck(sampleRate: Double, pitch: Int, note: Note,
+                      tone: ToneSettings, beatSeconds: Double,
+                      stringCount: Int) -> [Float] {
+        let kind = tone.kind
+        let velocity = max(0.05, min(1, Double(note.velocity) / 127))
+        var amplitude = 0.62 * pow(velocity, 0.8)
+        if note.techniques.contains(.ghostNote) { amplitude *= 0.32 }
+        if note.techniques.contains(.accentuated) { amplitude *= 1.22 }
+        if note.techniques.contains(.hammerOn)
+            || note.techniques.contains(.pullOff) { amplitude *= 0.72 }
+
+        if note.techniques.contains(.deadNote) {
+            let frames = Int(0.11 * sampleRate)
+            var out = [Float](repeating: 0, count: frames)
+            var rng = SeededRNG(seed: UInt64(1234 + pitch * 7))
+            var lowpass = 0.0
+            for index in 0..<frames {
+                lowpass += 0.18 * (rng.nextSigned() - lowpass)
+                out[index] = Float(lowpass * amplitude
+                    * exp(-Double(index) / (0.018 * sampleRate)))
+            }
+            return Biquad.run(out, filters: [(.highpass, 180, 0.7, 0)],
+                              sampleRate: sampleRate)
+        }
+
+        let frequency = 440 * pow(2, Double(pitch - 69) / 12)
+        if kind.isSustained {
+            return sustained(sampleRate: sampleRate, frequency: frequency,
+                             note: note, tone: tone,
+                             beatSeconds: beatSeconds, amplitude: amplitude)
+        }
+        if kind == .piano || kind == .epiano || kind == .vibraphone {
+            return piano(sampleRate: sampleRate, frequency: frequency,
+                         tone: tone, beatSeconds: beatSeconds,
+                         amplitude: amplitude)
+        }
+        return string(sampleRate: sampleRate, frequency: frequency,
+                      pitch: pitch, note: note, tone: tone,
+                      beatSeconds: beatSeconds, amplitude: amplitude,
+                      stringCount: stringCount)
+    }
+
+    private static func loudnessTarget(kind: ToneKind) -> Double {
+        switch kind {
+        case .acoustic: return 0.052
+        case .clean: return 0.072
+        case .nylon: return 0.062
+        case .crunch: return 0.098
+        case .lead: return 0.092
+        case .bass: return 0.072
+        case .piano, .epiano: return 0.042
+        case .mute: return 0.04
+        case .strings: return 0.03
+        case .voice: return 0.033
+        case .choir: return 0.03
+        case .flute: return 0.03
+        case .brass: return 0.036
+        case .sax: return 0.036
+        case .organ: return 0.032
+        case .jazz: return 0.068
+        case .vibraphone: return 0.04
+        case .pad: return 0.03
+        case .synthLead: return 0.04
+        }
+    }
+
+    private static func normalize(_ buffer: [Float], kind: ToneKind,
+                                  amplitude: Double,
+                                  sampleRate: Double) -> [Float] {
+        var out = buffer
+        let take = min(out.count, Int(0.6 * sampleRate))
+        var sum = 0.0
+        var peak = 0.0
+        for index in 0..<take { sum += Double(out[index] * out[index]) }
+        for value in out { peak = max(peak, Double(abs(value))) }
+        let rms = sqrt(sum / Double(max(1, take)))
+        let target = loudnessTarget(kind: kind) * (amplitude / 0.62)
+        var scale = rms > 1e-9 ? target / rms : 1
+        scale = max(0.05, min(2.6, scale))
+        if peak * scale > 0.6 { scale = 0.6 / max(peak, 1e-9) }
+        let fade = min(out.count, Int(0.012 * sampleRate))
+        for index in out.indices {
+            out[index] *= Float(scale)
+            if index > out.count - fade, fade > 0 {
+                out[index] *= Float(out.count - index) / Float(fade)
+            }
+        }
+        return out
+    }
+
+    private static func sustained(sampleRate: Double, frequency: Double,
+                                  note: Note, tone: ToneSettings,
+                                  beatSeconds: Double,
+                                  amplitude: Double) -> [Float] {
+        let kind = tone.kind
+        let release = (kind == .choir || kind == .strings || kind == .pad)
+            ? 0.35 : 0.18
+        let seconds = max(0.35, min(6, beatSeconds * 1.12 + release))
+        let frames = Int(seconds * sampleRate)
+        var out = [Float](repeating: 0, count: frames)
+        let attack: Double = {
+            switch kind {
+            case .voice: return 0.06
+            case .choir: return 0.22
+            case .strings: return 0.09
+            case .flute: return 0.05
+            case .brass: return 0.045
+            case .sax: return 0.04
+            case .pad: return 0.35
+            case .synthLead: return 0.015
+            default: return 0.02
+            }
+        }()
+        let vibratoRate = kind == .voice ? 5.2 : kind == .flute ? 4.8 : 5.6
+        let vibratoDepth: Double = {
+            switch kind {
+            case .organ: return 0
+            case .choir: return 0.06
+            case .brass: return 0.05
+            case .sax: return 0.10
+            case .pad: return 0.04
+            case .synthLead: return 0.12
+            default: return 0.14
+            }
+        }()
+        let detunes: [Double] = kind == .strings ? [-7, 0, 6]
+            : kind == .choir ? [-9, -3, 4, 10]
+            : kind == .pad ? [-8, -3, 3, 8]
+            : kind == .organ ? [0] : [0, 2.5]
+        func harmonicAmp(_ harmonic: Int) -> Double {
+            switch kind {
+            case .flute:
+                return harmonic == 1 ? 1 : harmonic == 2 ? 0.28
+                    : harmonic == 3 ? 0.06 : 0.015
+            case .voice:
+                return pow(1 / Double(harmonic), 0.7)
+                    * (harmonic == 2 ? 1.15 : 1)
+            case .choir: return pow(1 / Double(harmonic), 1.15)
+            case .strings: return pow(1 / Double(harmonic), 0.95)
+            case .brass:
+                return pow(1 / Double(harmonic), 0.45)
+                    * (harmonic <= 4 ? 1 : 0.6)
+            case .sax:
+                return pow(1 / Double(harmonic), 0.6)
+                    * (harmonic % 2 == 1 ? 1 : 0.55)
+            case .pad:
+                return pow(1 / Double(harmonic), 1.3)
+            case .synthLead:
+                return pow(1 / Double(harmonic), 0.8)
+            default:
+                let drawbars = [0.0, 1, 0.55, 0.32, 0.2, 0.12, 0.07]
+                return harmonic < drawbars.count ? drawbars[harmonic] : 0.03
+            }
+        }
+        let maxHarmonic = kind == .flute ? 4 : 14
+        let tableSize = 2048
+        var wave = [Double](repeating: 0, count: tableSize)
+        for index in 0..<tableSize {
+            var value = 0.0
+            for harmonic in 1...maxHarmonic {
+                value += harmonicAmp(harmonic)
+                    * sin(2 * Double.pi * Double(harmonic * index)
+                        / Double(tableSize))
+            }
+            wave[index] = value
+        }
+        var phases = [Double](repeating: 0, count: detunes.count)
+        var rng = SeededRNG(seed: UInt64(60606 + Int(frequency) * 17))
+        var noiseLowpass = 0.0
+        let releaseStart = max(attack, seconds - release)
+        var envelope = 0.0
+        var currentFrequency = frequency
+        for frame in 0..<frames {
+            let time = Double(frame) / sampleRate
+            if frame % 32 == 0 {
+                envelope = time < attack
+                    ? 0.5 - 0.5 * cos(Double.pi * time / attack)
+                    : time > releaseStart
+                        ? max(0, 1 - (time - releaseStart) / release) : 1
+                envelope *= 0.82 + 0.18 * exp(-time * 2.2)
+                let vibrato = time > 0.18
+                    ? vibratoDepth * min(1, (time - 0.18) / 0.3)
+                        * sin(2 * Double.pi * vibratoRate * (time - 0.18))
+                    : 0
+                let bend = note.techniques.contains(.bend)
+                    ? (note.bendSemitones > 0 ? note.bendSemitones : 1)
+                        * min(1, time / max(0.08, beatSeconds * 0.85))
+                    : 0
+                currentFrequency = frequency * pow(2, (vibrato + bend) / 12)
+            }
+            var value = 0.0
+            for index in detunes.indices {
+                let detuned = currentFrequency
+                    * pow(2, detunes[index] / 1200)
+                phases[index] += detuned * Double(tableSize) / sampleRate
+                if phases[index] >= Double(tableSize) {
+                    phases[index] -= Double(tableSize)
+                }
+                let base = Int(phases[index]) % tableSize
+                let fraction = phases[index] - floor(phases[index])
+                value += wave[base] * (1 - fraction)
+                    + wave[(base + 1) % tableSize] * fraction
+            }
+            value /= Double(detunes.count)
+            if kind == .brass || kind == .sax {
+                value *= 0.55 + 0.45 * min(1, time * 3.2)
+            }
+            noiseLowpass += 0.22 * (rng.nextSigned() - noiseLowpass)
+            let noiseAmount: Double = {
+                switch kind {
+                case .flute: return 0.1
+                case .sax: return 0.05
+                case .voice: return 0.045
+                case .strings: return 0.05
+                case .choir: return 0.02
+                default: return 0.012
+                }
+            }()
+            value += (rng.nextSigned() - noiseLowpass) * noiseAmount
+                * min(1, time / 0.05)
+            out[frame] = Float(value * envelope)
+        }
+        let filtered: [Float]
+        switch kind {
+        case .voice:
+            filtered = Biquad.run(out, filters: [
+                (.peaking, 730, 1.1, 4), (.peaking, 1090, 1.4, 2.5),
+                (.peaking, 2440, 1.8, 1.5), (.highpass, 90, 0.7, 0),
+                (.lowpass, 6800, 0.7, 0)], sampleRate: sampleRate)
+        case .choir:
+            filtered = Biquad.run(out, filters: [
+                (.peaking, 650, 1.0, 3), (.peaking, 1080, 1.3, 2),
+                (.highpass, 90, 0.7, 0), (.lowpass, 5200, 0.7, 0)],
+                sampleRate: sampleRate)
+        case .strings:
+            filtered = Biquad.run(out, filters: [
+                (.peaking, 420, 1.2, 2), (.peaking, 2600, 1.6, 2),
+                (.highpass, 70, 0.7, 0), (.lowpass, 7600, 0.7, 0)],
+                sampleRate: sampleRate)
+        case .flute:
+            filtered = Biquad.run(out, filters: [
+                (.highpass, 180, 0.7, 0), (.lowpass, 6200, 0.7, 0)],
+                sampleRate: sampleRate)
+        case .sax:
+            filtered = Biquad.run(out, filters: [
+                (.peaking, 900, 1.0, 2.5), (.peaking, 2400, 1.5, 2),
+                (.highpass, 70, 0.7, 0), (.lowpass, 5200, 0.7, 0)],
+                sampleRate: sampleRate)
+        case .brass:
+            filtered = Biquad.run(out, filters: [
+                (.peaking, 1100, 1.0, 2.5), (.highpass, 65, 0.7, 0),
+                (.lowpass, 4800 + 2600 * tone.brightness, 0.7, 0)],
+                sampleRate: sampleRate)
+        default:
+            filtered = Biquad.run(out, filters: [
+                (.highpass, 55, 0.7, 0), (.lowpass, 5600, 0.7, 0)],
+                sampleRate: sampleRate)
+        }
+        return normalize(filtered, kind: kind, amplitude: amplitude,
+                         sampleRate: sampleRate)
+    }
+
+    private static func piano(sampleRate: Double, frequency: Double,
+                              tone: ToneSettings, beatSeconds: Double,
+                              amplitude: Double) -> [Float] {
+        let seconds = min(4, max(beatSeconds * 2.2,
+                                 2.4 * tone.decay * pow(110 / frequency, 0.25)))
+        let frames = Int(seconds * sampleRate)
+        var out = [Float](repeating: 0, count: frames)
+        let bright = 0.35 + 0.65 * tone.brightness
+        for harmonic in 1...12 {
+            let harmonicFrequency = frequency * Double(harmonic)
+                * sqrt(1 + 0.00025 * Double(harmonic * harmonic))
+            if harmonicFrequency > 9000 { break }
+            let amp = pow(1 / Double(harmonic), 0.55)
+                * pow(bright, Double(harmonic) * 0.4)
+            let tau = seconds / (1.4 + Double(harmonic) * 0.35)
+            for frame in 0..<frames {
+                let time = Double(frame) / sampleRate
+                out[frame] += Float(amp
+                    * sin(2 * Double.pi * harmonicFrequency * time)
+                    * exp(-time / tau))
+            }
+        }
+        var rng = SeededRNG(seed: UInt64(4242 + Int(frequency) * 13))
+        var lowpass = 0.0
+        let hammerFrames = min(frames, Int(0.03 * sampleRate))
+        for frame in 0..<hammerFrames {
+            let time = Double(frame) / sampleRate
+            lowpass += 0.35 * (rng.nextSigned() - lowpass)
+            out[frame] += Float(lowpass * 0.55 * exp(-time / 0.006))
+        }
+        let filtered = Biquad.run(out, filters: [
+            (.highpass, 45, 0.7, 0), (.peaking, 240, 1.1, 2.5),
+            (.peaking, 3200, 1.4, 1.5), (.lowpass, 9200, 0.7, 0)],
+            sampleRate: sampleRate)
+        return normalize(filtered, kind: .piano, amplitude: amplitude,
+                         sampleRate: sampleRate)
+    }
+
+    private static func string(sampleRate: Double, frequency: Double,
+                               pitch: Int, note: Note, tone: ToneSettings,
+                               beatSeconds: Double, amplitude: Double,
+                               stringCount: Int) -> [Float] {
+        let kind = tone.kind
+        let effectiveBrightness = kind == .bass
+            ? 0.10 + 0.34 * max(0, min(1, tone.brightness)) : tone.brightness
+        let stringPosition = stringCount > 1
+            ? Double(note.string - 1) / Double(stringCount - 1) : 0.5
+        var decayScale = tone.decay
+        if note.techniques.contains(.palmMute) || kind == .mute {
+            decayScale *= 0.16
+        }
+        if note.techniques.contains(.staccato) { decayScale *= 0.42 }
+        if note.techniques.contains(.letRing) { decayScale *= 1.7 }
+        if note.techniques.contains(.harmonic) { decayScale *= 0.8 }
+        let baseT60: Double = {
+            switch kind {
+            case .bass: return 1.55
+            case .nylon: return 1.7
+            case .lead: return 1.85
+            case .clean, .jazz: return 1.5
+            case .crunch: return 1.4
+            case .mute: return 1.2
+            default: return 2.0
+            }
+        }()
+        var t60 = baseT60 * decayScale * pow(110 / frequency, 0.32)
+            * (1 + 0.25 * stringPosition)
+        t60 = max(0.12, min(5, t60))
+        let seconds: Double = {
+            if kind == .clean || kind == .jazz || kind == .crunch
+                || kind == .mute {
+                return min(1.7, max(beatSeconds * 1.3 + 0.15,
+                                    min(t60 * 0.75, 1.15)))
+            }
+            return min(2.4, max(beatSeconds * 1.8, min(t60 * 0.8, 2.0)))
+        }()
+        let frames = Int(seconds * sampleRate)
+        var out = [Float](repeating: 0, count: frames)
+
+        let beta = kind == .nylon ? 0.22 : kind == .bass ? 0.30 : 0.13
+        let pickCoefficient = kind == .nylon ? 0.3
+            : kind == .bass ? 0.035 + 0.16 * effectiveBrightness
+            : 0.42 + 0.45 * tone.brightness
+
+        struct Line {
+            var samples: [Double]
+            var index: Double = 0
+            var previous: Double = 0
+            var allpassX: Double = 0
+            var allpassY: Double = 0
+        }
+        func makeLine(detuneCents: Double, seed: UInt64) -> Line {
+            let detuned = frequency * pow(2, detuneCents / 1200)
+            let length = max(2, Int((sampleRate / detuned).rounded()))
+            var rng = SeededRNG(seed: seed)
+            var raw = [Double](repeating: 0, count: length)
+            var lowpass = 0.0
+            for index in 0..<length {
+                lowpass += pickCoefficient * (rng.nextSigned() - lowpass)
+                raw[index] = lowpass
+            }
+            let combDelay = max(1, Int((beta * Double(length)).rounded()))
+            var line = [Double](repeating: 0, count: length)
+            var energy = 0.0
+            for index in 0..<length {
+                line[index] = raw[index]
+                    - 0.72 * raw[(index - combDelay + length) % length]
+                energy += line[index] * line[index]
+            }
+            let norm = 1 / sqrt(energy / Double(length) + 1e-9)
+            for index in 0..<length { line[index] *= norm * 0.5 }
+            return Line(samples: line)
+        }
+        var lines = [
+            makeLine(detuneCents: 0,
+                     seed: UInt64(9871 + pitch * 131 + note.string * 17)),
+            makeLine(detuneCents: 2.2 + 2 * stringPosition,
+                     seed: UInt64(5431 + pitch * 57)),
+        ]
+        let weights = [0.72, 0.28]
+        let damping = max(0.08, min(0.5,
+            0.31 - 0.22 * effectiveBrightness + 0.10 * stringPosition
+                + 0.10 * min(1, max(0, Double(pitch - 55) / 30))
+                + (kind == .nylon ? 0.10 : 0)
+                + (kind == .bass ? 0.30 : 0)))
+        let rho = exp(-6.908 / (frequency * t60))
+        let allpassCoefficient = 0.12 + 0.25 * stringPosition
+        let bendTarget = note.techniques.contains(.bend)
+            ? (note.bendSemitones > 0 ? note.bendSemitones : 1) : 0
+        let slide = note.techniques.contains(.slide)
+        let vibrato = note.techniques.contains(.vibrato)
+        var rate = 1.0
+        for frame in 0..<frames {
+            if (bendTarget > 0 || slide || vibrato), frame % 32 == 0 {
+                let time = Double(frame) / sampleRate
+                var semitones = 0.0
+                if bendTarget > 0 {
+                    let progress = min(1, time / max(0.08, beatSeconds * 0.85))
+                    semitones += bendTarget
+                        * (progress * progress * (3 - 2 * progress))
+                }
+                if slide {
+                    semitones += 2 * min(1, time / max(0.06, beatSeconds * 0.7))
+                }
+                if vibrato, time > 0.16 {
+                    semitones += 0.32 * min(1, (time - 0.16) / 0.25)
+                        * sin(2 * Double.pi * 5.4 * (time - 0.16))
+                }
+                rate = pow(2, semitones / 12)
+            }
+            var sample = 0.0
+            for lineIndex in lines.indices {
+                var line = lines[lineIndex]
+                let length = line.samples.count
+                let base = Int(line.index) % length
+                let fraction = line.index - floor(line.index)
+                let value = line.samples[base] * (1 - fraction)
+                    + line.samples[(base + 1) % length] * fraction
+                sample += weights[lineIndex] * value
+                var feedback = rho * ((1 - damping) * value
+                    + damping * line.previous)
+                let allpass = allpassCoefficient * feedback + line.allpassX
+                    - allpassCoefficient * line.allpassY
+                line.allpassX = feedback
+                line.allpassY = allpass
+                feedback = allpass
+                line.samples[(base + length - 1) % length] = feedback
+                line.previous = value
+                line.index += rate
+                if line.index >= Double(length) {
+                    line.index -= Double(length)
+                }
+                lines[lineIndex] = line
+            }
+            out[frame] = Float(sample)
+        }
+
+        if kind == .bass {
+            var rng = SeededRNG(seed: UInt64(31337 + pitch * 29))
+            var noise1 = 0.0
+            var noise2 = 0.0
+            for frame in 0..<frames {
+                let time = Double(frame) / sampleRate
+                var value = Double(out[frame]) * 0.30
+                value += 1.40 * sin(2 * Double.pi * frequency * time)
+                    * exp(-time / (t60 * 0.62))
+                value += 0.34 * sin(4 * Double.pi * frequency * time + 0.4)
+                    * exp(-time / (t60 * 0.30))
+                value += 0.08 * sin(6 * Double.pi * frequency * time + 0.9)
+                    * exp(-time / (t60 * 0.14))
+                noise1 += 0.045 * (rng.nextSigned() - noise1)
+                value += noise1 * 1.5 * exp(-time / 0.045)
+                noise2 += 0.5 * (rng.nextSigned() - noise2)
+                value += (rng.nextSigned() - noise2) * 0.05
+                    * exp(-time / 0.012)
+                out[frame] = Float(tanh(value * 1.15) / 1.15)
+            }
+        }
+        if kind == .acoustic || kind == .clean || kind == .jazz
+            || kind == .nylon {
+            let fundamental = kind == .nylon ? 0.03
+                : kind == .acoustic ? 0.045 : 0.022
+            for frame in 0..<frames {
+                let time = Double(frame) / sampleRate
+                out[frame] += Float(fundamental
+                    * sin(2 * Double.pi * frequency * time)
+                    * exp(-time / (t60 * 0.45))
+                    + fundamental * 0.35
+                    * sin(4 * Double.pi * frequency * time + 0.3)
+                    * exp(-time / (t60 * 0.22)))
+            }
+        }
+        if kind != .bass {
+            var rng = SeededRNG(seed: UInt64(24680 + pitch * 41
+                + note.string * 7))
+            let pickAmplitude = kind == .nylon ? 0.06
+                : kind == .mute ? 0.10 : kind == .acoustic ? 0.17 : 0.23
+            var previousNoise = 0.0
+            var lowpassNoise = 0.0
+            let pickFrames = min(frames, Int(0.035 * sampleRate))
+            for frame in 0..<pickFrames {
+                let time = Double(frame) / sampleRate
+                let noise = rng.nextSigned()
+                let highpass = noise - previousNoise
+                previousNoise = noise
+                lowpassNoise += 0.25 * (noise - lowpassNoise)
+                out[frame] += Float(highpass * pickAmplitude
+                    * exp(-time / 0.005)
+                    + (noise - lowpassNoise) * pickAmplitude * 0.35
+                    * exp(-time / 0.014))
+            }
+        }
+
+        var filtered: [Float]
+        if kind == .acoustic || kind == .nylon {
+            filtered = Biquad.run(out, filters: [
+                (.peaking, kind == .nylon ? 92 : 98, 2.2, 3.5),
+                (.peaking, 185, 2.5, 2.5),
+                (.peaking, 420, 1.6, 1.5),
+                (.peaking, kind == .nylon ? 1800 : 3200, 1.2,
+                 kind == .nylon ? -2 : 1.5),
+                (.lowpass, kind == .nylon ? 6000 : 9000, 0.7, 0),
+                (.highpass, 62, 0.7, 0)], sampleRate: sampleRate)
+        } else if kind == .bass {
+            filtered = Biquad.run(out, filters: [
+                (.highpass, 34, 0.7, 0), (.peaking, 88, 1.0, 3.2),
+                (.peaking, 240, 1.2, 1.6), (.peaking, 850, 1.4, -2.5),
+                (.lowpass, 950 + 2600 * effectiveBrightness, 0.7, 0)],
+                sampleRate: sampleRate)
+        } else {
+            filtered = Biquad.run(out, filters: [
+                (.highpass, 78, 0.7, 0), (.peaking, 750, 1.0, 1.8),
+                (.peaking, 2400, 1.4, 3.0),
+                (.lowpass, 4800 + 2400 * tone.brightness, 0.8, 0)],
+                sampleRate: sampleRate)
+        }
+
+        let drive = tone.drive
+        if drive > 0.15 {
+            filtered = Biquad.run(filtered, filters: [
+                (.highpass, 110 + 140 * drive, 0.7, 0),
+                (.peaking, 900, 1.0, 2 * drive)], sampleRate: sampleRate)
+            let stages = drive > 0.55 ? 3 : 2
+            for stage in 0..<stages {
+                let gain = 1 + drive * (stage == 0 ? 7 : 4.5)
+                let norm = tanh(gain * 0.42)
+                for index in filtered.indices {
+                    filtered[index] = Float(
+                        tanh(Double(filtered[index]) * gain) / norm * 0.42)
+                }
+                filtered = Biquad.run(filtered, filters: [
+                    (.lowpass, 6800 - 2600 * drive, 0.7, 0)],
+                    sampleRate: sampleRate)
+            }
+            filtered = Biquad.run(filtered, filters: [
+                (.peaking, 3200, 1.6, -3 * drive),
+                (.lowpass, 5200, 0.8, 0)], sampleRate: sampleRate)
+        } else if kind == .clean || kind == .jazz {
+            let gain = 1.35 + drive * 2.2
+            for index in filtered.indices {
+                filtered[index] = Float(
+                    tanh(Double(filtered[index]) * gain) / gain * 1.18)
+            }
+        }
+        return normalize(filtered, kind: kind, amplitude: amplitude,
+                         sampleRate: sampleRate)
+    }
+
+    static func drum(sampleRate: Double, pitch: Int, velocity: Int) -> [Float] {
+        let amplitude = pow(max(0.05, Double(velocity) / 127), 0.8)
+        var rng = SeededRNG(seed: UInt64(777 + pitch * 31))
+        let seconds: Double = {
+            switch pitch {
+            case 35, 36: return 0.32
+            case 38, 40: return 0.22
+            case 42, 44: return 0.07
+            case 46: return 0.42
+            case 54: return 0.28
+            case 39: return 0.25
+            case 37: return 0.09
+            case 56: return 0.45
+            case 49...57: return 0.9
+            default: return 0.4
+            }
+        }()
+        let frames = Int(seconds * sampleRate)
+        var out = [Float](repeating: 0, count: frames)
+        var highpassState = 0.0
+        var previousNoise = 0.0
+        var lowpass = 0.0
+        var phase = 0.0
+        func noiseHighpass(_ noise: Double, _ coefficient: Double) -> Double {
+            highpassState = coefficient
+                * (highpassState + noise - previousNoise)
+            previousNoise = noise
+            return highpassState
+        }
+        for frame in 0..<frames {
+            let time = Double(frame) / sampleRate
+            let noise = rng.nextSigned()
+            var value = 0.0
+            switch pitch {
+            case 35, 36:
+                let frequency = 44 + 105 * exp(-time * 38)
+                phase += 2 * Double.pi * frequency / sampleRate
+                value = sin(phase) * exp(-time * 8.5)
+                    + noiseHighpass(noise, 0.6) * 0.65 * exp(-time * 110)
+            case 38, 40:
+                lowpass += 0.35 * (noise - lowpass)
+                value = sin(2 * Double.pi * 185 * time) * 0.95
+                    * exp(-time * 30)
+                    + sin(2 * Double.pi * 330 * time) * 0.4
+                    * exp(-time * 44)
+                    + (noise - lowpass) * 0.5 * exp(-time * 24)
+                    + noiseHighpass(noise, 0.75) * 0.18 * exp(-time * 90)
+            case 41, 43, 45, 47, 48, 50:
+                let base = 62 + Double(pitch - 41) * 8.5
+                phase += 2 * Double.pi * (base + 34 * exp(-time * 22))
+                    / sampleRate
+                value = sin(phase) * exp(-time * 7.5)
+                    + noiseHighpass(noise, 0.5) * 0.18 * exp(-time * 70)
+            case 42, 44, 46:
+                let metal = sin(2 * Double.pi * 6230 * time)
+                    + sin(2 * Double.pi * 8450 * time)
+                    + sin(2 * Double.pi * 10170 * time)
+                value = (noiseHighpass(noise, 0.92) * 0.8 + metal * 0.12)
+                    * exp(-time * (pitch == 46 ? 11 : 85))
+            case 54:
+                let metal = sin(2 * Double.pi * 6800 * time)
+                    + sin(2 * Double.pi * 9200 * time)
+                    + sin(2 * Double.pi * 11800 * time)
+                value = (noiseHighpass(noise, 0.9) * 0.55 + metal * 0.14)
+                    * exp(-time * 16)
+                    * (0.7 + 0.3 * sin(2 * Double.pi * 55 * time))
+            case 39:
+                lowpass += 0.18 * (noise - lowpass)
+                let bursts = exp(-time * 55)
+                    + 0.8 * exp(-abs(time - 0.018) * 160)
+                    + 0.9 * exp(-abs(time - 0.036) * 90)
+                value = (noise - lowpass) * 0.8 * bursts * exp(-time * 9)
+            case 37:
+                value = (sin(2 * Double.pi * 820 * time) * 0.7
+                    + noiseHighpass(noise, 0.7) * 0.4) * exp(-time * 85)
+            case 56:
+                value = (sin(2 * Double.pi * 587 * time)
+                    + 0.7 * sin(2 * Double.pi * 845 * time)) * 0.5
+                    * exp(-time * 13)
+            default:
+                let metal = sin(2 * Double.pi * 5120 * time)
+                    + sin(2 * Double.pi * 7340 * time)
+                    + sin(2 * Double.pi * 9870 * time)
+                value = (noiseHighpass(noise, 0.88) * 0.65 + metal * 0.1)
+                    * exp(-time * 4.2)
+            }
+            out[frame] = Float(value * amplitude)
+        }
+        var filtered = Biquad.run(out, filters: [
+            (.highpass, pitch == 35 || pitch == 36 ? 34 : 120, 0.7, 0)],
+            sampleRate: sampleRate)
+        let targetPeak: Double = {
+            switch pitch {
+            case 35, 36: return 0.85
+            case 38, 40: return 0.75
+            case 42, 44: return 0.34
+            case 46: return 0.42
+            case 54: return 0.4
+            case 37: return 0.45
+            case 41, 43, 45, 47, 48, 50: return 0.65
+            default: return 0.5
+            }
+        }()
+        var peak = 0.0
+        for value in filtered { peak = max(peak, Double(abs(value))) }
+        if peak > 1e-9 {
+            let scale = Float(targetPeak * amplitude / peak)
+            for index in filtered.indices { filtered[index] *= scale }
+        }
+        return filtered
+    }
+}
+
+// MARK: - Biquad filters (RBJ cookbook)
+
+enum Biquad {
+    enum Kind { case lowpass, highpass, peaking, lowshelf, highshelf }
+
+    static func run(_ input: [Float],
+                    filters: [(Kind, Double, Double, Double)],
+                    sampleRate: Double) -> [Float] {
+        var data = input
+        for (kind, frequency, q, gainDb) in filters {
+            let omega = 2 * Double.pi * min(frequency, sampleRate * 0.45)
+                / sampleRate
+            let alpha = sin(omega) / (2 * max(0.1, q))
+            let cosOmega = cos(omega)
+            let a = pow(10, gainDb / 40)
+            var b0 = 0.0, b1 = 0.0, b2 = 0.0, a0 = 1.0, a1 = 0.0, a2 = 0.0
+            switch kind {
+            case .lowpass:
+                b0 = (1 - cosOmega) / 2
+                b1 = 1 - cosOmega
+                b2 = (1 - cosOmega) / 2
+                a0 = 1 + alpha
+                a1 = -2 * cosOmega
+                a2 = 1 - alpha
+            case .highpass:
+                b0 = (1 + cosOmega) / 2
+                b1 = -(1 + cosOmega)
+                b2 = (1 + cosOmega) / 2
+                a0 = 1 + alpha
+                a1 = -2 * cosOmega
+                a2 = 1 - alpha
+            case .peaking:
+                b0 = 1 + alpha * a
+                b1 = -2 * cosOmega
+                b2 = 1 - alpha * a
+                a0 = 1 + alpha / a
+                a1 = -2 * cosOmega
+                a2 = 1 - alpha / a
+            case .lowshelf:
+                let root = 2 * sqrt(a) * alpha
+                b0 = a * ((a + 1) - (a - 1) * cosOmega + root)
+                b1 = 2 * a * ((a - 1) - (a + 1) * cosOmega)
+                b2 = a * ((a + 1) - (a - 1) * cosOmega - root)
+                a0 = (a + 1) + (a - 1) * cosOmega + root
+                a1 = -2 * ((a - 1) + (a + 1) * cosOmega)
+                a2 = (a + 1) + (a - 1) * cosOmega - root
+            case .highshelf:
+                let root = 2 * sqrt(a) * alpha
+                b0 = a * ((a + 1) + (a - 1) * cosOmega + root)
+                b1 = -2 * a * ((a - 1) + (a + 1) * cosOmega)
+                b2 = a * ((a + 1) + (a - 1) * cosOmega - root)
+                a0 = (a + 1) - (a - 1) * cosOmega + root
+                a1 = 2 * ((a - 1) - (a + 1) * cosOmega)
+                a2 = (a + 1) - (a - 1) * cosOmega - root
+            }
+            var x1 = 0.0, x2 = 0.0, y1 = 0.0, y2 = 0.0
+            for index in data.indices {
+                let x = Double(data[index])
+                let y = (b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2) / a0
+                x2 = x1; x1 = x; y2 = y1; y1 = y
+                data[index] = Float(y)
+            }
+        }
+        return data
+    }
+}
+
+struct SeededRNG {
+    private var state: UInt64
+    init(seed: UInt64) { state = seed == 0 ? 1 : seed }
+    mutating func nextSigned() -> Double {
+        state ^= state << 13
+        state ^= state >> 7
+        state ^= state << 17
+        let value = Double(state >> 11) / Double(1 << 53)
+        return value * 2 - 1
+    }
+}
+
+/// Autocorrelation pitch detection for the tuner (ported from web).
+public enum PitchDetector: Sendable {
+    public static func detect(samples: [Float], sampleRate: Double) -> Double? {
+        let count = samples.count
+        guard count > 512 else { return nil }
+        var sum = 0.0
+        for value in samples { sum += Double(value * value) }
+        let rms = sqrt(sum / Double(count))
+        if rms < 0.008 { return nil }
+        let minLag = max(2, Int(sampleRate / 1000))
+        let maxLag = min(count - 1, Int(ceil(sampleRate / 55)))
+        guard maxLag > minLag else { return nil }
+        var correlations = [Double](repeating: 0, count: maxLag + 1)
+        var bestLag = -1
+        var bestCorrelation = 0.0
+        for lag in minLag...maxLag {
+            var numerator = 0.0
+            var energy1 = 0.0
+            var energy2 = 0.0
+            for index in 0..<(count - lag) {
+                let a = Double(samples[index])
+                let b = Double(samples[index + lag])
+                numerator += a * b
+                energy1 += a * a
+                energy2 += b * b
+            }
+            let correlation = numerator / sqrt(energy1 * energy2 + 1e-12)
+            correlations[lag] = correlation
+            if correlation > bestCorrelation {
+                bestCorrelation = correlation
+                bestLag = lag
+            }
+        }
+        guard bestLag > 0, bestCorrelation >= 0.72 else { return nil }
+        // Avoid octave errors: first local peak near the best.
+        if bestLag > minLag + 1 {
+            for lag in (minLag + 1)..<bestLag {
+                if correlations[lag] > correlations[lag - 1],
+                   correlations[lag] >= correlations[lag + 1],
+                   correlations[lag] > bestCorrelation * 0.92 {
+                    bestLag = lag
+                    break
+                }
+            }
+        }
+        var shift = 0.0
+        if bestLag > minLag, bestLag < maxLag {
+            let a = correlations[bestLag - 1]
+            let b = correlations[bestLag]
+            let c = correlations[bestLag + 1]
+            let denominator = a - 2 * b + c
+            if abs(denominator) > 1e-9 {
+                shift = 0.5 * (a - c) / denominator
+            }
+        }
+        return sampleRate / (Double(bestLag) + shift)
+    }
+}

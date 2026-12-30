@@ -1,0 +1,431 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		C3E31672314FE679926CDB74 /* GPBank.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E3ADCFFE421A6C7D4654A6D /* GPBank.swift */; };
+		774D9C7529AE08ED2C92184B /* GpBinaryParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D554F69230775E4D347D938 /* GpBinaryParser.swift */; };
+		FDCFBFB20566CC9402122810 /* GpifParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 954DEEDE95CFD5F8231DEFE7 /* GpifParser.swift */; };
+		6F58C6E6A11DA4E5FACBB8A0 /* GpxContainer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 166D463B9479447E7133F8BF /* GpxContainer.swift */; };
+		5DD1F0A8A892A5AD7DCCBD01 /* Model.swift in Sources */ = {isa = PBXBuildFile; fileRef = BFE1AF21DBED869CC9C53D78 /* Model.swift */; };
+		0854704DC7B2D058090BB11D /* MusicTheory.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A9F0CC62322D5DE45ED4E0D /* MusicTheory.swift */; };
+		56F45D7F124E2F75BF947F7A /* ScoreIO.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2C27C2ADF1D9C1D2FF6246B /* ScoreIO.swift */; };
+		C0B8C3B7967C626A85266758 /* Synth.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1025F81842ADD96D7E1123AB /* Synth.swift */; };
+		2FCE603304334E60A5CA264B /* TabLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 059EE039BAA57847FEFA883C /* TabLayout.swift */; };
+		D2804522582B3679F65DC63B /* ZipArchive.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F9534508BCB25309F1874EE /* ZipArchive.swift */; };
+		F10DA2E624F4A90E3380540F /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8996FFDD5CEB8B542983C7BE /* ContentView.swift */; };
+		718447F107C4D8A837A638EF /* DocumentStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38E2B71FB49EA5DAE5E6D8D4 /* DocumentStore.swift */; };
+		61839DC642CEA489E606505F /* FingerboardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 283C3EDDF2425BC6FBD39024 /* FingerboardView.swift */; };
+		E6C00394E558247D23031548 /* GuitarProReaderApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2C17DA3B5F5D48A3749037A /* GuitarProReaderApp.swift */; };
+		3BEC7B42E0AE11FC7C9E32A6 /* LiveAudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24E526E3235CEA24ACB8D81E /* LiveAudio.swift */; };
+		4FC5EDD7977DA4EA0169BF01 /* Localization.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF59EDA3981118B7D7667A91 /* Localization.swift */; };
+		D1296BA4FFAE81372DFB2382 /* Panels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7A92972F52C382786E094CA /* Panels.swift */; };
+		E932E1F36CFF6304C2A7EB43 /* PlaybackController.swift in Sources */ = {isa = PBXBuildFile; fileRef = D048A35DDF81017A2A35B411 /* PlaybackController.swift */; };
+		CA00A56D73BA94C349B48F58 /* SampleLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 94D7D931AC4B6ED2861EEE39 /* SampleLibrary.swift */; };
+		CFB44626B215174479B461D3 /* PluginHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = 767059591DFF57E15CE2BE4F /* PluginHost.swift */; };
+		0208D4D150BC6DE86D5A3B4F /* TabCanvasView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9942C1D9ED765512A97B2B6 /* TabCanvasView.swift */; };
+		314F89532A3E632409B326DA /* WebFallbackView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6D242C52BFE40CB216CCD6E /* WebFallbackView.swift */; };
+		C7EED022A334142F27A22E3A /* stb_vorbis.c in Sources */ = {isa = PBXBuildFile; fileRef = 0ECEAB66C59E301F7C0C3EDD /* stb_vorbis.c */; settings = {COMPILER_FLAGS = "-w -O2"; }; };
+		E6AC0899F4C225EBD865B1A0 /* LibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B422538BDC5C20EDBF508940 /* LibraryView.swift */; };
+		18A06B0DAE0867F79B5D90F2 /* ExportService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 31F33611A3FF08A1459D0EC4 /* ExportService.swift */; };
+		A24848CB1789BC2E14264F49 /* BackingTrack.swift in Sources */ = {isa = PBXBuildFile; fileRef = 95BAA9F0E5D9FA2E926F4F99 /* BackingTrack.swift */; };
+		6B8CDE8D02540A14FD8B54A5 /* LibraryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 334107144265ED2DF0A0922B /* LibraryStore.swift */; };
+		E49B2A92C4365657AC49E3D0 /* Exporters.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6C773F36A0345953B9688FD /* Exporters.swift */; };
+		4547B0025F4FBE84A5B881B2 /* GuitarProReader.html in Resources */ = {isa = PBXBuildFile; fileRef = F194AEBAA54EA66E1AEEC377 /* GuitarProReader.html */; };
+		7759525DFFC8E52430020EA7 /* Samples in Resources */ = {isa = PBXBuildFile; fileRef = 1D0210F3C89942EA47E6BA88 /* Samples */; };
+		A6070B9CF28E71610AA267AE /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 59DAA59D477A91E75E0468AF /* Assets.xcassets */; };
+		FE83FDA39BA11605AEFF201F /* PitchTracking.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9524A3626A319F123A0CAAD3 /* PitchTracking.swift */; };
+		39C72CAFDA5FA17478E1276B /* NoteJudge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 239ED2C2BB96450FFF9EFCC5 /* NoteJudge.swift */; };
+		F47F81D5B14FCB79254D7994 /* FeedbackController.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA5B8F5AC2126638EE00BF86 /* FeedbackController.swift */; };
+		032701DDDDE1A77DE017E14D /* FeedbackViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 653CA6E708771E9F4F3F443D /* FeedbackViews.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		F5BF48AA40CAD7891EB709FC /* GuitarProReader.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = GuitarProReader.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		1E3ADCFFE421A6C7D4654A6D /* GPBank.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GPBank.swift; sourceTree = "<group>"; };
+		1D554F69230775E4D347D938 /* GpBinaryParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GpBinaryParser.swift; sourceTree = "<group>"; };
+		954DEEDE95CFD5F8231DEFE7 /* GpifParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GpifParser.swift; sourceTree = "<group>"; };
+		166D463B9479447E7133F8BF /* GpxContainer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GpxContainer.swift; sourceTree = "<group>"; };
+		BFE1AF21DBED869CC9C53D78 /* Model.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Model.swift; sourceTree = "<group>"; };
+		7A9F0CC62322D5DE45ED4E0D /* MusicTheory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicTheory.swift; sourceTree = "<group>"; };
+		B2C27C2ADF1D9C1D2FF6246B /* ScoreIO.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScoreIO.swift; sourceTree = "<group>"; };
+		1025F81842ADD96D7E1123AB /* Synth.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Synth.swift; sourceTree = "<group>"; };
+		059EE039BAA57847FEFA883C /* TabLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TabLayout.swift; sourceTree = "<group>"; };
+		5F9534508BCB25309F1874EE /* ZipArchive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZipArchive.swift; sourceTree = "<group>"; };
+		E6C773F36A0345953B9688FD /* Exporters.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Exporters.swift; sourceTree = "<group>"; };
+		8996FFDD5CEB8B542983C7BE /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
+		38E2B71FB49EA5DAE5E6D8D4 /* DocumentStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DocumentStore.swift; sourceTree = "<group>"; };
+		283C3EDDF2425BC6FBD39024 /* FingerboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FingerboardView.swift; sourceTree = "<group>"; };
+		C2C17DA3B5F5D48A3749037A /* GuitarProReaderApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GuitarProReaderApp.swift; sourceTree = "<group>"; };
+		24E526E3235CEA24ACB8D81E /* LiveAudio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveAudio.swift; sourceTree = "<group>"; };
+		DF59EDA3981118B7D7667A91 /* Localization.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Localization.swift; sourceTree = "<group>"; };
+		A7A92972F52C382786E094CA /* Panels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Panels.swift; sourceTree = "<group>"; };
+		D048A35DDF81017A2A35B411 /* PlaybackController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackController.swift; sourceTree = "<group>"; };
+		94D7D931AC4B6ED2861EEE39 /* SampleLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SampleLibrary.swift; sourceTree = "<group>"; };
+		767059591DFF57E15CE2BE4F /* PluginHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PluginHost.swift; sourceTree = "<group>"; };
+		E9942C1D9ED765512A97B2B6 /* TabCanvasView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TabCanvasView.swift; sourceTree = "<group>"; };
+		E6D242C52BFE40CB216CCD6E /* WebFallbackView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebFallbackView.swift; sourceTree = "<group>"; };
+		B422538BDC5C20EDBF508940 /* LibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryView.swift; sourceTree = "<group>"; };
+		31F33611A3FF08A1459D0EC4 /* ExportService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExportService.swift; sourceTree = "<group>"; };
+		95BAA9F0E5D9FA2E926F4F99 /* BackingTrack.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackingTrack.swift; sourceTree = "<group>"; };
+		334107144265ED2DF0A0922B /* LibraryStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryStore.swift; sourceTree = "<group>"; };
+		0ECEAB66C59E301F7C0C3EDD /* stb_vorbis.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = stb_vorbis.c; sourceTree = "<group>"; };
+		AD9DF55452B66ED98A7706D4 /* GPBridging.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = GPBridging.h; sourceTree = "<group>"; };
+		F194AEBAA54EA66E1AEEC377 /* GuitarProReader.html */ = {isa = PBXFileReference; lastKnownFileType = text.html; path = GuitarProReader.html; sourceTree = "<group>"; };
+		1D0210F3C89942EA47E6BA88 /* Samples */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Samples; sourceTree = "<group>"; };
+		59DAA59D477A91E75E0468AF /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		770C5B730A8FBE3C009C5372 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		31D6F74368484C014A43620E /* GuitarProReader.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = GuitarProReader.entitlements; sourceTree = "<group>"; };
+		8509DD790DE7D4A444D69168 /* README.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = README.md; sourceTree = "<group>"; };
+		E7A84F1009160000576BB3E1 /* build_app.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = build_app.sh; sourceTree = "<group>"; };
+		9524A3626A319F123A0CAAD3 /* PitchTracking.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PitchTracking.swift; sourceTree = "<group>"; };
+		239ED2C2BB96450FFF9EFCC5 /* NoteJudge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoteJudge.swift; sourceTree = "<group>"; };
+		EA5B8F5AC2126638EE00BF86 /* FeedbackController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeedbackController.swift; sourceTree = "<group>"; };
+		653CA6E708771E9F4F3F443D /* FeedbackViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeedbackViews.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		218C36251DDDE1BC7AF52CA9 /* GPCore */ = {
+			isa = PBXGroup;
+			children = (
+				1E3ADCFFE421A6C7D4654A6D /* GPBank.swift */,
+				1D554F69230775E4D347D938 /* GpBinaryParser.swift */,
+				954DEEDE95CFD5F8231DEFE7 /* GpifParser.swift */,
+				166D463B9479447E7133F8BF /* GpxContainer.swift */,
+				BFE1AF21DBED869CC9C53D78 /* Model.swift */,
+				7A9F0CC62322D5DE45ED4E0D /* MusicTheory.swift */,
+				B2C27C2ADF1D9C1D2FF6246B /* ScoreIO.swift */,
+				1025F81842ADD96D7E1123AB /* Synth.swift */,
+				059EE039BAA57847FEFA883C /* TabLayout.swift */,
+				5F9534508BCB25309F1874EE /* ZipArchive.swift */,
+				E6C773F36A0345953B9688FD /* Exporters.swift */,
+				239ED2C2BB96450FFF9EFCC5 /* NoteJudge.swift */,
+				9524A3626A319F123A0CAAD3 /* PitchTracking.swift */,
+			);
+			path = Sources/GPCore;
+			name = GPCore;
+			sourceTree = "<group>";
+		};
+		DBBEFFE489C0006A066DA680 /* GPApp */ = {
+			isa = PBXGroup;
+			children = (
+				8996FFDD5CEB8B542983C7BE /* ContentView.swift */,
+				38E2B71FB49EA5DAE5E6D8D4 /* DocumentStore.swift */,
+				283C3EDDF2425BC6FBD39024 /* FingerboardView.swift */,
+				C2C17DA3B5F5D48A3749037A /* GuitarProReaderApp.swift */,
+				24E526E3235CEA24ACB8D81E /* LiveAudio.swift */,
+				DF59EDA3981118B7D7667A91 /* Localization.swift */,
+				A7A92972F52C382786E094CA /* Panels.swift */,
+				D048A35DDF81017A2A35B411 /* PlaybackController.swift */,
+				94D7D931AC4B6ED2861EEE39 /* SampleLibrary.swift */,
+				767059591DFF57E15CE2BE4F /* PluginHost.swift */,
+				E9942C1D9ED765512A97B2B6 /* TabCanvasView.swift */,
+				E6D242C52BFE40CB216CCD6E /* WebFallbackView.swift */,
+				B422538BDC5C20EDBF508940 /* LibraryView.swift */,
+				31F33611A3FF08A1459D0EC4 /* ExportService.swift */,
+				95BAA9F0E5D9FA2E926F4F99 /* BackingTrack.swift */,
+				334107144265ED2DF0A0922B /* LibraryStore.swift */,
+				653CA6E708771E9F4F3F443D /* FeedbackViews.swift */,
+				EA5B8F5AC2126638EE00BF86 /* FeedbackController.swift */,
+			);
+			path = Sources/GPApp;
+			name = GPApp;
+			sourceTree = "<group>";
+		};
+		E777E3802367D12F1B945908 /* Vorbis */ = {
+			isa = PBXGroup;
+			children = (
+				0ECEAB66C59E301F7C0C3EDD /* stb_vorbis.c */,
+				AD9DF55452B66ED98A7706D4 /* GPBridging.h */,
+			);
+			path = Sources/Vorbis;
+			name = Vorbis;
+			sourceTree = "<group>";
+		};
+		420CFB359C2A33DC60BFB328 /* Sources */ = {
+			isa = PBXGroup;
+			children = (
+				218C36251DDDE1BC7AF52CA9 /* GPCore */,
+				DBBEFFE489C0006A066DA680 /* GPApp */,
+				E777E3802367D12F1B945908 /* Vorbis */,
+			);
+
+			name = Sources;
+			sourceTree = "<group>";
+		};
+		887A6F90336FF23D95C3914B /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				F194AEBAA54EA66E1AEEC377 /* GuitarProReader.html */,
+				1D0210F3C89942EA47E6BA88 /* Samples */,
+			);
+			path = Resources;
+			name = Resources;
+			sourceTree = "<group>";
+		};
+		2F3A6B1E78F896718625FF06 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				F5BF48AA40CAD7891EB709FC /* GuitarProReader.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		B9340614599AB78F485950C7 = {
+			isa = PBXGroup;
+			children = (
+				420CFB359C2A33DC60BFB328 /* Sources */,
+				887A6F90336FF23D95C3914B /* Resources */,
+				59DAA59D477A91E75E0468AF /* Assets.xcassets */,
+				770C5B730A8FBE3C009C5372 /* Info.plist */,
+				31D6F74368484C014A43620E /* GuitarProReader.entitlements */,
+				8509DD790DE7D4A444D69168 /* README.md */,
+				E7A84F1009160000576BB3E1 /* build_app.sh */,
+				2F3A6B1E78F896718625FF06 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		42AEFBAE01D2DFD981F7DA7D /* GuitarProReader */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 354589B28580510B6EC24620 /* Build configuration list for PBXNativeTarget "GuitarProReader" */;
+			buildPhases = (
+				7A70D71C385290AF96BF1031 /* Sources */,
+				424153ED3CD079DB4DB459AF /* Frameworks */,
+				285BB1C1430063331E9F5DD0 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = GuitarProReader;
+			productReference = F5BF48AA40CAD7891EB709FC /* GuitarProReader.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		46F86FAA6BBF9AC94A7E4595 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1500;
+				LastUpgradeCheck = 1500;
+				TargetAttributes = {
+					42AEFBAE01D2DFD981F7DA7D = {
+						CreatedOnToolsVersion = 15.0;
+					};
+				};
+			};
+			buildConfigurationList = 1F4E3D13C2320EDA50221924 /* Build configuration list for PBXProject "GuitarProReader" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = B9340614599AB78F485950C7;
+			productRefGroup = 2F3A6B1E78F896718625FF06 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				42AEFBAE01D2DFD981F7DA7D /* GuitarProReader */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		7A70D71C385290AF96BF1031 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C3E31672314FE679926CDB74 /* GPBank.swift in Sources */,
+				774D9C7529AE08ED2C92184B /* GpBinaryParser.swift in Sources */,
+				FDCFBFB20566CC9402122810 /* GpifParser.swift in Sources */,
+				6F58C6E6A11DA4E5FACBB8A0 /* GpxContainer.swift in Sources */,
+				5DD1F0A8A892A5AD7DCCBD01 /* Model.swift in Sources */,
+				0854704DC7B2D058090BB11D /* MusicTheory.swift in Sources */,
+				56F45D7F124E2F75BF947F7A /* ScoreIO.swift in Sources */,
+				C0B8C3B7967C626A85266758 /* Synth.swift in Sources */,
+				2FCE603304334E60A5CA264B /* TabLayout.swift in Sources */,
+				D2804522582B3679F65DC63B /* ZipArchive.swift in Sources */,
+				F10DA2E624F4A90E3380540F /* ContentView.swift in Sources */,
+				718447F107C4D8A837A638EF /* DocumentStore.swift in Sources */,
+				61839DC642CEA489E606505F /* FingerboardView.swift in Sources */,
+				E6C00394E558247D23031548 /* GuitarProReaderApp.swift in Sources */,
+				3BEC7B42E0AE11FC7C9E32A6 /* LiveAudio.swift in Sources */,
+				4FC5EDD7977DA4EA0169BF01 /* Localization.swift in Sources */,
+				D1296BA4FFAE81372DFB2382 /* Panels.swift in Sources */,
+				E932E1F36CFF6304C2A7EB43 /* PlaybackController.swift in Sources */,
+				CA00A56D73BA94C349B48F58 /* SampleLibrary.swift in Sources */,
+				CFB44626B215174479B461D3 /* PluginHost.swift in Sources */,
+				0208D4D150BC6DE86D5A3B4F /* TabCanvasView.swift in Sources */,
+				314F89532A3E632409B326DA /* WebFallbackView.swift in Sources */,
+				C7EED022A334142F27A22E3A /* stb_vorbis.c in Sources */,
+				E6AC0899F4C225EBD865B1A0 /* LibraryView.swift in Sources */,
+				18A06B0DAE0867F79B5D90F2 /* ExportService.swift in Sources */,
+				A24848CB1789BC2E14264F49 /* BackingTrack.swift in Sources */,
+				6B8CDE8D02540A14FD8B54A5 /* LibraryStore.swift in Sources */,
+				E49B2A92C4365657AC49E3D0 /* Exporters.swift in Sources */,
+				032701DDDDE1A77DE017E14D /* FeedbackViews.swift in Sources */,
+				F47F81D5B14FCB79254D7994 /* FeedbackController.swift in Sources */,
+				39C72CAFDA5FA17478E1276B /* NoteJudge.swift in Sources */,
+				FE83FDA39BA11605AEFF201F /* PitchTracking.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		424153ED3CD079DB4DB459AF /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXResourcesBuildPhase section */
+		285BB1C1430063331E9F5DD0 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				4547B0025F4FBE84A5B881B2 /* GuitarProReader.html in Resources */,
+				7759525DFFC8E52430020EA7 /* Samples in Resources */,
+				A6070B9CF28E71610AA267AE /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		4A43692AD8BCEEB8B727C85B /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				MACOSX_DEPLOYMENT_TARGET = 13.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				SDKROOT = auto;
+				SWIFT_VERSION = 5.0;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_TESTABILITY = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				ONLY_ACTIVE_ARCH = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		C28449456A5A705A7479770B /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				MACOSX_DEPLOYMENT_TARGET = 13.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				SDKROOT = auto;
+				SWIFT_VERSION = 5.0;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+			};
+			name = Release;
+		};
+		4D8F6610AF6606489ED8DFBC /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_ACCENT_COLOR_NAME = AccentColor;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = GuitarProReader.entitlements;
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
+				"CODE_SIGN_STYLE[sdk=macosx*]" = Manual;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				"ENABLE_HARDENED_RUNTIME[sdk=macosx*]" = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/../Frameworks");
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.chang.guitarproreader;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "macosx iphoneos iphonesimulator";
+				SWIFT_OBJC_BRIDGING_HEADER = Sources/Vorbis/GPBridging.h;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+			};
+			name = Debug;
+		};
+		3DDF142C91E4BE3A6BA5A69E /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_ACCENT_COLOR_NAME = AccentColor;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = GuitarProReader.entitlements;
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
+				"CODE_SIGN_STYLE[sdk=macosx*]" = Manual;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				"ENABLE_HARDENED_RUNTIME[sdk=macosx*]" = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/../Frameworks");
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.chang.guitarproreader;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "macosx iphoneos iphonesimulator";
+				SWIFT_OBJC_BRIDGING_HEADER = Sources/Vorbis/GPBridging.h;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				SWIFT_COMPILATION_MODE = wholemodule;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		1F4E3D13C2320EDA50221924 /* Build configuration list for PBXProject "GuitarProReader" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				4A43692AD8BCEEB8B727C85B /* Debug */,
+				C28449456A5A705A7479770B /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		354589B28580510B6EC24620 /* Build configuration list for PBXNativeTarget "GuitarProReader" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				4D8F6610AF6606489ED8DFBC /* Debug */,
+				3DDF142C91E4BE3A6BA5A69E /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 46F86FAA6BBF9AC94A7E4595 /* Project object */;
+}

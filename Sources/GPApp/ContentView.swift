@@ -1,0 +1,1743 @@
+import SwiftUI
+import UniformTypeIdentifiers
+#if os(macOS)
+import AppKit
+#endif
+
+struct DataDocument: FileDocument {
+    static var readableContentTypes: [UTType] { [.data] }
+    var data: Data
+    init(data: Data) { self.data = data }
+    init(configuration: ReadConfiguration) throws {
+        data = configuration.file.regularFileContents ?? Data()
+    }
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        FileWrapper(regularFileWithContents: data)
+    }
+}
+
+/// Bottom editor-area tabs (Logic-style): one panel at a time,
+/// collapsible, instead of every control living on the main surface.
+/// Directory document for stems export (one WAV per track).
+struct FolderDocument: FileDocument {
+    static var readableContentTypes: [UTType] { [.folder] }
+    static var writableContentTypes: [UTType] { [.folder] }
+    var files: [(name: String, data: Data)] = []
+    init(files: [(name: String, data: Data)] = []) { self.files = files }
+    init(configuration: ReadConfiguration) throws { files = [] }
+    func fileWrapper(configuration: WriteConfiguration) throws
+        -> FileWrapper {
+        var children: [String: FileWrapper] = [:]
+        for file in files {
+            let child = FileWrapper(regularFileWithContents: file.data)
+            child.preferredFilename = file.name
+            children[file.name] = child
+        }
+        return FileWrapper(directoryWithFileWrappers: children)
+    }
+}
+
+enum BottomTab: String, CaseIterable {
+    case mixer, edit, chords, scale, practice, settings
+}
+
+/// Logic-style layout:
+/// - top compact control bar: view buttons (left), LCD display
+///   (center), transport (right)
+/// - left track list (color bar / name / M / S / mini volume),
+///   collapsible
+/// - center score area with a collapsible fingering strip above it
+/// - right inspector (selected track/note + tone), collapsible,
+///   sheet on narrow widths
+/// - bottom tabbed panel (mixer / edit / chords / scale / practice /
+///   settings), collapsible and height-adjustable
+/// Play/pause transport button. Observes playback directly so the
+/// 15 Hz coarse publish redraws only this button, not ContentView.
+private struct PlayTransportButton: View {
+    @ObservedObject var store: DocumentStore
+    @ObservedObject var playback: PlaybackController
+    @EnvironmentObject private var language: LanguageStore
+
+    var body: some View {
+        Button {
+            store.togglePlay()
+        } label: {
+            Image(systemName: playback.isPlaying
+                  ? "pause.fill" : "play.fill")
+                .font(.system(size: 13))
+                .foregroundColor(!store.canPlayOrExport
+                                 ? Theme.secondaryText.opacity(0.4)
+                                 : playback.isPlaying
+                                     ? Theme.playGreen : Theme.text)
+                .frame(width: 30, height: 24)
+                .cornerRadius(Theme.controlRadius)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!store.canPlayOrExport)
+        .accessibilityLabel(language.t(playback.isPlaying
+                                       ? .pause : .play))
+        .help(language.t(playback.isPlaying ? .tipPause : .tipPlay))
+    }
+}
+
+/// "Rendering…" indicator in the score strip (playback-observing).
+private struct RenderingIndicator: View {
+    @ObservedObject var playback: PlaybackController
+    @EnvironmentObject private var language: LanguageStore
+
+    var body: some View {
+        if playback.isRendering {
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.small)
+                Text(language.t(.rendering))
+                    .font(.caption2)
+                    .foregroundColor(Theme.secondaryText)
+                    .lineLimit(1)
+            }
+        }
+    }
+}
+
+/// Current-lyric strip under the score (playback-observing, so the
+/// lyric advancing does not invalidate the whole window).
+private struct LyricStrip: View {
+    @ObservedObject var store: DocumentStore
+    @ObservedObject var playback: PlaybackController
+
+    var body: some View {
+        // Reading currentQuarter subscribes this strip to the coarse
+        // publish; currentLyric itself is computed from it.
+        let _ = playback.currentQuarter
+        if !store.currentLyric.isEmpty {
+            VStack(spacing: 0) {
+                Rectangle().fill(Theme.hairline).frame(height: 1)
+                Text(store.currentLyric)
+                    .font(.callout)
+                    .foregroundColor(Theme.lyric)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 3)
+                    .background(Theme.panel)
+            }
+        }
+    }
+}
+
+/// LCD display in the control bar. Observes playback directly so
+/// the coarse 15 Hz position publish redraws only the LCD, not the
+/// whole window (ContentView itself does not observe playback).
+private struct LCDView: View {
+    @ObservedObject var store: DocumentStore
+    @ObservedObject var playback: PlaybackController
+    @EnvironmentObject private var language: LanguageStore
+    var compact: Bool
+
+/// Playhead position when playing/paused, selection when stopped.
+private var displayQuarter: Double {
+    (playback.isPlaying || playback.currentQuarter > 0)
+        ? playback.currentQuarter : store.selectionQuarter
+}
+
+private var displayMeasureIndex: Int {
+    let raw = (playback.isPlaying
+               || playback.currentQuarter > 0)
+        ? playback.currentMeasure : store.selection.measureIndex
+    return min(max(0, raw), max(0, store.score.measureCount - 1))
+}
+
+private var displayMeasure: Measure? {
+    (store.selectedTrack ?? store.score.tracks.first)?
+        .measures[safe: displayMeasureIndex]
+}
+
+private var barBeatText: String {
+    let starts = store.measureStarts
+    let start = starts[safe: displayMeasureIndex] ?? 0
+    let denominator = max(1, displayMeasure?.timeSignatureDenominator ?? 4)
+    let numerator = max(1, displayMeasure?.timeSignatureNumerator ?? 4)
+    let beat = Int(((displayQuarter - start)
+                    / (4.0 / Double(denominator))).rounded(.down)) + 1
+    return "\(displayMeasureIndex + 1).\(min(numerator, max(1, beat)))"
+}
+
+private var effectiveTempo: Double {
+    store.score.effectiveTempoMap
+        .last(where: { $0.quarter <= displayQuarter + 0.001 })?.bpm
+        ?? store.score.tempo
+}
+
+private var keySignatureText: String {
+    let names = ["Cb", "Gb", "Db", "Ab", "Eb", "Bb", "F", "C",
+                 "G", "D", "A", "E", "B", "F#", "C#"]
+    let key = displayMeasure?.keySignature ?? 0
+    return names[min(names.count - 1, max(0, key + 7))]
+}
+
+private func lcdCell(_ label: String, _ value: String,
+                     large: Bool = false) -> some View {
+    VStack(spacing: 0) {
+        Text(label)
+            .font(.system(size: 8))
+            .foregroundStyle(Theme.lcdLabel)
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+        Text(value)
+            .font(.system(size: large ? 17 : 14, weight: .semibold)
+                .monospacedDigit())
+            .foregroundStyle(Theme.lcdText)
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+    }
+    .padding(.horizontal, 9)
+}
+
+var body: some View {
+    HStack(spacing: 0) {
+        lcdCell(language.t(.barBeat), barBeatText, large: true)
+        lcdDivider
+        lcdCell(language.t(.tempo),
+                "\(Int(effectiveTempo.rounded())) BPM")
+        if !compact {
+            lcdDivider
+            lcdCell(language.t(.timeSignature),
+                    "\(displayMeasure?.timeSignatureNumerator ?? 4)/"
+                    + "\(displayMeasure?.timeSignatureDenominator ?? 4)")
+            lcdDivider
+            lcdCell(language.t(.keySignature), keySignatureText)
+            lcdDivider
+            lcdCell(language.t(.speed),
+                    "\(Int((store.speed * 100).rounded()))%")
+            lcdDivider
+            lcdCell(language.t(.positionTime), positionText)
+        }
+    }
+    .padding(.vertical, 4)
+    .background(Theme.lcdBackground)
+    .cornerRadius(Theme.panelRadius)
+    .overlay(RoundedRectangle(cornerRadius: Theme.panelRadius)
+        .stroke(Color.black.opacity(0.6), lineWidth: 1))
+}
+
+private var lcdDivider: some View {
+    Rectangle().fill(Theme.lcdLabel.opacity(0.25))
+        .frame(width: 1, height: 30)
+}
+
+private var positionText: String {
+    let current = store.score.seconds(atQuarter: displayQuarter,
+                                      speed: store.speed)
+    let total = store.score.seconds(
+        atQuarter: store.score.totalQuarters, speed: store.speed)
+    func format(_ seconds: Double) -> String {
+        let value = max(0, Int(seconds.rounded()))
+        return String(format: "%d:%02d", value / 60, value % 60)
+    }
+    return "\(format(current)) / \(format(total))"
+}
+
+}
+
+struct ContentView: View {
+    @ObservedObject var store: DocumentStore
+    @EnvironmentObject private var language: LanguageStore
+
+    @State private var showImporter = false
+    @State private var showLibraryImporter = false
+    @State private var showLibrary = false
+    @State private var showLibraryFilesImporter = false
+    @State private var showLibraryFolderImporter = false
+    @State private var showBackingImporter = false
+    @State private var stemsDocument = FolderDocument()
+    @State private var showStemsExporter = false
+    @State private var isExporting = false
+    @State private var pendingMusicXmlLosses: [MusicXMLLoss] = []
+    @State private var showMusicXmlConfirm = false
+    @State private var showWebFallback = false
+    @State private var showTrackList = true
+    @State private var showInspector = true
+    @State private var showInspectorSheet = false
+    @State private var bottomTab: BottomTab = .mixer
+    @State private var bottomPanelOpen = false
+    @State private var bottomPanelHeight: CGFloat = 276
+    @State private var bottomDragStartHeight: CGFloat? = nil
+    @State private var exportDocument = DataDocument(data: Data())
+    @State private var showExporter = false
+    @State private var exportKind: ExportKind? = nil
+    @State private var isDropTargeted = false
+    @State private var retainedLibraryURL: URL? = nil
+    @State private var lastDigitTime = Date.distantPast
+    @State private var lastDigitValue: Int? = nil
+    #if os(macOS)
+    @State private var keyMonitor: Any? = nil
+    #endif
+
+    enum ExportKind {
+        case gp, midi, wav, stems, pdfCurrent, pdfAll, musicXML
+    }
+
+    private var audioTypes: [UTType] {
+        [.audio] + ["mp3", "wav", "m4a", "aac", "flac", "aiff"]
+            .compactMap { UTType(filenameExtension: $0) }
+    }
+
+    private var scoreTypes: [UTType] {
+        ["gp", "gpx", "gp5", "gp4", "gp3", "gtp", "gpif"].compactMap {
+            UTType(filenameExtension: $0)
+        } + [.data]
+    }
+
+    var body: some View {
+        decoratedMainLayout
+    }
+
+    private var decoratedMainLayout: some View {
+        mainLayoutWithImporters
+        .sheet(isPresented: $showLibrary) {
+            LibraryView(store: store,
+                        onImportFiles: {
+                            showLibrary = false
+                            Task { @MainActor in
+                                try? await Task.sleep(
+                                    nanoseconds: 350_000_000)
+                                showLibraryFilesImporter = true
+                            }
+                        },
+                        onImportFolder: {
+                            showLibrary = false
+                            Task { @MainActor in
+                                try? await Task.sleep(
+                                    nanoseconds: 350_000_000)
+                                showLibraryFolderImporter = true
+                            }
+                        })
+                .environmentObject(language)
+        }
+        .confirmationDialog(
+            language.t(.musicXmlLossTitle),
+            isPresented: $showMusicXmlConfirm,
+            titleVisibility: .visible) {
+            Button(language.t(.exportAnyway)) { doExportMusicXml() }
+            Button(language.t(.cancel), role: .cancel) {}
+        } message: {
+            Text(musicXmlLossMessage)
+        }
+        .sheet(isPresented: $showWebFallback) {
+            WebFallbackView()
+                .environmentObject(language)
+        }
+        .sheet(isPresented: Binding(
+            get: { store.feedback.showSettlement },
+            set: { store.feedback.showSettlement = $0 })) {
+            FeedbackSettlementView(store: store)
+                .environmentObject(language)
+        }
+        .alert(language.t(.errorTitle),
+               isPresented: Binding(
+                get: { store.errorMessage != nil },
+                set: { if !$0 { store.errorMessage = nil } })) {
+            Button(language.t(.ok)) { store.errorMessage = nil }
+        } message: {
+            Text(store.errorMessage ?? "")
+        }
+        .overlay(alignment: .bottom) { toastOverlay }
+        .overlay { dropOverlay }
+        .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
+            handleDrop(providers)
+        }
+        .onReceive(NotificationCenter.default.publisher(
+            for: .openScoreRequest)) { _ in showImporter = true }
+        .onReceive(NotificationCenter.default.publisher(
+            for: .saveGpRequest)) { _ in export(.gp) }
+        .onReceive(NotificationCenter.default.publisher(
+            for: .exportMidiRequest)) { _ in export(.midi) }
+        .onReceive(NotificationCenter.default.publisher(
+            for: .importBackingRequest)) { _ in
+            showBackingImporter = true
+        }
+        .onReceive(NotificationCenter.default.publisher(
+            for: .keyboardKeyRequest)) { notification in
+            if let key = notification.object as? String {
+                handleKey(key)
+            }
+        }
+        .onAppear {
+            installKeyboardHandling()
+            #if os(macOS)
+            NSApp.appearance = NSAppearance(named: .darkAqua)
+            #endif
+        }
+        .onDisappear { removeKeyboardHandling() }
+        #if os(iOS)
+        .background { iosKeyboardShortcuts }
+        #endif
+    }
+
+    private var mainLayoutWithImporters: some View {
+        GeometryReader { geometry in
+            let wide = geometry.size.width >= 1080
+            // Compact LCD well before the chrome buttons + full LCD
+            // overflow the bar and squeeze its text in half.
+            let compact = geometry.size.width < 1180
+            VStack(spacing: 0) {
+                controlBar(wide: wide, compact: compact)
+                hairline
+                if store.focusMode {
+                    // Focus mode: score + transport only, panels and
+                    // fingering strip hidden, screen kept awake.
+                    TabCanvasView(store: store)
+                        .frame(maxWidth: .infinity,
+                               maxHeight: .infinity)
+                        .overlay(alignment: .topTrailing) {
+                            FeedbackHUD(store: store)
+                                .padding(8)
+                        }
+                        .overlay(alignment: .bottomTrailing) {
+                            Button(language.t(.exitFocusMode)) {
+                                store.focusMode = false
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .padding(12)
+                        }
+                } else {
+                    banners
+                    HStack(spacing: 0) {
+                        if showTrackList {
+                            trackList
+                                .frame(width: 208)
+                            verticalHairline
+                        }
+                        centerColumn
+                        if showInspector, wide {
+                            verticalHairline
+                            inspectorView { showInspector = false }
+                                .frame(width: 268)
+                        }
+                    }
+                    bottomArea
+                }
+            }
+            #if os(macOS)
+            .frame(minWidth: 900, minHeight: 600)
+            #endif
+            .sheet(isPresented: $showInspectorSheet) {
+                inspectorView { showInspectorSheet = false }
+                    .frame(minWidth: 340, minHeight: 520)
+                    .environmentObject(language)
+            }
+        }
+        .background(Theme.background)
+        .foregroundStyle(Theme.text)
+        // NOTE: multiple fileImporter/fileExporter modifiers on the same
+        // view conflict in SwiftUI (panels fail to present), so each is
+        // attached to its own invisible background view.
+        .background(
+            Color.clear
+                .fileImporter(isPresented: $showImporter,
+                              allowedContentTypes: scoreTypes) { result in
+                    handleImport(result)
+                }
+        )
+        .background(
+            Color.clear
+                .fileImporter(isPresented: $showLibraryImporter,
+                              allowedContentTypes: [.folder]) { result in
+                    handleLibraryImport(result)
+                }
+        )
+        .background(
+            Color.clear
+                .fileImporter(isPresented: $showLibraryFilesImporter,
+                              allowedContentTypes: scoreTypes,
+                              allowsMultipleSelection: true) { result in
+                    handleLibraryFilesImport(result)
+                }
+        )
+        .background(
+            Color.clear
+                .fileImporter(isPresented: $showLibraryFolderImporter,
+                              allowedContentTypes: [.folder]) { result in
+                    switch result {
+                    case .success(let url):
+                        store.importToLibrary(urls: [url])
+                    case .failure(let error):
+                        store.errorMessage = error.localizedDescription
+                    }
+                }
+        )
+        .background(
+            Color.clear
+                .fileImporter(isPresented: $showBackingImporter,
+                              allowedContentTypes: audioTypes) { result in
+                    handleBackingImport(result)
+                }
+        )
+        .background(
+            Color.clear
+                .fileExporter(isPresented: $showStemsExporter,
+                              document: stemsDocument,
+                              contentType: .folder,
+                              defaultFilename: exportBaseName + "-stems") {
+                    result in
+                    switch result {
+                    case .success:
+                        store.toastMessage = language.t(.exportedStems)
+                    case .failure(let error):
+                        store.errorMessage = error.localizedDescription
+                    }
+                }
+        )
+        .background(
+            Color.clear
+                .fileExporter(isPresented: $showExporter,
+                      document: exportDocument,
+                      contentType: exportContentType,
+                      defaultFilename: exportFilename) { result in
+            switch result {
+            case .success:
+                store.toastMessage = language.t(exportToastKey)
+                if exportKind == .gp { store.isDirty = false }
+            case .failure(let error):
+                store.errorMessage = error.localizedDescription
+            }
+                    exportKind = nil
+                }
+        )
+    }
+
+    private var hairline: some View {
+        Rectangle().fill(Theme.hairline).frame(height: 1)
+    }
+
+    private var verticalHairline: some View {
+        Rectangle().fill(Theme.hairline).frame(width: 1)
+    }
+
+    private var exportBaseName: String {
+        let base = (store.fileName as NSString).deletingPathExtension
+        return store.score.title.isEmpty ? base : store.score.title
+    }
+
+    private var exportFilename: String {
+        let suffix: String
+        switch exportKind {
+        case .midi: suffix = ".mid"
+        case .wav: suffix = ".wav"
+        case .pdfCurrent, .pdfAll: suffix = ".pdf"
+        case .musicXML: suffix = ".musicxml"
+        default: suffix = ".gp"
+        }
+        return exportBaseName + suffix
+    }
+
+    private var exportContentType: UTType {
+        switch exportKind {
+        case .midi: return UTType(filenameExtension: "mid") ?? .data
+        case .wav: return UTType(filenameExtension: "wav") ?? .audio
+        case .pdfCurrent, .pdfAll: return .pdf
+        case .musicXML:
+            return UTType(filenameExtension: "musicxml") ?? .xml
+        default: return UTType(filenameExtension: "gp") ?? .data
+        }
+    }
+
+    private var exportToastKey: LKey {
+        switch exportKind {
+        case .midi: return .exportedMidi
+        case .wav: return .exportedWav
+        case .pdfCurrent, .pdfAll: return .exportedPdf
+        case .musicXML: return .exportedMusicXml
+        default: return .savedGp
+        }
+    }
+
+    private var musicXmlLossMessage: String {
+        if pendingMusicXmlLosses.isEmpty {
+            return language.t(.musicXmlLossNone)
+        }
+        let lines = pendingMusicXmlLosses.map { loss -> String in
+            switch loss {
+            case .techniques: return "· " + language.t(.lossTechniques)
+            case .bend: return "· " + language.t(.lossBend)
+            case .programChanges:
+                return "· " + language.t(.lossProgramChanges)
+            case .capo: return "· " + language.t(.lossCapo)
+            case .voices: return "· " + language.t(.lossVoices)
+            case .chordDiagrams:
+                return "· " + language.t(.lossChordDiagrams)
+            case .tones: return "· " + language.t(.lossTones)
+            case .drums: return "· " + language.t(.lossDrums)
+            }
+        }
+        return language.t(.musicXmlLossIntro) + "\n"
+            + lines.joined(separator: "\n")
+    }
+
+    // MARK: - Top control bar
+
+    private func chromeButton(systemName: String, label: String,
+                              help: String? = nil,
+                              isOn: Bool = false,
+                              tint: Color? = nil,
+                              disabled: Bool = false,
+                              action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 13))
+                .foregroundStyle(disabled ? Theme.secondaryText.opacity(0.4)
+                                 : (tint ?? (isOn ? Theme.text
+                                                  : Theme.secondaryText)))
+                .frame(width: 30, height: 24)
+                .background(isOn ? Theme.selectionBlue.opacity(0.38)
+                                 : Color.clear)
+                .cornerRadius(Theme.controlRadius)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .accessibilityLabel(label)
+        // Hover tooltip explaining the function (icon-only button).
+        .help(help ?? label)
+    }
+
+    @ViewBuilder
+    private var exportMenu: some View {
+        #if os(macOS)
+        Menu {
+            Button(language.t(.saveGp)) { export(.gp) }
+            Button(language.t(.exportMidi)) { export(.midi) }
+            Divider()
+            Button(language.t(.exportWav)) { export(.wav) }
+            Button(language.t(.exportStems)) { export(.stems) }
+            Divider()
+            Button(language.t(.exportPdfCurrent)) { export(.pdfCurrent) }
+            Button(language.t(.exportPdfAll)) { export(.pdfAll) }
+            Button(language.t(.exportMusicXml)) { export(.musicXML) }
+        } label: {
+            exportMenuLabel
+        }
+        .menuStyle(.borderlessButton)
+        .disabled(!store.canPlayOrExport || isExporting)
+        .accessibilityLabel(language.t(.exportMenu))
+        .help(language.t(.tipExport))
+        #else
+        Menu {
+            Button(language.t(.saveGp)) { export(.gp) }
+            Button(language.t(.exportMidi)) { export(.midi) }
+            Divider()
+            Button(language.t(.exportWav)) { export(.wav) }
+            Button(language.t(.exportStems)) { export(.stems) }
+            Divider()
+            Button(language.t(.exportPdfCurrent)) { export(.pdfCurrent) }
+            Button(language.t(.exportPdfAll)) { export(.pdfAll) }
+            Button(language.t(.exportMusicXml)) { export(.musicXML) }
+        } label: {
+            exportMenuLabel
+        }
+        .disabled(!store.canPlayOrExport || isExporting)
+        .accessibilityLabel(language.t(.exportMenu))
+        .help(language.t(.tipExport))
+        #endif
+    }
+
+    private var exportMenuLabel: some View {
+        Image(systemName: "square.and.arrow.up")
+            .font(.system(size: 13))
+            .foregroundStyle(store.canPlayOrExport
+                             ? Theme.secondaryText
+                             : Theme.secondaryText.opacity(0.4))
+            .frame(width: 30, height: 24)
+            .contentShape(Rectangle())
+    }
+
+    private func controlBar(wide: Bool, compact: Bool) -> some View {
+        HStack(spacing: compact ? 2 : 5) {
+            // File + view buttons (left)
+            chromeButton(systemName: "folder",
+                         label: language.t(.openScore),
+                         help: language.t(.tipOpenScore)) {
+                showImporter = true
+            }
+            chromeButton(systemName: "music.note.list",
+                         label: language.t(.library),
+                         help: language.t(.tipLibrary)) {
+                showLibrary = true
+            }
+            chromeButton(systemName: "arrow.uturn.backward",
+                         label: language.t(.undo),
+                         help: language.t(.tipUndo),
+                         disabled: !store.canUndo) { store.undo() }
+            chromeButton(systemName: "arrow.uturn.forward",
+                         label: language.t(.redo),
+                         help: language.t(.tipRedo),
+                         disabled: !store.canRedo) { store.redo() }
+            exportMenu
+            barDivider
+            chromeButton(systemName: "sidebar.left",
+                         label: language.t(.trackList),
+                         help: language.t(.tipTrackList),
+                         isOn: showTrackList) { showTrackList.toggle() }
+            chromeButton(systemName: "guitars",
+                         label: language.t(.fingeringArea),
+                         help: language.t(.tipFingering),
+                         isOn: !store.fretboardCollapsed) {
+                store.fretboardCollapsed.toggle()
+            }
+            chromeButton(systemName: "slider.horizontal.3",
+                         label: language.t(.bottomPanel),
+                         help: language.t(.tipBottomPanel),
+                         isOn: bottomPanelOpen) { bottomPanelOpen.toggle() }
+            chromeButton(systemName: "viewfinder",
+                         label: language.t(.focusMode),
+                         help: language.t(.tipFocusMode),
+                         isOn: store.focusMode) {
+                store.focusMode.toggle()
+            }
+            chromeButton(systemName: "sidebar.right",
+                         label: language.t(.inspector),
+                         help: language.t(.tipInspector),
+                         isOn: showInspector && wide) {
+                if wide {
+                    showInspector.toggle()
+                } else {
+                    showInspectorSheet = true
+                }
+            }
+            Spacer(minLength: 6)
+            LCDView(store: store, playback: store.playback,
+                    compact: compact)
+            Spacer(minLength: 6)
+            // Transport (right)
+            chromeButton(systemName: "backward.end.fill",
+                         label: language.t(.goToStart),
+                         help: language.t(.tipGoToStart)) {
+                store.stopPlayback()
+                store.selection.measureIndex = 0
+                store.selection.beatIndex = 0
+            }
+            PlayTransportButton(store: store, playback: store.playback)
+            chromeButton(systemName: "stop.fill",
+                         label: language.t(.stop),
+                         help: language.t(.tipStop)) {
+                store.stopPlayback()
+            }
+            chromeButton(systemName: "play.circle",
+                         label: language.t(.playFromSelection),
+                         help: language.t(.tipPlayFromSelection),
+                         disabled: !store.canPlayOrExport) {
+                store.playFromSelection()
+            }
+            barDivider
+            chromeButton(systemName: "repeat",
+                         label: language.t(.loop),
+                         help: language.t(.tipLoop),
+                         isOn: store.loopEnabled) {
+                store.loopEnabled.toggle()
+                if store.loopEnabled {
+                    store.loopStartMeasure = store.selection.measureIndex
+                    store.loopEndMeasure = min(
+                        store.score.measureCount - 1,
+                        store.selection.measureIndex + 3)
+                }
+            }
+            chromeButton(systemName: "music.note",
+                         label: language.t(.metronome),
+                         help: language.t(.tipMetronome),
+                         isOn: store.metronome) {
+                store.metronome.toggle()
+                store.scheduleRestartIfPlaying()
+            }
+            chromeButton(systemName: "timer",
+                         label: language.t(.countIn),
+                         help: language.t(.tipCountIn),
+                         isOn: store.countIn) {
+                store.countIn.toggle()
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(Theme.controlBar)
+    }
+
+    private var barDivider: some View {
+        Rectangle().fill(Theme.hairline)
+            .frame(width: 1, height: 20)
+            .padding(.horizontal, 3)
+    }
+
+    // MARK: - Banners
+
+    @ViewBuilder
+    private var banners: some View {
+        if store.score.isPartiallyDecoded {
+            banner(language.t(.partialBanner))
+        } else if store.score.noteCount == 0 {
+            banner(language.t(.emptyScoreBanner))
+        }
+        if let track = store.selectedTrack,
+           track.noteCount > 0, track.activeMeasureFraction < 0.15,
+           store.score.measureCount >= 16 {
+            banner(language.t(.sparseTrackWarning))
+        }
+    }
+
+    private func banner(_ text: String) -> some View {
+        let amber = Color(red: 0.85, green: 0.62, blue: 0.25)
+        return Text(text)
+            .font(.caption)
+            .foregroundStyle(amber)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 5)
+            .background(amber.opacity(0.12))
+    }
+
+    // MARK: - Track list (left)
+
+    private var trackList: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text(language.t(.tracksShort))
+                    .font(.caption.bold())
+                    .foregroundStyle(Theme.secondaryText)
+                Spacer()
+                Text("\(store.score.tracks.count)")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(Theme.secondaryText)
+            }
+            .padding(.horizontal, Theme.stripPaddingH)
+            .padding(.vertical, 7)
+            .background(Theme.controlBar)
+            hairline
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(Array(store.score.tracks.enumerated()),
+                            id: \.offset) { index, track in
+                        trackRow(index: index, track: track)
+                    }
+                    if !store.sections.isEmpty {
+                        sectionHeader(language.t(.sectionJump))
+                        ForEach(Array(store.sections.enumerated()),
+                                id: \.offset) { _, section in
+                            Button {
+                                store.jumpToSection(quarter: section.quarter)
+                            } label: {
+                                HStack {
+                                    Text(section.name)
+                                        .lineLimit(1)
+                                        .truncationMode(.tail)
+                                        .help(section.name)
+                                    Spacer()
+                                    Text("\(section.measureIndex + 1)")
+                                        .font(.caption.monospacedDigit())
+                                        .foregroundStyle(Theme.secondaryText)
+                                }
+                                .font(.caption)
+                                .foregroundStyle(Theme.text)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    sectionHeader(language.t(.scoreInfo))
+                    VStack(spacing: 3) {
+                        infoRow(language.t(.title),
+                                store.score.title.isEmpty
+                                    ? language.t(.untitled)
+                                    : store.score.title)
+                        if !store.score.artist.isEmpty {
+                            infoRow(language.t(.artist), store.score.artist)
+                        }
+                        infoRow(language.t(.tempo),
+                                "\(Int(store.score.tempo.rounded())) BPM")
+                        infoRow(language.t(.measures),
+                                "\(store.score.measureCount)")
+                        infoRow(language.t(.source),
+                                language.sourceLabel(store.score.sourceFormat))
+                        infoRow(language.t(.file), store.fileName)
+                        Button(language.t(.loadDemo)) { store.newDemo() }
+                            .buttonStyle(.bordered)
+                            .tint(Theme.secondaryText)
+                            .font(.caption)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.top, 4)
+                    }
+                    .padding(.horizontal, 8)
+                }
+                .padding(6)
+            }
+        }
+        .background(Theme.controlBar)
+    }
+
+    private func sectionHeader(_ title: String) -> some View {
+        Text(title)
+            .font(.caption.bold())
+            .foregroundStyle(Theme.secondaryText)
+            .padding(.horizontal, 8)
+            .padding(.top, 12)
+            .padding(.bottom, 4)
+    }
+
+    private func infoRow(_ label: String, _ value: String) -> some View {
+        HStack {
+            Text(label)
+                .foregroundStyle(Theme.secondaryText)
+                .lineLimit(1)
+                .fixedSize()
+            Spacer(minLength: 8)
+            Text(value)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .help(value)
+        }
+        .font(.caption)
+    }
+
+    private func trackRow(index: Int, track: Track) -> some View {
+        let selected = index == store.selectedTrackIndex
+        return HStack(spacing: 7) {
+            RoundedRectangle(cornerRadius: 2)
+                .fill(Theme.trackColor(index))
+                .frame(width: 4)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 4) {
+                    Text(track.name.isEmpty ? "\(index + 1)" : track.name)
+                        .font(.callout.weight(selected ? .semibold
+                                                      : .regular))
+                        .foregroundStyle(Theme.text)
+                        .lineLimit(1)
+                    Spacer(minLength: 2)
+                    MSButton(label: "M",
+                             isOn: store.mutedTracks.contains(index),
+                             onColor: Color(red: 0.78, green: 0.25,
+                                            blue: 0.22),
+                             accessibility: language.t(.mute),
+                             help: language.t(.tipMute)) {
+                        store.toggleMute(trackIndex: index)
+                    }
+                    MSButton(label: "S",
+                             isOn: store.soloTracks.contains(index),
+                             onColor: Color(red: 0.85, green: 0.62,
+                                            blue: 0.18),
+                             accessibility: language.t(.solo),
+                             help: language.t(.tipSolo)) {
+                        store.toggleSolo(trackIndex: index)
+                    }
+                }
+                Text(language.t(store.tone(for: index).kind.localizationKey)
+                     + " · \(track.noteCount)")
+                    .font(.caption2)
+                    .foregroundStyle(Theme.secondaryText)
+                    .lineLimit(1)
+                Slider(value: Binding(
+                    get: { track.volume },
+                    set: { store.setTrackVolume($0, trackIndex: index) }),
+                       in: 0...1.2)
+                    .controlSize(.mini)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(selected ? Theme.selectionBlue.opacity(0.30)
+                             : Color.clear)
+        .cornerRadius(Theme.panelRadius)
+        .contentShape(Rectangle())
+        .onTapGesture { store.selectedTrackIndex = index }
+    }
+
+    // MARK: - Center score column
+
+    private var centerColumn: some View {
+        VStack(spacing: 0) {
+            scoreStrip
+            hairline
+            FingerboardView(store: store)
+            hairline
+            TabCanvasView(store: store)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay(alignment: .topTrailing) {
+                    FeedbackHUD(store: store)
+                        .padding(8)
+                }
+            LyricStrip(store: store, playback: store.playback)
+        }
+        .background(Theme.background)
+    }
+
+    private var scoreStrip: some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 6) {
+                    Text(store.score.title.isEmpty
+                         ? language.t(.untitled) : store.score.title)
+                        .font(.subheadline.bold())
+                        .lineLimit(1)
+                    if store.isDirty {
+                        Circle().fill(Theme.chord)
+                            .frame(width: 7, height: 7)
+                    }
+                }
+                Text([store.score.artist, store.fileName]
+                    .filter { !$0.isEmpty }.joined(separator: " · "))
+                    .font(.caption2)
+                    .foregroundStyle(Theme.secondaryText)
+                    .lineLimit(1)
+            }
+            .frame(minWidth: 110, alignment: .leading)
+            Spacer(minLength: 4)
+            RenderingIndicator(playback: store.playback)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 12) {
+                    Toggle(language.t(.staff), isOn: $store.showStaff)
+                    Toggle(language.t(.focusTrack),
+                           isOn: $store.focusTrack)
+                    Toggle(language.t(.follow),
+                           isOn: $store.followPlayback)
+                    Toggle(language.t(.horizontalScroll),
+                           isOn: $store.horizontalScroll)
+                    Picker(language.t(.cursorMode),
+                           selection: $store.cursorMode) {
+                        Text(language.t(.cursorBeatLine))
+                            .tag(CursorMode.beatLine)
+                        Text(language.t(.cursorMeasureHighlight))
+                            .tag(CursorMode.measureHighlight)
+                        Text(language.t(.cursorScrollOnly))
+                            .tag(CursorMode.scrollOnly)
+                    }
+                    .frame(width: 216)
+                    HStack(spacing: 5) {
+                        Text(language.t(.zoom))
+                            .foregroundStyle(Theme.secondaryText)
+                        Slider(value: $store.zoom, in: 0.5...2.5)
+                            .frame(width: 76)
+                    }
+                }
+                .font(.caption)
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .padding(.vertical, 2)
+                .accessibilityLabel(language.t(.displayOptions))
+            }
+        }
+        .padding(.horizontal, Theme.stripPaddingH)
+        .padding(.vertical, Theme.stripPaddingV)
+        .background(Theme.controlBar)
+    }
+
+    // MARK: - Inspector (right)
+
+    private func inspectorView(close: @escaping () -> Void) -> some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text(language.t(.inspector))
+                    .font(.caption.bold())
+                    .foregroundStyle(Theme.secondaryText)
+                Spacer()
+                Button(action: close) {
+                    Image(systemName: "xmark")
+                        .font(.caption2.bold())
+                        .foregroundStyle(Theme.secondaryText)
+                        .frame(width: 22, height: 20)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(language.t(.collapse))
+                .help(language.t(.tipCloseInspector))
+            }
+            .padding(.horizontal, Theme.stripPaddingH)
+            .padding(.vertical, 7)
+            .background(Theme.controlBar)
+            hairline
+            // Summary is a card inside the inspector container, with
+            // the same margin/spacing as the tone sections below it;
+            // no extra divider between them (was a double border).
+            inspectorSummary
+                .panelCard()
+                .padding(.horizontal, Theme.panelSpacing)
+                .padding(.top, Theme.panelSpacing)
+            TonePanel(store: store) { showLibraryImporter = true }
+                .frame(maxHeight: .infinity)
+        }
+        .background(Theme.controlBar)
+    }
+
+    private var inspectorSummary: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(language.t(.selectedTrack))
+                .font(.caption2)
+                .foregroundStyle(Theme.secondaryText)
+            if let track = store.selectedTrack {
+                HStack(spacing: 7) {
+                    RoundedRectangle(cornerRadius: 2)
+                        .fill(Theme.trackColor(store.selectedTrackIndex))
+                        .frame(width: 4, height: 26)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(track.name.isEmpty
+                             ? "\(store.selectedTrackIndex + 1)"
+                             : track.name)
+                            .font(.subheadline.bold())
+                            .lineLimit(1)
+                        Text(language.t(
+                                store.tone(for: store.selectedTrackIndex)
+                                    .kind.localizationKey)
+                             + " · \(track.noteCount)")
+                            .font(.caption2)
+                            .foregroundStyle(Theme.secondaryText)
+                    }
+                }
+                if !track.isPercussion {
+                    HStack(spacing: 6) {
+                        Text(language.t(.tuning))
+                            .foregroundStyle(Theme.secondaryText)
+                        Text(track.tuning.map {
+                            PitchName.name(
+                                pitch: $0 + track.capo,
+                                preferFlats: PitchName.preferFlats(
+                                    score: store.score))
+                        }.joined(separator: " "))
+                            .font(.caption.monospaced())
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                    }
+                    .font(.caption)
+                }
+            }
+            Rectangle().fill(Theme.hairline).frame(height: 1)
+            Text(language.t(.selectedNote))
+                .font(.caption2)
+                .foregroundStyle(Theme.secondaryText)
+            if let note = store.selectedNote {
+                Text(language.stringFretLabel(string: note.string,
+                                              fret: note.fret)
+                     + " · "
+                     + language.selectionLabel(
+                        measure: store.selection.measureIndex + 1,
+                        beat: store.selection.beatIndex + 1))
+                    .font(.caption)
+                    .foregroundStyle(Theme.selection)
+            } else {
+                Text(language.t(.noneLabel))
+                    .font(.caption)
+                    .foregroundStyle(Theme.secondaryText)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(Theme.panelPadding)
+    }
+
+    // MARK: - Bottom panel
+
+    private var bottomArea: some View {
+        VStack(spacing: 0) {
+            if bottomPanelOpen {
+                dragHandle
+            }
+            hairline
+            bottomTabBar
+            if bottomPanelOpen {
+                hairline
+                bottomContent
+                    .frame(height: bottomPanelHeight)
+            }
+        }
+        .background(Theme.controlBar)
+    }
+
+    private var dragHandle: some View {
+        Capsule()
+            .fill(Theme.secondaryText.opacity(0.5))
+            .frame(width: 44, height: 4)
+            .frame(maxWidth: .infinity)
+            .frame(height: 9)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 1)
+                .onChanged { gesture in
+                    if bottomDragStartHeight == nil {
+                        bottomDragStartHeight = bottomPanelHeight
+                    }
+                    let start = bottomDragStartHeight ?? bottomPanelHeight
+                    bottomPanelHeight = min(
+                        480, max(190, start - gesture.translation.height))
+                }
+                .onEnded { _ in bottomDragStartHeight = nil })
+    }
+
+    private func bottomTabLabel(_ tab: BottomTab)
+        -> (label: String, icon: String, tip: String) {
+        switch tab {
+        case .mixer:
+            return (language.t(.mixer), "slider.horizontal.3",
+                    language.t(.tipTabMixer))
+        case .edit:
+            return (language.t(.editTab), "square.and.pencil",
+                    language.t(.tipTabEdit))
+        case .chords:
+            return (language.t(.chordsTab), "guitars",
+                    language.t(.tipTabChords))
+        case .scale:
+            return (language.t(.scaleTab), "music.note.list",
+                    language.t(.tipTabScale))
+        case .practice:
+            return (language.t(.liveTab), "waveform",
+                    language.t(.tipTabPractice))
+        case .settings:
+            return (language.t(.settingsTab), "gearshape",
+                    language.t(.tipTabSettings))
+        }
+    }
+
+    private var bottomTabBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+        HStack(spacing: 2) {
+            ForEach(BottomTab.allCases, id: \.self) { tab in
+                let (label, icon, tip) = bottomTabLabel(tab)
+                let active = bottomTab == tab && bottomPanelOpen
+                Button {
+                    if bottomTab == tab {
+                        bottomPanelOpen.toggle()
+                    } else {
+                        bottomTab = tab
+                        bottomPanelOpen = true
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: icon)
+                            .font(.system(size: 12))
+                        Text(label)
+                            .font(.caption.weight(active ? .semibold
+                                                         : .regular))
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
+                    .foregroundStyle(active ? Theme.text
+                                            : Theme.secondaryText)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 6)
+                    .background(active ? Theme.panelAlt : Color.clear)
+                    .cornerRadius(Theme.controlRadius)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(label)
+                .help(tip)
+            }
+            Spacer()
+            chromeButton(systemName: bottomPanelOpen
+                         ? "chevron.down" : "chevron.up",
+                         label: language.t(.bottomPanel),
+                         help: language.t(bottomPanelOpen
+                                          ? .tipCollapsePanel
+                                          : .tipExpandPanel)) {
+                bottomPanelOpen.toggle()
+            }
+        }
+        .padding(.horizontal, Theme.stripPaddingH - 4)
+        .padding(.vertical, 4)
+        }
+    }
+
+    @ViewBuilder
+    private var bottomContent: some View {
+        switch bottomTab {
+        case .mixer:
+            MixerPanel(store: store)
+        case .edit:
+            EditPanel(store: store)
+        case .chords:
+            ChordPanel(store: store)
+        case .scale:
+            ScalePanel(store: store)
+        case .practice:
+            PracticePanel(store: store, live: store.live)
+        case .settings:
+            HStack(spacing: 0) {
+                SettingsPanel(store: store) { showWebFallback = true }
+                verticalHairline
+                HelpPanel()
+            }
+        }
+    }
+
+    // MARK: - Overlays
+
+    private var toastOverlay: some View {
+        Group {
+            if let toast = store.toastMessage {
+                Text(toast)
+                    .font(.callout)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(3)
+                    .frame(maxWidth: 520)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(Theme.panelAlt)
+                    .cornerRadius(Theme.panelRadius)
+                    .overlay(RoundedRectangle(
+                        cornerRadius: Theme.panelRadius)
+                        .stroke(Theme.hairline, lineWidth: 1))
+                    .shadow(radius: 6)
+                    .padding(.bottom, bottomPanelOpen
+                             ? bottomPanelHeight + 52 : 52)
+                    .onAppear {
+                        Task { @MainActor in
+                            try? await Task.sleep(
+                                nanoseconds: 2_600_000_000)
+                            if store.toastMessage == toast {
+                                store.toastMessage = nil
+                            }
+                        }
+                    }
+            }
+        }
+    }
+
+    private var dropOverlay: some View {
+        Group {
+            if isDropTargeted {
+                RoundedRectangle(cornerRadius: 8)
+                    .stroke(Theme.selectionBlue, lineWidth: 3)
+                    .background(Theme.selectionBlue.opacity(0.08))
+                    .overlay {
+                        Text(language.t(.dropHint))
+                            .font(.headline)
+                            .foregroundStyle(Theme.selection)
+                    }
+                    .padding(16)
+            }
+        }
+    }
+
+    // MARK: File actions
+
+    private func audioSettings() -> ExportService.AudioSettings {
+        ExportService.AudioSettings(
+            score: store.score, tones: store.tones,
+            mutedTracks: store.mutedTracks, soloTracks: store.soloTracks,
+            focusTrack: store.focusTrack ? store.selectedTrackIndex : nil,
+            transpose: store.transpose,
+            capoSimulation: store.capoSimulation,
+            speed: store.speed, synthMuted: store.synthMuted)
+    }
+
+    private func export(_ kind: ExportKind) {
+        guard store.canPlayOrExport, !isExporting else { return }
+        switch kind {
+        case .gp:
+            exportKind = kind
+            exportDocument = DataDocument(
+                data: ScoreIO.gpData(for: store.score))
+            showExporter = true
+        case .midi:
+            exportKind = kind
+            exportDocument = DataDocument(data: ScoreIO.midiData(
+                for: store.score, transpose: store.transpose,
+                capoSimulation: store.capoSimulation))
+            showExporter = true
+        case .musicXML:
+            pendingMusicXmlLosses = MusicXMLWriter.losses(
+                for: store.score)
+            if pendingMusicXmlLosses.isEmpty {
+                doExportMusicXml()
+            } else {
+                showMusicXmlConfirm = true
+            }
+        case .wav:
+            isExporting = true
+            store.toastMessage = language.t(.exportingAudio)
+            let settings = audioSettings()
+            let samples = store.samples
+            Task.detached(priority: .userInitiated) {
+                let data = ExportService.wavData(
+                    settings: settings, sampleProvider: samples)
+                await MainActor.run {
+                    isExporting = false
+                    exportKind = .wav
+                    exportDocument = DataDocument(data: data)
+                    showExporter = true
+                }
+            }
+        case .stems:
+            isExporting = true
+            store.toastMessage = language.t(.exportingAudio)
+            let settings = audioSettings()
+            let samples = store.samples
+            Task.detached(priority: .userInitiated) {
+                let files = ExportService.stems(
+                    settings: settings, sampleProvider: samples)
+                await MainActor.run {
+                    isExporting = false
+                    stemsDocument = FolderDocument(files: files)
+                    showStemsExporter = true
+                }
+            }
+        case .pdfCurrent, .pdfAll:
+            isExporting = true
+            let score = store.score
+            let timeline = store.chordTimeline
+            let showChords = store.showChords
+            let indexes = kind == .pdfCurrent
+                ? [store.selectedTrackIndex] : nil
+            Task.detached(priority: .userInitiated) {
+                let data = ExportService.pdfData(
+                    score: score, trackIndexes: indexes,
+                    showChords: showChords, chordTimeline: timeline)
+                await MainActor.run {
+                    isExporting = false
+                    exportKind = kind
+                    exportDocument = DataDocument(data: data)
+                    showExporter = true
+                }
+            }
+        }
+    }
+
+    private func doExportMusicXml() {
+        exportKind = .musicXML
+        exportDocument = DataDocument(
+            data: Data(MusicXMLWriter.xml(for: store.score).utf8))
+        showExporter = true
+    }
+
+    private func handleLibraryFilesImport(_ result: Result<[URL], Error>) {
+        switch result {
+        case .success(let urls):
+            store.importToLibrary(urls: urls)
+        case .failure(let error):
+            store.errorMessage = error.localizedDescription
+        }
+    }
+
+    private func handleBackingImport(_ result: Result<URL, Error>) {
+        switch result {
+        case .success(let url):
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer {
+                if scoped { url.stopAccessingSecurityScopedResource() }
+            }
+            if let data = try? Data(contentsOf: url) {
+                store.loadBacking(data: data,
+                                  filename: url.lastPathComponent)
+            } else {
+                store.errorMessage = language.t(.backingFailed)
+            }
+        case .failure(let error):
+            store.errorMessage = error.localizedDescription
+        }
+    }
+
+    private func handleImport(_ result: Result<URL, Error>) {
+        switch result {
+        case .success(let url):
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer {
+                if scoped { url.stopAccessingSecurityScopedResource() }
+            }
+            do {
+                let data = try Data(contentsOf: url)
+                store.open(data: data, filename: url.lastPathComponent)
+            } catch {
+                store.errorMessage = language.t(.readFailed)
+                    + ": " + error.localizedDescription
+            }
+        case .failure(let error):
+            store.errorMessage = error.localizedDescription
+        }
+    }
+
+    private func handleLibraryImport(_ result: Result<URL, Error>) {
+        switch result {
+        case .success(let url):
+            _ = url.startAccessingSecurityScopedResource()
+            retainedLibraryURL = url
+            store.samples.saveBookmark(folder: url)
+            let library = store.samples
+            DispatchQueue.global(qos: .userInitiated).async {
+                let outcome = library.loadLibrary(folder: url)
+                Task { @MainActor in
+                    if outcome.bankCount == 0 {
+                        store.errorMessage = language.t(.noBankFound)
+                    } else {
+                        store.autoAssignBankInstruments()
+                        store.toastMessage = language.t(.gpLibraryLoaded)
+                            + ": \(outcome.bankCount) bank · "
+                            + "\(outcome.setCount) set"
+                        if !outcome.failures.isEmpty {
+                            store.errorMessage = language.t(.bankLoadFailed)
+                                + ": " + outcome.failures.joined(separator: ", ")
+                        }
+                    }
+                    store.objectWillChange.send()
+                }
+            }
+        case .failure(let error):
+            store.errorMessage = error.localizedDescription
+        }
+    }
+
+    private func handleDrop(_ providers: [NSItemProvider]) -> Bool {
+        guard !providers.isEmpty else { return false }
+        Task { @MainActor in
+            var urls: [URL] = []
+            for provider in providers {
+                if let url = await loadDroppedURL(provider) {
+                    urls.append(url)
+                }
+            }
+            guard !urls.isEmpty else { return }
+            var scoreURLs: [URL] = []
+            for url in urls {
+                let ext = url.pathExtension.lowercased()
+                var isDirectory: ObjCBool = false
+                _ = FileManager.default.fileExists(
+                    atPath: url.path, isDirectory: &isDirectory)
+                if LibraryStore.audioExtensions.contains(ext),
+                   !isDirectory.boolValue {
+                    let scoped = url
+                        .startAccessingSecurityScopedResource()
+                    let data = try? Data(contentsOf: url)
+                    if scoped {
+                        url.stopAccessingSecurityScopedResource()
+                    }
+                    if let data {
+                        store.loadBacking(
+                            data: data, filename: url.lastPathComponent)
+                    }
+                } else {
+                    scoreURLs.append(url)
+                }
+            }
+            guard !scoreURLs.isEmpty else { return }
+            // Batch-import everything dropped, then open the first
+            // score file so a single drop behaves as before.
+            store.importToLibrary(urls: scoreURLs)
+            if let first = scoreURLs.first(where: {
+                LibraryStore.scoreExtensions.contains(
+                    $0.pathExtension.lowercased())
+            }) {
+                let scoped = first.startAccessingSecurityScopedResource()
+                let data = try? Data(contentsOf: first)
+                if scoped { first.stopAccessingSecurityScopedResource() }
+                if let data {
+                    store.open(data: data,
+                               filename: first.lastPathComponent)
+                }
+            }
+        }
+        return true
+    }
+
+    private func loadDroppedURL(_ provider: NSItemProvider) async -> URL? {
+        await withCheckedContinuation { continuation in
+            provider.loadItem(
+                forTypeIdentifier: UTType.fileURL.identifier,
+                options: nil) { item, _ in
+                if let data = item as? Data {
+                    continuation.resume(returning: URL(
+                        dataRepresentation: data, relativeTo: nil))
+                } else {
+                    continuation.resume(returning: item as? URL)
+                }
+            }
+        }
+    }
+
+    // MARK: Keyboard (single dispatch path, audit B1)
+
+    private func handleKey(_ key: String) {
+        switch key {
+        case " ":
+            store.togglePlay()
+        case "shift+space":
+            store.togglePlay(resumeFromPause: true)
+        case "left":
+            store.jumpMeasure(by: -1)
+        case "right":
+            store.jumpMeasure(by: 1)
+        case "up":
+            store.moveSelectionString(-1)
+        case "down":
+            store.moveSelectionString(1)
+        case "delete":
+            store.deleteSelectedNote()
+        case "home":
+            store.goToSectionStart()
+        case "S":
+            store.skipIntro()
+        case "[":
+            store.setLoopStartToSelection()
+        case "]":
+            store.setLoopEndToSelection()
+        case "shift+left":
+            store.extendRange(byMeasures: -1)
+        case "shift+right":
+            store.extendRange(byMeasures: 1)
+        case "cmd+c":
+            store.copySelection()
+        case "cmd+v":
+            store.pasteSelection()
+        case "cmd+x":
+            store.cutSelection()
+        case "cmd+shift+f":
+            store.focusMode.toggle()
+        case "l":
+            store.loopEnabled.toggle()
+        case "b", "h", "s", "v", "x", "p":
+            store.applyTechniqueKey(key)
+        case "+":
+            store.speed = min(1.5, store.speed + 0.05)
+            store.scheduleRestartIfPlaying()
+        case "-":
+            store.speed = max(0.3, store.speed - 0.05)
+            store.scheduleRestartIfPlaying()
+        default:
+            if let digit = Int(key), (0...9).contains(digit) {
+                let now = Date()
+                if let previous = lastDigitValue,
+                   now.timeIntervalSince(lastDigitTime) < 0.8,
+                   previous * 10 + digit <= 36 {
+                    // Second digit of a two-digit fret: merge into the
+                    // same edit instead of a fresh undo step per digit
+                    // is approximated by replacing the fret value.
+                    store.setSelectedNoteFret(previous * 10 + digit)
+                    lastDigitValue = nil
+                } else {
+                    store.setSelectedNoteFret(digit)
+                    lastDigitValue = digit
+                }
+                lastDigitTime = now
+            }
+        }
+    }
+
+    #if os(macOS)
+    private func installKeyboardHandling() {
+        guard keyMonitor == nil else { return }
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) {
+            [store] event in
+            // Never hijack text editing.
+            if let responder = NSApp.keyWindow?.firstResponder,
+               responder is NSTextView {
+                return event
+            }
+            let modifiers = event.modifierFlags
+                .intersection(.deviceIndependentFlagsMask)
+            let characters = event.charactersIgnoringModifiers?
+                .lowercased()
+            let key: String?
+            if modifiers == .command {
+                // Only our editing combos; menu shortcuts (Cmd+O/S/Z)
+                // pass through untouched.
+                switch characters {
+                case "c": key = "cmd+c"
+                case "v": key = "cmd+v"
+                case "x": key = "cmd+x"
+                default: return event
+                }
+            } else if modifiers == [.command, .shift] {
+                guard characters == "f" else { return event }
+                key = "cmd+shift+f"
+            } else if modifiers.isEmpty || modifiers == .shift {
+                switch event.keyCode {
+                case 49:                    // space
+                    key = modifiers == .shift ? "shift+space" : " "
+                case 123:
+                    key = modifiers == .shift ? "shift+left" : "left"
+                case 124:
+                    key = modifiers == .shift ? "shift+right" : "right"
+                case 126: key = "up"
+                case 125: key = "down"
+                case 51, 117: key = "delete"
+                case 115: key = "home"
+                default:
+                    if modifiers == .shift, characters == "s" {
+                        key = "S" // Shift+S skips the intro
+                    } else {
+                        key = characters
+                    }
+                }
+            } else {
+                return event
+            }
+            guard let key, [" ", "shift+space", "left", "right",
+                            "up", "down", "delete",
+                            "home", "S", "[", "]", "shift+left",
+                            "shift+right", "cmd+c", "cmd+v", "cmd+x",
+                            "cmd+shift+f", "l", "b", "h", "s", "v", "x",
+                            "p", "+", "-", "0", "1", "2", "3", "4", "5",
+                            "6", "7", "8", "9"].contains(key) else {
+                return event
+            }
+            Task { @MainActor in
+                // Route through the same handler as iOS shortcuts.
+                NotificationCenter.default.post(
+                    name: .keyboardKeyRequest, object: key)
+            }
+            _ = store
+            return nil
+        }
+    }
+
+    private func removeKeyboardHandling() {
+        if let keyMonitor {
+            NSEvent.removeMonitor(keyMonitor)
+            self.keyMonitor = nil
+        }
+    }
+    #else
+    private func installKeyboardHandling() {}
+    private func removeKeyboardHandling() {}
+
+    private var iosKeyboardShortcuts: some View {
+        Group {
+            shortcutButton(" ", key: .space)
+            shortcutButton("shift+space", key: .space,
+                           modifiers: .shift)
+            shortcutButton("left", key: .leftArrow)
+            shortcutButton("right", key: .rightArrow)
+            shortcutButton("up", key: .upArrow)
+            shortcutButton("down", key: .downArrow)
+            shortcutButton("delete", key: .delete)
+            shortcutButton("+", key: "+")
+            shortcutButton("-", key: "-")
+            shortcutButton("[", key: "[")
+            shortcutButton("]", key: "]")
+            shortcutButton("l", key: "l")
+            shortcutButton("S", key: "s", modifiers: .shift)
+            shortcutButton("shift+left", key: .leftArrow,
+                           modifiers: .shift)
+            shortcutButton("shift+right", key: .rightArrow,
+                           modifiers: .shift)
+            shortcutButton("cmd+c", key: "c", modifiers: .command)
+            shortcutButton("cmd+v", key: "v", modifiers: .command)
+            shortcutButton("cmd+x", key: "x", modifiers: .command)
+            ForEach(["b", "h", "s", "v", "x", "p"], id: \.self) { letter in
+                shortcutButton(letter,
+                               key: KeyEquivalent(Character(letter)))
+            }
+            ForEach(0...9, id: \.self) { digit in
+                shortcutButton("\(digit)",
+                               key: KeyEquivalent(Character("\(digit)")))
+            }
+        }
+        .opacity(0)
+        .frame(width: 0, height: 0)
+        .accessibilityHidden(true)
+    }
+
+    private func shortcutButton(_ key: String,
+                                key equivalent: KeyEquivalent,
+                                modifiers: EventModifiers = []) -> some View {
+        Button("") { handleKey(key) }
+            .keyboardShortcut(equivalent, modifiers: modifiers)
+    }
+    #endif
+}
+
+extension Notification.Name {
+    static let keyboardKeyRequest = Notification.Name("keyboardKeyRequest")
+    static let importBackingRequest = Notification.Name(
+        "importBackingRequest")
+}

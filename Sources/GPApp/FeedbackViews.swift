@@ -1,0 +1,409 @@
+import SwiftUI
+
+// MARK: - Note feedback UI (panel / HUD / settlement)
+
+/// Practice-tab section: enable judging, wait mode, latency and
+/// sensitivity, live detected-vs-expected readout and session stats.
+struct FeedbackPanel: View {
+    @ObservedObject var store: DocumentStore
+    @ObservedObject var live: LiveAudioController
+    @EnvironmentObject private var language: LanguageStore
+
+    private var feedback: FeedbackController { store.feedback }
+
+    var body: some View {
+        PanelSection(title: language.t(.feedbackTitle)) {
+            Toggle(language.t(.feedbackEnable),
+                   isOn: Binding(
+                       get: { feedback.isEnabled },
+                       set: { feedback.isEnabled = $0 }))
+            if feedback.isEnabled {
+                if !live.isMonitoring {
+                    Text(language.t(.feedbackNeedsMonitor))
+                        .font(.caption)
+                        .foregroundStyle(Theme.chord)
+                }
+                if !feedback.selectedTrackJudgeable {
+                    Text(language.t(.feedbackPercussionTrack))
+                        .font(.caption)
+                        .foregroundStyle(Theme.chord)
+                }
+                Toggle(language.t(.waitMode),
+                       isOn: Binding(
+                           get: { feedback.waitMode },
+                           set: { feedback.waitMode = $0 }))
+                Toggle(language.t(.muteMyTrack),
+                       isOn: Binding(
+                           get: { feedback.muteMyTrack },
+                           set: { feedback.muteMyTrack = $0 }))
+                LabeledSlider(
+                    label: language.t(.latencyCompensation),
+                    value: Binding(
+                        get: { feedback.latencyCompensationMs },
+                        set: { feedback.latencyCompensationMs = $0 }),
+                    range: 0...120, format: "%.0f")
+                LabeledSlider(
+                    label: language.t(.sensitivity),
+                    value: Binding(
+                        get: { feedback.sensitivity },
+                        set: { feedback.sensitivity = $0 }),
+                    range: 0...1, format: "%.2f")
+                detectedExpectedRow
+                statsRow
+                if feedback.isWaiting {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text(language.t(.waitingForNote))
+                            .font(.caption.bold())
+                            .foregroundStyle(Theme.playGreen)
+                        Button(language.t(.skipNote)) {
+                            feedback.skipWaiting()
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                }
+                HStack(spacing: 8) {
+                    Button(language.t(.resetSession)) {
+                        feedback.resetSession()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    Text(bestLabel)
+                        .font(.caption2)
+                        .foregroundStyle(Theme.secondaryText)
+                }
+                Text(language.t(.waitModeHint))
+                    .font(.caption2)
+                    .foregroundStyle(Theme.secondaryText)
+            }
+            Text(language.t(.feedbackHint))
+                .font(.caption2)
+                .foregroundStyle(Theme.secondaryText)
+            Text(language.t(.micPermissionHint))
+                .font(.caption2)
+                .foregroundStyle(Theme.secondaryText)
+        }
+        .font(.caption)
+        .toggleStyle(.switch)
+        .controlSize(.small)
+        .onAppear { feedback.refreshBest() }
+    }
+
+    private var bestLabel: String {
+        guard let best = feedback.best else {
+            return language.t(.noBestYet)
+        }
+        return "\(language.t(.bestScore)) "
+            + "\(Int((best.accuracy * 100).rounded()))% · "
+            + "\(language.t(.maxStreak)) \(best.maxStreak)"
+    }
+
+    private var detectedExpectedRow: some View {
+        let flat = PitchName.preferFlats(score: store.score)
+        let detected = feedback.detectedMidi.map {
+            PitchName.name(pitch: $0, preferFlats: flat)
+        } ?? "—"
+        let expected = feedback.expectedNotes.map {
+            PitchName.name(pitch: $0.pitch, preferFlats: flat)
+        }.joined(separator: " ")
+        return HStack(spacing: 14) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(language.t(.detectedNote))
+                    .font(.caption2)
+                    .foregroundStyle(Theme.secondaryText)
+                Text(detected)
+                    .font(.title3.bold())
+                    .foregroundStyle(Theme.text)
+            }
+            VStack(alignment: .leading, spacing: 1) {
+                Text(language.t(.expectedNotes))
+                    .font(.caption2)
+                    .foregroundStyle(Theme.secondaryText)
+                Text(expected.isEmpty ? "—" : expected)
+                    .font(.title3.bold())
+                    .foregroundStyle(Theme.playGreen)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+            }
+            Spacer()
+            flashLabel
+        }
+    }
+
+    @ViewBuilder
+    private var flashLabel: some View {
+        if let flash = feedback.flash {
+            switch flash.kind {
+            case .correct(let timing):
+                Label(timingLabel(timing),
+                      systemImage: timing == .early
+                          ? "arrow.left.circle.fill"
+                          : timing == .late
+                              ? "arrow.right.circle.fill"
+                              : "checkmark.circle.fill")
+                    .font(.caption.bold())
+                    .foregroundStyle(Theme.playGreen)
+            case .partial:
+                Label(language.t(.partialNotes),
+                      systemImage: "circle.lefthalf.filled")
+                    .font(.caption.bold())
+                    .foregroundStyle(Theme.chord)
+            case .wrong(let midi):
+                Label("\(language.t(.wrongNotes)) "
+                      + PitchName.name(
+                          pitch: midi,
+                          preferFlats: PitchName.preferFlats(
+                              score: store.score)),
+                      systemImage: "xmark.circle.fill")
+                    .font(.caption.bold())
+                    .foregroundStyle(Theme.judgeRed)
+            case .missed:
+                Label(language.t(.missedNotes),
+                      systemImage: "minus.circle.fill")
+                    .font(.caption.bold())
+                    .foregroundStyle(Theme.judgeRed)
+            }
+        }
+    }
+
+    private func timingLabel(_ timing: JudgeTiming) -> String {
+        switch timing {
+        case .early: return language.t(.timingEarly)
+        case .late: return language.t(.timingLate)
+        case .onTime: return language.t(.timingOnTime)
+        }
+    }
+
+    private var statsRow: some View {
+        let stats = feedback.stats
+        return HStack(spacing: 14) {
+            statCell(language.t(.accuracy),
+                     "\(Int((stats.accuracy * 100).rounded()))%")
+            statCell(language.t(.streak), "\(stats.currentStreak)")
+            statCell(language.t(.maxStreak), "\(stats.maxStreak)")
+            statCell(language.t(.judgedNotes),
+                     "\(stats.judged)/\(feedback.totalEvents)")
+            statCell(language.t(.pointsLabel), "\(stats.points)")
+            Spacer()
+        }
+    }
+
+    private func statCell(_ label: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(label)
+                .font(.caption2)
+                .foregroundStyle(Theme.secondaryText)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            Text(value)
+                .font(.callout.bold().monospacedDigit())
+                .foregroundStyle(Theme.text)
+        }
+    }
+}
+
+/// Compact overlay on the score while feedback is enabled: streak,
+/// accuracy, last verdict, and the wait-mode prompt with skip.
+struct FeedbackHUD: View {
+    @ObservedObject var store: DocumentStore
+    @EnvironmentObject private var language: LanguageStore
+
+    var body: some View {
+        let feedback = store.feedback
+        if feedback.isEnabled {
+            HStack(spacing: 10) {
+                Label("\(feedback.stats.currentStreak)",
+                      systemImage: "flame.fill")
+                    .foregroundStyle(feedback.stats.currentStreak >= 8
+                                     ? Theme.chord : Theme.secondaryText)
+                Text("\(Int((feedback.stats.accuracy * 100).rounded()))%")
+                    .monospacedDigit()
+                    .foregroundStyle(Theme.text)
+                if feedback.isWaiting {
+                    Text(language.t(.waitingForNote))
+                        .foregroundStyle(Theme.playGreen)
+                    Button(language.t(.skipNote)) {
+                        feedback.skipWaiting()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                } else if let flash = feedback.flash {
+                    flashText(flash)
+                }
+            }
+            .font(.caption.bold())
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(Theme.panelAlt.opacity(0.92))
+            .cornerRadius(Theme.panelRadius)
+            .overlay(RoundedRectangle(cornerRadius: Theme.panelRadius)
+                .stroke(Theme.hairline, lineWidth: 1))
+        }
+    }
+
+    @ViewBuilder
+    private func flashText(_ flash: FeedbackFlash) -> some View {
+        switch flash.kind {
+        case .correct(let timing):
+            Text(timing == .early
+                 ? "← \(language.t(.timingEarly))"
+                 : timing == .late
+                     ? "\(language.t(.timingLate)) →"
+                     : "✓ \(language.t(.timingOnTime))")
+                .foregroundStyle(Theme.playGreen)
+        case .partial:
+            Text(language.t(.partialNotes))
+                .foregroundStyle(Theme.chord)
+        case .wrong(let midi):
+            Text("✗ " + PitchName.name(
+                pitch: midi,
+                preferFlats: PitchName.preferFlats(score: store.score)))
+                .foregroundStyle(Theme.judgeRed)
+        case .missed:
+            Text("✗ \(language.t(.missedNotes))")
+                .foregroundStyle(Theme.judgeRed)
+        }
+    }
+}
+
+/// End-of-practice settlement: accuracy, counts, streak, per-measure
+/// scores and the per-song best.
+struct FeedbackSettlementView: View {
+    @ObservedObject var store: DocumentStore
+    @EnvironmentObject private var language: LanguageStore
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(language.t(.settlementTitle))
+                .font(.title3.bold())
+                .foregroundStyle(Theme.text)
+            if let settlement = store.feedback.settlement {
+                Text("\(settlement.songTitle) · \(settlement.trackName)")
+                    .font(.caption)
+                    .foregroundStyle(Theme.secondaryText)
+                    .lineLimit(1)
+                HStack(alignment: .firstTextBaseline, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(language.t(.accuracy))
+                            .font(.caption2)
+                            .foregroundStyle(Theme.secondaryText)
+                        Text("\(Int((settlement.stats.accuracy * 100).rounded()))%")
+                            .font(.system(size: 40, weight: .bold,
+                                          design: .rounded))
+                            .foregroundStyle(
+                                settlement.stats.accuracy >= 0.8
+                                    ? Theme.playGreen : Theme.text)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        countRow(language.t(.correctNotes),
+                                 settlement.stats.correct,
+                                 Theme.playGreen)
+                        countRow(language.t(.partialNotes),
+                                 settlement.stats.partial, Theme.chord)
+                        countRow(language.t(.wrongNotes),
+                                 settlement.stats.wrong, Theme.judgeRed)
+                        countRow(language.t(.missedNotes),
+                                 settlement.stats.missed, Theme.judgeRed)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        countRow(language.t(.maxStreak),
+                                 settlement.stats.maxStreak, Theme.text)
+                        countRow(language.t(.pointsLabel),
+                                 settlement.stats.points, Theme.text)
+                        countRow(language.t(.judgedNotes),
+                                 settlement.stats.judged, Theme.text)
+                    }
+                    Spacer()
+                }
+                if settlement.isNewBest {
+                    Label(language.t(.newBest),
+                          systemImage: "trophy.fill")
+                        .font(.callout.bold())
+                        .foregroundStyle(Theme.chord)
+                } else if let best = settlement.best {
+                    Text("\(language.t(.bestScore)) "
+                         + "\(Int((best.accuracy * 100).rounded()))% · "
+                         + "\(language.t(.maxStreak)) \(best.maxStreak)")
+                        .font(.caption)
+                        .foregroundStyle(Theme.secondaryText)
+                } else {
+                    Text(language.t(.noBestYet))
+                        .font(.caption)
+                        .foregroundStyle(Theme.secondaryText)
+                }
+                Text(language.t(.perMeasureScore))
+                    .font(.caption.bold())
+                    .foregroundStyle(Theme.secondaryText)
+                ScrollView {
+                    VStack(spacing: 3) {
+                        ForEach(settlement.stats.measureScores
+                                    .sorted { $0.key < $1.key },
+                                id: \.key) { entry in
+                            measureRow(measure: entry.key,
+                                       score: entry.value)
+                        }
+                    }
+                }
+                .frame(maxHeight: 180)
+            }
+            HStack {
+                Button(language.t(.playAgain)) {
+                    dismiss()
+                    store.play(fromQuarter: 0)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(Theme.playGreen)
+                Button(language.t(.close)) { dismiss() }
+                    .buttonStyle(.bordered)
+                Spacer()
+            }
+        }
+        .padding(16)
+        .frame(minWidth: 380, minHeight: 420)
+        .background(Theme.background)
+    }
+
+    private func countRow(_ label: String, _ value: Int,
+                          _ color: Color) -> some View {
+        HStack(spacing: 6) {
+            Text(label)
+                .font(.caption)
+                .foregroundStyle(Theme.secondaryText)
+            Text("\(value)")
+                .font(.callout.bold().monospacedDigit())
+                .foregroundStyle(color)
+        }
+    }
+
+    private func measureRow(measure: Int, score: Double) -> some View {
+        // Sanitize: NaN/inf score would trap Int(score) below and
+        // produce invalid frame geometry.
+        let safeScore = score.isFinite ? max(0, min(100, score)) : 0
+        return HStack(spacing: 8) {
+            Text("\(measure + 1)")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(Theme.secondaryText)
+                .frame(width: 36, alignment: .trailing)
+            GeometryReader { geometry in
+                ZStack(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: 3)
+                        .fill(Theme.panel)
+                    RoundedRectangle(cornerRadius: 3)
+                        .fill(safeScore >= 80 ? Theme.playGreen
+                              : safeScore >= 50 ? Theme.chord
+                              : Theme.judgeRed)
+                        .frame(width: (geometry.size.width.isFinite
+                            ? max(0, geometry.size.width) : 0)
+                            * CGFloat(safeScore / 100))
+                }
+            }
+            .frame(height: 10)
+            Text("\(Int(safeScore.rounded()))")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(Theme.text)
+                .frame(width: 32, alignment: .trailing)
+        }
+    }
+}

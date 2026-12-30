@@ -1,0 +1,74 @@
+# Cloud macOS build for GuitarProReader.
+# Runs on GitHub's macOS runner so no local Mac/Xcode is needed.
+# Produces an ad-hoc signed GuitarProReader.app (zip) as a build artifact.
+# First launch on the user's Mac: right-click the app -> Open
+# (ad-hoc signing, no Apple Developer account involved).
+name: Build macOS app
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "**.md"
+  workflow_dispatch:
+
+# One build at a time; a newer push cancels the older run to save minutes.
+concurrency:
+  group: build-mac-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show Xcode version
+        run: xcodebuild -version && swift --version
+
+      - name: Build (Release, macOS, ad-hoc signing)
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project GuitarProReader.xcodeproj \
+            -scheme GuitarProReader \
+            -configuration Release \
+            -destination 'platform=macOS' \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY=- \
+            DEVELOPMENT_TEAM= \
+            build 2>&1 | tee build.log
+
+      - name: Report warnings (non-blocking)
+        if: always()
+        run: |
+          count=$(grep -c "warning:" build.log || true)
+          echo "### Build warnings: ${count}" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$count" -gt 0 ]; then
+            grep "warning:" build.log | sort | uniq -c | sort -rn | head -50 >> "$GITHUB_STEP_SUMMARY" || true
+          fi
+
+      - name: Package .app as zip
+        run: |
+          APP="build/DerivedData/Build/Products/Release/GuitarProReader.app"
+          test -d "$APP"
+          mkdir -p dist
+          ditto -c -k --keepParent "$APP" dist/GuitarProReader-mac.zip
+          ls -lh dist/
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GuitarProReader-mac
+          path: dist/GuitarProReader-mac.zip
+          # Zip is already compressed; store as-is.
+          compression-level: 0
+          # Private-repo artifact storage is limited (500 MB shared);
+          # the zip is ~135 MB, so keep only a week of builds.
+          retention-days: 7

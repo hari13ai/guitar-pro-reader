@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <!-- macOS only (applied via CODE_SIGN_ENTITLEMENTS[sdk=macosx*]). -->
+    <key>com.apple.security.app-sandbox</key><true/>
+    <key>com.apple.security.files.user-selected.read-write</key><true/>
+    <key>com.apple.security.device.audio-input</key><true/>
+    <key>com.apple.security.files.bookmarks.app-scope</key><true/>
+    <!-- Audio Unit hosting: a sandboxed app may only load third-party
+         Audio Units out-of-process unless it carries this temporary
+         exception, which permits in-process hosting (PluginHost tries
+         out-of-process first and falls back to in-process).
+         Signing impact: the entitlement is baked in at code-signing
+         time; ad-hoc / personal-team signing works for local use.
+         For Mac App Store distribution, temporary-exception
+         entitlements require justification during review and may be
+         rejected; a MAS build should drop this key and rely on
+         out-of-process hosting only. Notarized direct distribution
+         (Developer ID) is unaffected. -->
+    <key>com.apple.security.temporary-exception.audio-unit-host</key><true/>
+</dict>
+</plist>

@@ -1,0 +1,1743 @@
+import SwiftUI
+#if os(macOS)
+import AppKit
+#elseif os(iOS)
+import UIKit
+#endif
+
+/// Dark tab + staff canvas with chord names, repeat signs, section
+/// labels, selection and loop shading, plus a separate 60 fps
+/// playback-cursor layer.
+///
+/// Performance structure (this used to redraw the entire score in
+/// one Canvas on every 30 Hz playback tick, which was the main
+/// stutter source):
+/// - Layout is cached in `TabLayoutBox` and only recomputed when the
+///   score/track/width/zoom/display options actually change.
+/// - The static score layer (`ScoreCanvasView`) is `Equatable` on a
+///   cheap input snapshot (score revision, selection, tile, …) and
+///   is a *tile*: its frame is only viewport + a few systems of
+///   margin (not the full score height, whose raster alone could
+///   exceed 100 MB on a long song; the tile area is capped), at a
+///   quantized tile origin inside the scroll content. Scrolling
+///   therefore just translates the cached tile raster in the
+///   compositor (incremental offset, no repaint); the tile redraws
+///   only when scrolling crosses a system boundary or the
+///   notation/selection changes, and even then only the systems/
+///   measures intersecting the tile are drawn.
+/// - The scroll offset driving the tile comes from redundant
+///   sources, because a single one proved unreliable: on macOS the
+///   GeometryReader+PreferenceKey probe inside the scroll content
+///   does not re-deliver while scrolling (scrolling is a compositor
+///   translation of the document view, not a layout pass), so the
+///   tile stayed parked over the first screenful and everything
+///   past it rendered blank (Shine On: blank after ~36 measures =
+///   the initial tile). `ScrollOffsetObserver` therefore also
+///   observes the enclosing NSScrollView/UIScrollView directly,
+///   the preference probe stays as a second source (any value it
+///   does deliver is current geometry), follow/selection scrolling
+///   pre-positions the tile from the known target, and the tile
+///   margin is several systems so a lagging source cannot expose
+///   blank score.
+/// - The cursor lives in `CursorOverlayView`, driven by a 60 fps
+///   `TimelineView` interpolating from the audio clock
+///   (`PlaybackController.interpolatedQuarter(at:)`); it moves
+///   continuously instead of stepping per published tick, and only
+///   that one small layer redraws per frame.
+struct TabCanvasView: View {
+    @ObservedObject var store: DocumentStore
+    @ObservedObject private var playback: PlaybackController
+    @EnvironmentObject private var language: LanguageStore
+    /// Measure where the current drag-select started.
+    @State private var dragStartMeasure: Int? = nil
+    /// Scroll content offset (quantized; drives visible-range culling).
+    @State private var scrollOffset: CGPoint = .zero
+    @State private var viewportSize: CGSize = CGSize(width: 800,
+                                                     height: 600)
+    /// Measure the follow/selection scroll anchor points at; set
+    /// explicitly before scrolling so the anchor is the target
+    /// measure, not wherever the playhead happens to be.
+    @State private var anchorMeasure: Int? = nil
+    @State private var layoutBox = TabLayoutBox()
+
+    init(store: DocumentStore) {
+        _store = ObservedObject(wrappedValue: store)
+        _playback = ObservedObject(wrappedValue: store.playback)
+    }
+
+    var body: some View {
+        GeometryReader { geometry in
+            // Guard against zero/NaN geometry on first layout pass
+            // (source of "Invalid view geometry" console warnings).
+            let width = geometry.size.width.isFinite
+                ? max(0, geometry.size.width) : 0
+            let track = store.selectedTrack
+            let resolved = layoutBox.resolve(
+                store: store, availableWidth: width)
+            let layout = resolved.layout
+            let visible = visibleRange(layout: layout)
+            ScrollViewReader { proxy in
+            ScrollView(store.horizontalScroll ? [.horizontal] : [.vertical],
+                       showsIndicators: true) {
+                if let track {
+                    ZStack(alignment: .topLeading) {
+                        ScoreCanvasView(
+                            inputs: scoreInputs(visible: visible),
+                            track: track, layout: layout,
+                            index: resolved.index,
+                            measureStarts: store.measureStarts,
+                            totalQuarters: store.score.totalQuarters,
+                            measureCount: store.score.measureCount,
+                            chordTimeline: store.chordTimeline,
+                            feedback: store.feedback,
+                            preferFlats: PitchName.preferFlats(
+                                score: store.score),
+                            keySignature: track.measures[safe:
+                                store.selection.measureIndex]?
+                                .keySignature ?? 0,
+                            tileOrigin: visible.tileOrigin,
+                            tileSize: visible.tileSize)
+                            .equatable()
+                            .offset(x: visible.tileOrigin.x,
+                                    y: visible.tileOrigin.y)
+                            .allowsHitTesting(false)
+                        CursorOverlayView(store: store,
+                                          playback: playback,
+                                          layout: layout,
+                                          stringCount: track.stringCount)
+                    }
+                    .frame(width: max(1, layout.contentWidth),
+                           height: max(1, layout.contentHeight))
+                    .background(Theme.background)
+                    .contentShape(Rectangle())
+                    .help(language.t(.tipScoreCanvas))
+                    // Single tap: select beat + preview, fired
+                    // immediately (audit B12: one tap handler).
+                    .onTapGesture { location in
+                        handleTap(location, layout: layout, track: track)
+                    }
+                    // Double tap: play from that measure. Simultaneous
+                    // on purpose: the alternative (onTapGesture
+                    // count 1 + count 2) makes SwiftUI hold every
+                    // single tap for the double-tap window before
+                    // selecting/previewing, which makes click-to-
+                    // preview feel broken. Trade-off of simultaneous:
+                    // a double tap also delivers the two single taps
+                    // (select + a short preview blip) before playback
+                    // starts from the measure.
+                    .simultaneousGesture(
+                        SpatialTapGesture(count: 2)
+                            .onEnded { value in
+                                handleDoubleTap(value.location,
+                                                layout: layout)
+                            })
+                    // Drag across measures to select + loop them.
+                    // Simultaneous so vertical scrolling still works;
+                    // a plain tap never reaches the 24 pt threshold.
+                    .simultaneousGesture(
+                        DragGesture(minimumDistance: 24)
+                            .onChanged { value in
+                                handleDrag(value, layout: layout,
+                                           track: track)
+                            }
+                            .onEnded { _ in
+                                dragStartMeasure = nil
+                            })
+                    .background {
+                        ZStack {
+                            GeometryReader { contentGeometry in
+                                Color.clear.preference(
+                                    key: TabScrollOffsetKey.self,
+                                    value: contentGeometry.frame(
+                                        in: .named("tabScroll")).origin)
+                            }
+                            // Primary offset source: observes the
+                            // enclosing platform scroll view, which
+                            // reports every scroll movement even
+                            // when SwiftUI geometry does not.
+                            ScrollOffsetObserver { offset in
+                                updateScrollOffset(offset)
+                            }
+                            .frame(width: 1, height: 1)
+                        }
+                    }
+                    .overlay(alignment: .topLeading) {
+                        Color.clear.frame(width: 1, height: 1)
+                            .id("cursorAnchor")
+                            .offset(cursorAnchorOffset(layout: layout))
+                    }
+                } else {
+                    Text(language.t(.noTrack))
+                        .foregroundColor(Theme.secondaryText)
+                        .frame(maxWidth: .infinity, minHeight: 200)
+                }
+            }
+            .coordinateSpace(name: "tabScroll")
+            .background(Theme.background)
+            .onPreferenceChange(TabScrollOffsetKey.self) { origin in
+                // Second offset source (see header): values it
+                // delivers are current, it just may not deliver
+                // during a macOS scroll.
+                updateScrollOffset(CGPoint(x: -origin.x, y: -origin.y))
+            }
+            .onChange(of: playback.currentMeasure) { measure in
+                guard store.followPlayback, playback.isPlaying,
+                      let system = layout.system(forMeasure: measure)
+                else { return }
+                // Follow smoothly and only when the cursor system
+                // leaves the comfortable visible band, instead of
+                // re-centering (and jumping) on every measure.
+                let comfortablyVisible: Bool
+                if store.horizontalScroll {
+                    let placement = layout.measures.first {
+                        $0.measureIndex == measure
+                    }
+                    let x = placement?.x ?? 0
+                    comfortablyVisible = x >= scrollOffset.x + 40
+                        && x <= scrollOffset.x + viewportSize.width - 160
+                } else {
+                    // Predictive: start the 0.45 s scroll animation
+                    // when the cursor system is within one system
+                    // height of the bottom edge, so it completes
+                    // before the cursor actually leaves the screen
+                    // instead of chasing it after the fact.
+                    comfortablyVisible = system.y >= scrollOffset.y - 20
+                        && system.y + system.height
+                            <= scrollOffset.y + viewportSize.height
+                                - system.height
+                }
+                guard !comfortablyVisible else { return }
+                anchorMeasure = measure
+                // Pre-position the tile at the scroll target so it
+                // is already drawn when the animation lands, even
+                // if the offset sources lag behind the animation.
+                estimateScrollOffset(toMeasure: measure, layout: layout)
+                // Next runloop, same as the selection path: the
+                // anchor offset must move to the target measure
+                // before scrollTo reads it, or it scrolls to the
+                // previous measure while the tile is pre-positioned
+                // at the target (blank/misaligned score).
+                DispatchQueue.main.async {
+                    withAnimation(.easeInOut(duration: 0.45)) {
+                        proxy.scrollTo("cursorAnchor", anchor: .center)
+                    }
+                }
+            }
+            .onChange(of: playback.isPlaying) { playing in
+                // Space pause returns the playhead to the start
+                // point without moving the selection; if that
+                // point is off-screen, bring it back into view.
+                guard !playing,
+                      let system = layout.system(
+                        forMeasure: playback.currentMeasure)
+                else { return }
+                let visible: Bool
+                if store.horizontalScroll {
+                    let x = layout.measures.first {
+                        $0.measureIndex == playback.currentMeasure
+                    }?.x ?? 0
+                    visible = x >= scrollOffset.x
+                        && x <= scrollOffset.x + viewportSize.width - 80
+                } else {
+                    visible = system.y >= scrollOffset.y
+                        && system.y + system.height
+                            <= scrollOffset.y + viewportSize.height
+                }
+                guard !visible else { return }
+                anchorMeasure = playback.currentMeasure
+                estimateScrollOffset(toMeasure: playback.currentMeasure,
+                                     layout: layout)
+                DispatchQueue.main.async {
+                    withAnimation(.easeInOut(duration: 0.35)) {
+                        proxy.scrollTo("cursorAnchor", anchor: .center)
+                    }
+                }
+            }
+            .onChange(of: store.selection.measureIndex) { measure in
+                // Arrow-key measure jumps / section jumps while
+                // paused: keep the target measure on screen. Taps
+                // and drags land on visible measures, so the band
+                // check leaves those alone.
+                guard !playback.isPlaying,
+                      let system = layout.system(forMeasure: measure)
+                else { return }
+                let visible: Bool
+                if store.horizontalScroll {
+                    let x = layout.measures.first {
+                        $0.measureIndex == measure
+                    }?.x ?? 0
+                    visible = x >= scrollOffset.x
+                        && x <= scrollOffset.x + viewportSize.width - 80
+                } else {
+                    visible = system.y >= scrollOffset.y
+                        && system.y + system.height
+                            <= scrollOffset.y + viewportSize.height
+                }
+                guard !visible else { return }
+                anchorMeasure = measure
+                estimateScrollOffset(toMeasure: measure, layout: layout)
+                // Next runloop: the anchor offset must move to the
+                // target measure before scrollTo reads it.
+                DispatchQueue.main.async {
+                    withAnimation(.easeInOut(duration: 0.35)) {
+                        proxy.scrollTo("cursorAnchor", anchor: .center)
+                    }
+                }
+            }
+            }
+            .gesture(
+                MagnificationGesture()
+                    .onEnded { value in
+                        store.zoom = min(2.5, max(0.5, store.zoom * value))
+                    }
+            )
+            .onAppear { viewportSize = geometry.size }
+            .onChange(of: geometry.size) { size in
+                viewportSize = size
+            }
+        }
+    }
+
+    /// Single funnel for every scroll-offset source (platform
+    /// scroll-view observer, preference probe, follow/selection
+    /// estimates). Quantized to 60 pt steps: the visible range only
+    /// changes at system granularity, so there is no need to
+    /// re-evaluate this view per scrolled pixel.
+    private func updateScrollOffset(_ offset: CGPoint) {
+        guard offset.x.isFinite, offset.y.isFinite else { return }
+        let quantized = CGPoint(
+            x: max(0, (offset.x / 60).rounded() * 60),
+            y: max(0, (offset.y / 60).rounded() * 60))
+        if quantized != scrollOffset {
+            scrollOffset = quantized
+        }
+    }
+
+    /// Estimated offset after centering `measure`, used to
+    /// pre-position the tile before a programmatic scroll lands.
+    /// The observer/preference sources correct it with the real
+    /// offset as the scroll proceeds.
+    private func estimateScrollOffset(toMeasure measure: Int,
+                                      layout: TabLayout) {
+        if store.horizontalScroll {
+            let x = layout.measures.first {
+                $0.measureIndex == measure
+            }?.x ?? 0
+            updateScrollOffset(CGPoint(
+                x: x - viewportSize.width / 2, y: scrollOffset.y))
+        } else if let system = layout.system(forMeasure: measure) {
+            updateScrollOffset(CGPoint(
+                x: scrollOffset.x,
+                y: system.y + system.height / 2
+                    - viewportSize.height / 2))
+        }
+    }
+
+    /// Visible system + measure ranges and the static-layer tile,
+    /// used to cull drawing and bound the raster size. The tile is
+    /// the viewport plus several systems (vertical) / 1600 pt
+    /// (horizontal) of margin, capped by area so the raster stays
+    /// bounded on wide windows / high zoom; the drawn range is the
+    /// systems/measures actually intersecting the tile (plus one
+    /// system / two measures of rounding margin), derived from the
+    /// layout geometry rather than assuming uniform system height.
+    private func visibleRange(layout: TabLayout)
+        -> (systems: ClosedRange<Int>, measures: ClosedRange<Int>,
+            tileOrigin: CGPoint, tileSize: CGSize) {
+        guard !layout.systems.isEmpty, !layout.measures.isEmpty else {
+            return (0...0, 0...0, .zero,
+                    CGSize(width: max(1, layout.contentWidth),
+                           height: max(1, layout.contentHeight)))
+        }
+        // ~3.2M pt^2 worst case (about 51 MB at 2x, transiently
+        // during a tile redraw; steady state is one tile).
+        let maxTileArea: CGFloat = 3_200_000
+        if store.horizontalScroll {
+            let desired = viewportSize.width + 1600
+            let areaCap = maxTileArea / max(1, layout.contentHeight)
+            let tileWidth = min(
+                layout.contentWidth,
+                max(min(desired, areaCap),
+                    min(layout.contentWidth, viewportSize.width + 400)))
+            // Covering the viewport is a hard constraint: when
+            // the area cap shrinks the tile, sacrifice left
+            // margin before leaving the right edge blank.
+            let desiredOriginX = ((scrollOffset.x - 800) / 400)
+                .rounded(.down) * 400
+            let minOriginX = max(
+                0, scrollOffset.x + viewportSize.width - tileWidth)
+            let maxOriginX = max(
+                0, min(scrollOffset.x,
+                       layout.contentWidth - tileWidth))
+            let originX = min(max(desiredOriginX, minOriginX),
+                              max(maxOriginX, minOriginX))
+            let left = originX
+            let right = originX + tileWidth
+            var first = layout.measures.count - 1
+            var last = 0
+            for placement in layout.measures
+            where placement.x + placement.width >= left
+                && placement.x <= right {
+                first = min(first, placement.measureIndex)
+                last = max(last, placement.measureIndex)
+            }
+            if last < first {
+                // Stale offset outside the content: draw the
+                // nearest screenful, never the whole score.
+                let nearest = layout.measures.min {
+                    abs($0.x - scrollOffset.x)
+                        < abs($1.x - scrollOffset.x)
+                }?.measureIndex ?? 0
+                first = nearest; last = nearest
+            }
+            first = max(0, first - 2)
+            last = min(layout.measures.count - 1, last + 2)
+            return (0...(layout.systems.count - 1), first...last,
+                    CGPoint(x: originX, y: 0),
+                    CGSize(width: tileWidth,
+                           height: layout.contentHeight))
+        }
+        let systemHeight = max(1, layout.systems[0].height)
+        let desired = viewportSize.height + 4 * systemHeight
+        let areaCap = maxTileArea / max(1, layout.contentWidth)
+        let tileHeight = min(
+            layout.contentHeight,
+            max(min(desired, areaCap),
+                min(layout.contentHeight,
+                    viewportSize.height + systemHeight)))
+        // Two systems of margin above the viewport, the rest
+        // below -- but covering the viewport is a hard
+        // constraint: when the area cap shrinks the tile,
+        // sacrifice top margin before leaving the bottom blank.
+        let desiredOriginY = (floor(scrollOffset.y / systemHeight)
+            - 2) * systemHeight
+        let minOriginY = max(
+            0, scrollOffset.y + viewportSize.height - tileHeight)
+        let maxOriginY = max(
+            0, min(scrollOffset.y, layout.contentHeight - tileHeight))
+        let originY = min(max(desiredOriginY, minOriginY),
+                          max(maxOriginY, minOriginY))
+        let tileBottom = originY + tileHeight
+        var firstSystem = layout.systems.count - 1
+        var lastSystem = 0
+        for system in layout.systems
+        where system.y + system.height >= originY
+            && system.y <= tileBottom {
+            firstSystem = min(firstSystem, system.index)
+            lastSystem = max(lastSystem, system.index)
+        }
+        if lastSystem < firstSystem {
+            // Stale offset outside the content: draw the nearest
+            // screenful, never the whole score.
+            let nearest = layout.systems.min {
+                abs($0.y - scrollOffset.y)
+                    < abs($1.y - scrollOffset.y)
+            }?.index ?? 0
+            firstSystem = nearest
+            lastSystem = nearest
+        }
+        firstSystem = max(0, firstSystem - 1)
+        lastSystem = min(layout.systems.count - 1, lastSystem + 1)
+        return (firstSystem...lastSystem,
+                layout.systems[firstSystem].firstMeasure
+                    ... layout.systems[lastSystem].lastMeasure,
+                CGPoint(x: 0, y: originY),
+                CGSize(width: layout.contentWidth, height: tileHeight))
+    }
+
+    private func scoreInputs(
+        visible: (systems: ClosedRange<Int>,
+                  measures: ClosedRange<Int>,
+                  tileOrigin: CGPoint, tileSize: CGSize))
+        -> ScoreCanvasView.Inputs {
+        ScoreCanvasView.Inputs(
+            scoreRevision: store.scoreRevision,
+            trackIndex: store.selectedTrackIndex,
+            layoutKey: layoutBox.key,
+            visibleSystems: visible.systems,
+            visibleMeasures: visible.measures,
+            showChords: store.showChords,
+            showStaff: store.showStaff,
+            selection: store.selection,
+            selectedRange: store.selectedMeasureRange,
+            loopEnabled: store.loopEnabled,
+            loopStartMeasure: store.loopStartMeasure,
+            loopEndMeasure: store.loopEndMeasure,
+            transpose: store.transpose,
+            capoSimulation: store.capoSimulation,
+            issueIndexes: store.issueMeasureIndexes,
+            feedbackVersion: store.feedback.verdictVersion,
+            feedbackEnabled: store.feedback.isEnabled,
+            tileOriginX: Double(visible.tileOrigin.x),
+            tileOriginY: Double(visible.tileOrigin.y),
+            tileWidth: Double(visible.tileSize.width),
+            tileHeight: Double(visible.tileSize.height))
+    }
+
+    /// Anchor for follow-scrolling, quantized to the current measure
+    /// so it only moves when the measure changes.
+    private func cursorAnchorOffset(layout: TabLayout) -> CGSize {
+        let measure = anchorMeasure
+            ?? (playback.isPlaying || playback.currentQuarter > 0
+                ? playback.currentMeasure
+                : store.selection.measureIndex)
+        guard let placement = layout.measures.first(where: {
+                $0.measureIndex == measure
+              }),
+              let system = layout.system(forMeasure: measure)
+        else { return .zero }
+        return CGSize(
+            width: min(max(0, placement.x),
+                       max(0, layout.contentWidth - 1)),
+            height: min(max(0, system.y + system.height / 2),
+                        max(0, layout.contentHeight - 1)))
+    }
+
+    private func measureIndex(at location: CGPoint,
+                              layout: TabLayout) -> Int? {
+        guard let system = layout.systems.first(where: {
+            location.y >= $0.y && location.y <= $0.y + $0.height
+        }) else { return nil }
+        let candidates = layout.measures.filter {
+            $0.systemIndex == system.index
+        }
+        return candidates.min {
+            abs($0.x + $0.width / 2 - location.x)
+                < abs($1.x + $1.width / 2 - location.x)
+        }?.measureIndex
+    }
+
+    private func handleDrag(_ value: DragGesture.Value,
+                            layout: TabLayout, track: Track) {
+        if dragStartMeasure == nil {
+            dragStartMeasure = measureIndex(at: value.startLocation,
+                                            layout: layout)
+        }
+        guard let start = dragStartMeasure,
+              let current = measureIndex(at: value.location,
+                                         layout: layout) else { return }
+        store.selectMeasureRange(from: start, to: current)
+    }
+
+    private func handleTap(_ location: CGPoint, layout: TabLayout,
+                           track: Track) {
+        guard let hit = layout.beat(atX: location.x, y: location.y,
+                                    trackIndex: store.selectedTrackIndex),
+              let system = layout.system(forMeasure: hit.measureIndex)
+        else { return }
+        let string = layout.string(atY: location.y, system: system,
+                                   stringCount: track.stringCount)
+        store.select(measureIndex: hit.measureIndex,
+                     beatIndex: hit.beatIndex,
+                     voiceIndex: hit.voiceIndex, string: string)
+        // Preview the tapped note, transpose applied (audit B18).
+        if let beat = store.selectedBeat,
+           let note = beat.notes.first(where: { $0.string == string })
+            ?? beat.notes.first {
+            guard let openPitch = track.tuning[safe: note.string - 1]
+            else { return }
+            let pitch = openPitch + track.capo + note.fret
+            store.previewPitch(pitch, string: note.string, fret: note.fret)
+        }
+    }
+
+    private func handleDoubleTap(_ location: CGPoint,
+                                 layout: TabLayout) {
+        guard let measure = measureIndex(at: location, layout: layout)
+        else { return }
+        store.playFromMeasure(measure)
+    }
+
+    /// Transpose a chord name's root (and slash bass) for display.
+    static func transposeChordName(_ name: String, by semitones: Int,
+                                   preferFlats: Bool) -> String {
+        guard semitones != 0, !name.isEmpty else { return name }
+        let roots: [(String, Int)] = [
+            ("C#", 1), ("Db", 1), ("D#", 3), ("Eb", 3), ("F#", 6),
+            ("Gb", 6), ("G#", 8), ("Ab", 8), ("A#", 10), ("Bb", 10),
+            ("C", 0), ("D", 2), ("E", 4), ("F", 5), ("G", 7),
+            ("A", 9), ("B", 11),
+        ]
+        func transposePart(_ part: String) -> String {
+            for (root, pitchClass) in roots where part.hasPrefix(root) {
+                let suffix = String(part.dropFirst(root.count))
+                // Avoid treating e.g. "E" of "Eb..." twice: longest
+                // roots are checked first above.
+                return PitchName.name(pitchClass: pitchClass + semitones,
+                                      preferFlats: preferFlats) + suffix
+            }
+            return part
+        }
+        let parts = name.split(separator: "/", maxSplits: 1)
+        if parts.count == 2 {
+            return transposePart(String(parts[0])) + "/"
+                + transposePart(String(parts[1]))
+        }
+        return transposePart(name)
+    }
+}
+
+/// Static notation layer. `Equatable` on a cheap input snapshot so
+/// SwiftUI skips re-rendering it on playback ticks / unrelated store
+/// changes; drawing itself is culled to the visible systems.
+struct ScoreCanvasView: View, Equatable {
+    struct Inputs: Equatable {
+        var scoreRevision: Int
+        var trackIndex: Int
+        var layoutKey: String
+        var visibleSystems: ClosedRange<Int>
+        var visibleMeasures: ClosedRange<Int>
+        var showChords: Bool
+        var showStaff: Bool
+        var selection: Selection
+        var selectedRange: ClosedRange<Int>?
+        var loopEnabled: Bool
+        var loopStartMeasure: Int
+        var loopEndMeasure: Int
+        var transpose: Int
+        var capoSimulation: Int
+        var issueIndexes: Set<Int>
+        var feedbackVersion: Int
+        var feedbackEnabled: Bool
+        var tileOriginX: Double
+        var tileOriginY: Double
+        var tileWidth: Double
+        var tileHeight: Double
+    }
+
+    var inputs: Inputs
+    var track: Track
+    var layout: TabLayout
+    var index: TabLayoutIndex
+    var measureStarts: [Double]
+    var totalQuarters: Double
+    var measureCount: Int
+    var chordTimeline: [ChordEvent]
+    var feedback: FeedbackController
+    var preferFlats: Bool
+    var keySignature: Int
+    var tileOrigin: CGPoint
+    var tileSize: CGSize
+
+    static func == (lhs: ScoreCanvasView, rhs: ScoreCanvasView) -> Bool {
+        // Everything that can change the drawing is represented in
+        // `inputs` (score content via scoreRevision, layout via
+        // layoutKey, feedback verdicts via feedbackVersion); the
+        // remaining stored values are derived from those.
+        lhs.inputs == rhs.inputs
+    }
+
+    var body: some View {
+        // Tile-sized canvas: drawing happens in content coordinates
+        // translated by the tile origin, so the raster is bounded
+        // by viewport + margin regardless of song length.
+        Canvas { context, size in
+            var context = context
+            context.translateBy(x: -tileOrigin.x, y: -tileOrigin.y)
+            draw(context: context, size: size,
+                 track: track, layout: layout)
+        }
+        .frame(width: max(1, tileSize.width),
+               height: max(1, tileSize.height))
+    }
+
+    private func draw(context: GraphicsContext, size: CGSize,
+                      track: Track, layout: TabLayout) {
+        var context = context
+        let starts = measureStarts
+        let stringCount = track.stringCount
+        let flat = preferFlats
+
+        // String names (highest first) in the left margin of every
+        // visible system (previously only the first system, so they
+        // vanished once scrolled).
+        for system in layout.systems
+        where inputs.visibleSystems.contains(system.index) {
+            for index in 0..<min(stringCount, track.tuning.count) {
+                let pitch = track.tuning[index] + track.capo
+                let name = PitchName.name(pitchClass: pitch,
+                                          preferFlats: flat)
+                context.draw(
+                    Text(name).font(.system(size: 11, design: .monospaced))
+                        .foregroundColor(Theme.secondaryText),
+                    at: CGPoint(x: layout.leftMargin - 18,
+                                y: system.y + layout.staffTopPadding
+                                    + CGFloat(index)
+                                        * layout.stringSpacing),
+                    anchor: .trailing)
+            }
+        }
+
+        for system in layout.systems
+        where inputs.visibleSystems.contains(system.index) {
+            let tabTop = system.y + layout.staffTopPadding
+            // Staff lines
+            if inputs.showStaff {
+                let staffTop = system.y + (inputs.showChords ? 44 : 26)
+                for line in 0..<5 {
+                    let y = staffTop + CGFloat(line) * 7
+                    var path = Path()
+                    path.move(to: CGPoint(x: layout.leftMargin, y: y))
+                    path.addLine(to: CGPoint(
+                        x: layout.leftMargin + system.endX - layout.leftMargin, y: y))
+                    context.stroke(path, with: .color(Theme.staffLine),
+                                   lineWidth: 0.8)
+                }
+                // Clef label
+                let clef = track.tuning.max().map { $0 < 50 } == true
+                    ? "𝄢" : "𝄞"
+                context.draw(
+                    Text(clef).font(.system(size: 26))
+                        .foregroundColor(Theme.secondaryText),
+                    at: CGPoint(x: layout.leftMargin - 20,
+                                y: staffTop + 14), anchor: .center)
+            }
+            // Tab lines
+            for line in 0..<stringCount {
+                let y = tabTop + CGFloat(line) * layout.stringSpacing
+                var path = Path()
+                path.move(to: CGPoint(x: layout.leftMargin, y: y))
+                path.addLine(to: CGPoint(x: layout.leftMargin + system.endX - layout.leftMargin,
+                                         y: y))
+                context.stroke(path, with: .color(Theme.tabLine),
+                               lineWidth: 0.8)
+            }
+            if system.firstMeasure == 0 {
+                context.draw(
+                    Text("TAB").font(.system(size: 11, weight: .bold))
+                        .foregroundColor(Theme.secondaryText),
+                    at: CGPoint(x: layout.leftMargin - 18,
+                                y: tabTop + CGFloat(stringCount - 1)
+                                    * layout.stringSpacing / 2),
+                    anchor: .trailing)
+            }
+        }
+
+        // Measure-range selection shading.
+        if let range = inputs.selectedRange {
+            for placement in layout.measures
+            where range.contains(placement.measureIndex)
+                && inputs.visibleMeasures.contains(placement.measureIndex) {
+                guard let system = layout.system(
+                    forMeasure: placement.measureIndex) else { continue }
+                let rect = CGRect(
+                    x: placement.x,
+                    y: system.y + layout.staffTopPadding - 6,
+                    width: placement.width,
+                    height: CGFloat(stringCount - 1)
+                        * layout.stringSpacing + 12)
+                context.fill(Path(rect),
+                             with: .color(Theme.selectionBlue.opacity(0.16)))
+            }
+        }
+
+        // Loop shading
+        if inputs.loopEnabled {
+            let loopStart = starts[safe: inputs.loopStartMeasure] ?? 0
+            let endMeasure = min(inputs.loopEndMeasure,
+                                 measureCount - 1)
+            var loopEnd = totalQuarters
+            if let measure = track.measures[safe: endMeasure],
+               let start = starts[safe: endMeasure] {
+                loopEnd = start + measure.quarterNotes
+            }
+            for system in layout.systems
+            where inputs.visibleSystems.contains(system.index) {
+                let systemStart = starts[safe: system.firstMeasure] ?? 0
+                let lastMeasure = track.measures[safe: system.lastMeasure]
+                let systemEnd = (starts[safe: system.lastMeasure] ?? 0)
+                    + (lastMeasure?.quarterNotes ?? 0)
+                let overlapStart = max(loopStart, systemStart)
+                let overlapEnd = min(loopEnd, systemEnd)
+                guard overlapEnd > overlapStart else { continue }
+                if let c1 = layout.cursorPosition(
+                        quarter: overlapStart,
+                        trackIndex: inputs.trackIndex),
+                   let c2 = layout.cursorPosition(
+                        quarter: overlapEnd,
+                        trackIndex: inputs.trackIndex) {
+                    let x1 = c1.x
+                    let x2 = c2.x
+                    let rect = CGRect(
+                        x: x1, y: system.y + layout.staffTopPadding - 6,
+                        width: max(2, x2 - x1),
+                        height: CGFloat(stringCount - 1) * layout.stringSpacing + 12)
+                    context.fill(Path(rect),
+                                 with: .color(Theme.loopShade))
+                }
+            }
+        }
+
+        let issueMeasures = inputs.issueIndexes
+        // Chord-name collision state per system (stagger levels).
+        var chordLevelRight: [Int: [CGFloat]] = [:]
+        // Measures
+        for placement in layout.measures
+        where inputs.visibleMeasures.contains(placement.measureIndex) {
+            let measureIndex = placement.measureIndex
+            guard let measure = track.measures[safe: measureIndex] else { continue }
+            let systemY = layout.system(forMeasure: measureIndex)?.y ?? 0
+            let tabTop = systemY + layout.staffTopPadding
+            let tabBottom = tabTop + CGFloat(stringCount - 1) * layout.stringSpacing
+
+            // Bar line
+            var bar = Path()
+            bar.move(to: CGPoint(x: placement.x, y: tabTop))
+            bar.addLine(to: CGPoint(x: placement.x, y: tabBottom))
+            context.stroke(bar, with: .color(Theme.barLine), lineWidth: 1)
+            if measureIndex == track.measures.count - 1 {
+                var endBar = Path()
+                let endX = placement.x + placement.width
+                endBar.move(to: CGPoint(x: endX - 4, y: tabTop))
+                endBar.addLine(to: CGPoint(x: endX - 4, y: tabBottom))
+                endBar.move(to: CGPoint(x: endX, y: tabTop))
+                endBar.addLine(to: CGPoint(x: endX, y: tabBottom))
+                context.stroke(endBar, with: .color(Theme.barLine),
+                               lineWidth: 1)
+            }
+
+            // Duration-error red line under the measure.
+            if issueMeasures.contains(measureIndex) {
+                var issue = Path()
+                issue.move(to: CGPoint(x: placement.x + 2,
+                                       y: tabBottom + 24))
+                issue.addLine(to: CGPoint(
+                    x: placement.x + placement.width - 2,
+                    y: tabBottom + 24))
+                context.stroke(
+                    issue,
+                    with: .color(Color(red: 0.85, green: 0.30,
+                                       blue: 0.28)),
+                    lineWidth: 2)
+            }
+
+            // Repeat signs
+            if measure.repeatStart {
+                drawRepeat(context: &context, x: placement.x + 3,
+                           top: tabTop, bottom: tabBottom, start: true)
+            }
+            if measure.repeatEndCount > 0 {
+                drawRepeat(context: &context,
+                           x: placement.x + placement.width - 3,
+                           top: tabTop, bottom: tabBottom, start: false)
+                context.draw(
+                    Text("×\(measure.repeatEndCount)")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundColor(Theme.accent),
+                    at: CGPoint(x: placement.x + placement.width - 14,
+                                y: tabTop - 8), anchor: .trailing)
+            }
+            if measure.alternateEndings != 0 {
+                let label = (1...8).filter {
+                    measure.alternateEndings & (1 << ($0 - 1)) != 0
+                }.map(String.init).joined(separator: ",") + "."
+                context.draw(
+                    Text(label).font(.system(size: 10, weight: .bold))
+                        .foregroundColor(Theme.accent),
+                    at: CGPoint(x: placement.x + 10, y: tabTop - 8),
+                    anchor: .leading)
+                var bracket = Path()
+                bracket.move(to: CGPoint(x: placement.x + 2, y: tabTop - 16))
+                bracket.addLine(to: CGPoint(x: placement.x + 2,
+                                            y: tabTop - 12))
+                bracket.addLine(to: CGPoint(
+                    x: placement.x + placement.width - 2, y: tabTop - 12))
+                context.stroke(bracket, with: .color(Theme.accent),
+                               lineWidth: 1)
+            }
+
+            // Section label + measure number (offset so they never
+            // overlap; long section names truncate with ellipsis)
+            if let section = measure.sectionName, !section.isEmpty {
+                let maxChars = max(4, Int((placement.width - 44) / 7))
+                let label = section.count > maxChars
+                    ? String(section.prefix(maxChars)) + "…" : section
+                context.draw(
+                    Text(label).font(.system(size: 12, weight: .bold))
+                        .foregroundColor(Theme.accent),
+                    at: CGPoint(x: placement.x + 36,
+                                y: systemY + 12),
+                    anchor: .leading)
+            }
+            context.draw(
+                Text("\(measureIndex + 1)")
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundColor(Theme.measureNumber),
+                at: CGPoint(x: placement.x + 2, y: systemY + 12),
+                anchor: .leading)
+
+            // Time signature at system start / on change
+            let previous = track.measures[safe: measureIndex - 1]
+            let isSystemStart = index.systemStartMeasures
+                .contains(measureIndex)
+            if isSystemStart
+                || previous?.timeSignatureNumerator != measure.timeSignatureNumerator
+                || previous?.timeSignatureDenominator != measure.timeSignatureDenominator {
+                let signature = "\(measure.timeSignatureNumerator)/\(measure.timeSignatureDenominator)"
+                context.draw(
+                    Text(signature)
+                        .font(.system(size: 11, weight: .bold,
+                                      design: .serif))
+                        .foregroundColor(Theme.secondaryText),
+                    at: CGPoint(x: placement.x + 14,
+                                y: tabTop + CGFloat(stringCount - 1)
+                                    * layout.stringSpacing / 2),
+                    anchor: .leading)
+            }
+
+            // Chord names from the timeline
+            if inputs.showChords {
+                for event in index.chordEventsByMeasure[measureIndex]
+                    ?? [] {
+                    if let cursor = layout.cursorPosition(
+                        quarter: event.quarter,
+                        trackIndex: inputs.trackIndex) {
+                        let x = cursor.x
+                        let transposed = TabCanvasView
+                            .transposeChordName(
+                                event.name, by: inputs.transpose
+                                    + inputs.capoSimulation,
+                                preferFlats: flat)
+                        // Collision avoidance: stagger to a second
+                        // row when the previous chord name overlaps.
+                        let systemIndex = placement.systemIndex
+                        var levels = chordLevelRight[systemIndex]
+                            ?? [-1e9, -1e9]
+                        let nameWidth = CGFloat(transposed.count) * 7.5
+                        var level = 0
+                        if x < levels[0] + 6, x >= levels[1] + 6 {
+                            level = 1
+                        }
+                        levels[level] = x + nameWidth
+                        chordLevelRight[systemIndex] = levels
+                        context.draw(
+                            Text(transposed)
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundColor(Theme.chord),
+                            at: CGPoint(x: x,
+                                        y: systemY + 30
+                                            - CGFloat(level) * 15),
+                            anchor: .leading)
+                    }
+                }
+            }
+
+            // Beats
+            for (voiceIndex, voice) in measure.voices.enumerated() {
+                let isPrimary = voiceIndex == measure.primaryVoiceIndex
+                var beatX: [CGFloat] = []
+                for (beatIndex, beat) in voice.enumerated() {
+                    guard let position = index.beatPosition(
+                        measureIndex: measureIndex,
+                        voiceIndex: voiceIndex,
+                        beatIndex: beatIndex) else { continue }
+                    beatX.append(position.x)
+                    drawBeat(context: &context, beat: beat, track: track,
+                             x: position.x, slotWidth: position.width,
+                             tabTop: tabTop,
+                             staffTop: systemY + (inputs.showChords ? 44 : 26),
+                             layout: layout, flat: flat,
+                             measureIndex: measureIndex,
+                             voiceIndex: voiceIndex, beatIndex: beatIndex,
+                             isPrimary: isPrimary)
+                }
+                // Beam groups for eighth-and-shorter primary beats
+                if isPrimary {
+                    drawBeams(context: &context, voice: voice, beatX: beatX,
+                              stemBaseY: tabBottom + 8)
+                }
+            }
+        }
+
+        // Selection highlight
+        if let position = index.beatPosition(
+                measureIndex: inputs.selection.measureIndex,
+                voiceIndex: inputs.selection.voiceIndex,
+                beatIndex: inputs.selection.beatIndex),
+           inputs.visibleMeasures.contains(position.measureIndex),
+           let system = layout.system(forMeasure: position.measureIndex) {
+            let rect = CGRect(x: position.x - 3,
+                              y: system.y + layout.staffTopPadding - 6,
+                              width: max(18, position.width),
+                              height: CGFloat(stringCount - 1)
+                                  * layout.stringSpacing + 12)
+            context.stroke(Path(roundedRect: rect, cornerRadius: 4),
+                           with: .color(Theme.selection), lineWidth: 1.5)
+        }
+
+        // Playback cursor is drawn by CursorOverlayView (60 fps
+        // interpolated layer), not here: this static layer must not
+        // redraw per frame.
+
+    }
+
+    private func drawRepeat(context: inout GraphicsContext, x: CGFloat,
+                            top: CGFloat, bottom: CGFloat, start: Bool) {
+        var path = Path()
+        let thinX = start ? x + 4 : x - 4
+        path.move(to: CGPoint(x: x, y: top))
+        path.addLine(to: CGPoint(x: x, y: bottom))
+        context.stroke(path, with: .color(Theme.barLine), lineWidth: 3)
+        var thin = Path()
+        thin.move(to: CGPoint(x: thinX, y: top))
+        thin.addLine(to: CGPoint(x: thinX, y: bottom))
+        context.stroke(thin, with: .color(Theme.barLine), lineWidth: 1)
+        for fraction in [0.35, 0.65] {
+            let cy = top + (bottom - top) * fraction
+            let dotX = start ? x + 9 : x - 9
+            context.fill(
+                Path(ellipseIn: CGRect(x: dotX - 2, y: cy - 2,
+                                       width: 4, height: 4)),
+                with: .color(Theme.barLine))
+        }
+    }
+
+    private func drawBeat(context: inout GraphicsContext, beat: Beat,
+                          track: Track, x: CGFloat, slotWidth: CGFloat,
+                          tabTop: CGFloat,
+                          staffTop: CGFloat, layout: TabLayout,
+                          flat: Bool, measureIndex: Int, voiceIndex: Int,
+                          beatIndex: Int, isPrimary: Bool) {
+        let alpha = isPrimary ? 1.0 : 0.55
+        // Note-feedback state for this beat (nil when judging is off).
+        let judgeVerdict = feedback.verdict(
+            measureIndex: measureIndex, voiceIndex: voiceIndex,
+            beatIndex: beatIndex)
+        let isNextExpected = feedback.isNextEvent(
+            measureIndex: measureIndex, voiceIndex: voiceIndex,
+            beatIndex: beatIndex)
+        if isNextExpected {
+            let rect = CGRect(
+                x: x - 3, y: tabTop - 6,
+                width: max(18, slotWidth),
+                height: CGFloat(track.stringCount - 1)
+                    * layout.stringSpacing + 12)
+            context.fill(Path(roundedRect: rect, cornerRadius: 4),
+                         with: .color(Theme.playGreen.opacity(0.16)))
+            context.stroke(Path(roundedRect: rect, cornerRadius: 4),
+                           with: .color(Theme.playGreen.opacity(0.75)),
+                           lineWidth: 1.5)
+        }
+        // Lyrics / text under the staff
+        if let text = beat.text, !text.isEmpty, isPrimary {
+            // Long lyrics/annotations truncate instead of colliding
+            // with neighbouring syllables.
+            let maxChars = max(4, Int(min(220, slotWidth * 3) / 6))
+            let label = text.count > maxChars
+                ? String(text.prefix(maxChars)) + "…" : text
+            context.draw(
+                Text(label).font(.system(size: 11))
+                    .foregroundColor(Theme.lyric.opacity(alpha)),
+                at: CGPoint(x: x, y: tabTop
+                    + CGFloat(track.stringCount - 1) * layout.stringSpacing + 28),
+                anchor: .leading)
+        }
+        if beat.isRest || beat.notes.isEmpty {
+            context.draw(
+                Text("𝄾").font(.system(size: 16))
+                    .foregroundColor(Theme.secondaryText.opacity(alpha)),
+                at: CGPoint(x: x + 6, y: tabTop
+                    + CGFloat(track.stringCount - 1) * layout.stringSpacing / 2),
+                anchor: .center)
+            drawRhythm(context: &context, beat: beat, x: x + 6,
+                       stemBaseY: tabTop + CGFloat(track.stringCount - 1)
+                           * layout.stringSpacing + 8, alpha: alpha)
+            return
+        }
+
+        let sounding = beat.notes.filter {
+            !$0.techniques.contains(.tie)
+        }
+        for note in beat.notes {
+            let y = tabTop + CGFloat(note.string - 1) * layout.stringSpacing
+            let isSelected = measureIndex == inputs.selection.measureIndex
+                && voiceIndex == inputs.selection.voiceIndex
+                && beatIndex == inputs.selection.beatIndex
+                && note.string == inputs.selection.string
+            let label: String
+            if note.techniques.contains(.deadNote) {
+                label = "x"
+            } else if note.techniques.contains(.tie) {
+                label = "(\(note.fret))"
+            } else {
+                label = "\(note.fret)"
+            }
+            let width = CGFloat(label.count) * 7 + 4
+            // Knock out the string line behind the number.
+            context.fill(
+                Path(CGRect(x: x, y: y - 6, width: width, height: 12)),
+                with: .color(Theme.background))
+            // Narrow slots (fast runs) shrink the fret font.
+            let fretSize: CGFloat = slotWidth < 20 ? 10
+                : (slotWidth < 26 ? 11.5 : 13)
+            var noteColor = isSelected ? Theme.selection
+                : Theme.noteText
+            var noteBold = isSelected
+            if let judgeVerdict {
+                switch judgeVerdict {
+                case .correct(_, let matchedStrings, _):
+                    noteColor = matchedStrings.contains(note.string)
+                        ? Theme.playGreen : Theme.judgeRed
+                    noteBold = true
+                case .wrong, .missed:
+                    noteColor = Theme.judgeRed
+                    noteBold = true
+                case .pending:
+                    if feedback.matchedStrings(
+                        measureIndex: measureIndex,
+                        voiceIndex: voiceIndex,
+                        beatIndex: beatIndex).contains(note.string) {
+                        noteColor = Theme.playGreen
+                        noteBold = true
+                    } else if isNextExpected {
+                        noteColor = Theme.playGreen
+                        noteBold = true
+                    }
+                }
+            }
+            var text = Text(label)
+                .font(.system(size: fretSize,
+                              weight: noteBold ? .bold : .regular,
+                              design: .monospaced))
+                .foregroundColor(noteColor.opacity(alpha))
+            if note.techniques.contains(.ghostNote),
+               judgeVerdict == nil || judgeVerdict == .pending {
+                text = Text("(\(label))")
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundColor(Theme.secondaryText.opacity(alpha))
+            }
+            context.draw(text, at: CGPoint(x: x + width / 2, y: y),
+                         anchor: .center)
+            // Technique marks
+            var marks = ""
+            if note.techniques.contains(.hammerOn) { marks += "H" }
+            if note.techniques.contains(.pullOff) { marks += "P" }
+            if note.techniques.contains(.slide) { marks += "/" }
+            if note.techniques.contains(.vibrato) { marks += "~" }
+            if note.techniques.contains(.harmonic) { marks += "◇" }
+            if note.techniques.contains(.palmMute) { marks += "PM" }
+            if note.techniques.contains(.letRing) { marks += "let" }
+            if note.techniques.contains(.bend) {
+                marks += "b\(note.bendSemitones == floor(note.bendSemitones) ? String(Int(note.bendSemitones)) : String(note.bendSemitones))"
+            }
+            if !marks.isEmpty {
+                context.draw(
+                    Text(marks).font(.system(size: 9))
+                        .foregroundColor(Theme.accent.opacity(alpha)),
+                    at: CGPoint(x: x + width / 2, y: y - 12),
+                    anchor: .center)
+            }
+        }
+
+        // Early / late arrow above the beat.
+        if let judgeVerdict,
+           case .correct(let timing, _, _) = judgeVerdict,
+           timing != .onTime {
+            context.draw(
+                Text(timing == .early ? "←" : "→")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundColor(Theme.judgeAmber),
+                at: CGPoint(x: x + 8, y: tabTop - 15), anchor: .center)
+        }
+
+        // Staff note heads
+        if inputs.showStaff {
+            var staffColor: Color? = nil
+            if let judgeVerdict {
+                switch judgeVerdict {
+                case .correct(_, _, let partial):
+                    staffColor = partial ? Theme.judgeAmber
+                        : Theme.playGreen
+                case .wrong, .missed:
+                    staffColor = Theme.judgeRed
+                case .pending:
+                    staffColor = nil
+                }
+            }
+            drawStaffNotes(context: &context, beat: beat, track: track,
+                           x: x + 7, staffTop: staffTop, flat: flat,
+                           alpha: alpha, judgeColor: staffColor)
+        }
+
+        if isPrimary {
+            drawRhythm(context: &context, beat: beat, x: x + 6,
+                       stemBaseY: tabTop + CGFloat(track.stringCount - 1)
+                           * layout.stringSpacing + 8, alpha: alpha)
+            if beat.tupletNotes > 0 {
+                context.draw(
+                    Text("\(beat.tupletNotes)")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundColor(Theme.secondaryText),
+                    at: CGPoint(x: x + 6, y: tabTop - 10), anchor: .center)
+            }
+        }
+        _ = sounding
+    }
+
+    private func drawRhythm(context: inout GraphicsContext, beat: Beat,
+                            x: CGFloat, stemBaseY: CGFloat, alpha: Double) {
+        let stemHeight: CGFloat = 18
+        var stem = Path()
+        stem.move(to: CGPoint(x: x, y: stemBaseY))
+        stem.addLine(to: CGPoint(x: x, y: stemBaseY + stemHeight))
+        context.stroke(stem,
+                       with: .color(Theme.rhythm.opacity(alpha)),
+                       lineWidth: 1.2)
+        let flags: Int
+        switch beat.duration {
+        case .whole, .half, .quarter: flags = 0
+        case .eighth: flags = 1
+        case .sixteenth: flags = 2
+        case .thirtySecond: flags = 3
+        case .sixtyFourth: flags = 4
+        }
+        for flag in 0..<flags {
+            var path = Path()
+            let y = stemBaseY + stemHeight - CGFloat(flag) * 5
+            path.move(to: CGPoint(x: x, y: y))
+            path.addQuadCurve(to: CGPoint(x: x + 7, y: y - 4),
+                              control: CGPoint(x: x + 6, y: y - 1))
+            context.stroke(path,
+                           with: .color(Theme.rhythm.opacity(alpha)),
+                           lineWidth: 1.2)
+        }
+        for dot in 0..<beat.dots {
+            context.fill(
+                Path(ellipseIn: CGRect(x: x + 5 + CGFloat(dot) * 6,
+                                       y: stemBaseY + 2,
+                                       width: 3.5, height: 3.5)),
+                with: .color(Theme.rhythm.opacity(alpha)))
+        }
+    }
+
+    private func drawBeams(context: inout GraphicsContext, voice: [Beat],
+                           beatX: [CGFloat], stemBaseY: CGFloat) {
+        var groupStart: Int? = nil
+        func flush(upTo end: Int) {
+            guard let start = groupStart, end - start >= 2,
+                  beatX.indices.contains(start),
+                  beatX.indices.contains(end - 1) else {
+                groupStart = nil
+                return
+            }
+            let y = stemBaseY + 18
+            var path = Path()
+            path.move(to: CGPoint(x: beatX[start] + 6, y: y))
+            path.addLine(to: CGPoint(x: beatX[end - 1] + 6, y: y))
+            context.stroke(path, with: .color(Theme.rhythm), lineWidth: 3)
+            groupStart = nil
+        }
+        for (index, beat) in voice.enumerated() {
+            let beamable = beat.duration == .eighth
+                || beat.duration == .sixteenth
+                || beat.duration == .thirtySecond
+            if beamable {
+                if groupStart == nil { groupStart = index }
+            } else {
+                flush(upTo: index)
+            }
+        }
+        flush(upTo: voice.count)
+    }
+
+    /// Simple staff: note heads on diatonic positions with accidentals
+    /// relative to the key signature; bass clef for low tracks.
+    private func drawStaffNotes(context: inout GraphicsContext,
+                                beat: Beat, track: Track, x: CGFloat,
+                                staffTop: CGFloat, flat: Bool,
+                                alpha: Double,
+                                judgeColor: Color? = nil) {
+        let isBass = (track.tuning.max() ?? 64) < 50
+        // Reference: treble bottom line E4 (64), bass top line A3 (57).
+        // Diatonic steps from C: C0 D1 E2 F3 G4 A5 B6.
+        let stepOfPitchClassSharp = [0, 0, 1, 1, 2, 3, 3, 4, 4, 5, 5, 6]
+        let stepOfPitchClassFlat = [0, 1, 1, 2, 2, 3, 4, 4, 5, 5, 6, 6]
+        let table = flat ? stepOfPitchClassFlat : stepOfPitchClassSharp
+        func diatonic(_ pitch: Int) -> Int {
+            let octave = pitch / 12 - 1
+            return octave * 7 + table[((pitch % 12) + 12) % 12]
+        }
+        let reference = isBass ? diatonic(57) : diatonic(64)
+        let referenceY = isBass ? staffTop : staffTop + 28
+        let keySignature = keySignature
+        let sharpOrder = [6, 1, 8, 3, 10, 5, 0] // F C G D A E B pitch classes
+        let flatOrder = [10, 3, 8, 1, 6, 11, 4]
+        func inKeySignature(_ pitch: Int) -> Bool {
+            let pitchClass = ((pitch % 12) + 12) % 12
+            if keySignature > 0 {
+                return sharpOrder.prefix(keySignature).contains(pitchClass)
+            }
+            if keySignature < 0 {
+                return flatOrder.prefix(-keySignature).contains(pitchClass)
+            }
+            return false
+        }
+
+        for note in beat.notes where !note.techniques.contains(.deadNote) {
+            guard let openPitch = track.tuning[safe: note.string - 1]
+            else { continue }
+            let pitch = openPitch + track.capo + note.fret
+                + inputs.transpose + inputs.capoSimulation
+            let steps = diatonic(pitch) - reference
+            let y = referenceY - CGFloat(steps) * 3.5
+            // Ledger lines
+            var ledgerY = staffTop - 7
+            while ledgerY >= y - 1 {
+                var path = Path()
+                path.move(to: CGPoint(x: x - 8, y: ledgerY))
+                path.addLine(to: CGPoint(x: x + 8, y: ledgerY))
+                context.stroke(path, with: .color(Theme.staffLine),
+                               lineWidth: 0.8)
+                ledgerY -= 7
+            }
+            ledgerY = staffTop + 35
+            while ledgerY <= y + 1 {
+                var path = Path()
+                path.move(to: CGPoint(x: x - 8, y: ledgerY))
+                path.addLine(to: CGPoint(x: x + 8, y: ledgerY))
+                context.stroke(path, with: .color(Theme.staffLine),
+                               lineWidth: 0.8)
+                ledgerY += 7
+            }
+            let pitchClass = ((pitch % 12) + 12) % 12
+            let isAccidental = [1, 3, 6, 8, 10].contains(pitchClass)
+            if isAccidental, !inKeySignature(pitch) {
+                context.draw(
+                    Text(flat ? "♭" : "♯").font(.system(size: 12))
+                        .foregroundColor(Theme.noteText.opacity(alpha)),
+                    at: CGPoint(x: x - 9, y: y), anchor: .center)
+            }
+            let filled = beat.duration != .whole && beat.duration != .half
+            let head = Path(ellipseIn: CGRect(x: x - 4.5, y: y - 3.2,
+                                              width: 9, height: 6.4))
+            let headColor = (judgeColor ?? Theme.noteText).opacity(alpha)
+            if filled {
+                context.fill(head, with: .color(headColor))
+            } else {
+                context.stroke(head, with: .color(headColor),
+                               lineWidth: 1.2)
+            }
+        }
+    }
+}
+
+/// 60 fps playback cursor layer. A `TimelineView` animation clock
+/// interpolates the position from the audio clock every frame, so
+/// the line glides continuously instead of stepping at the coarse
+/// publish rate; only this tiny layer redraws. Paused (single
+/// static frame) when not playing.
+struct CursorOverlayView: View {
+    @ObservedObject var store: DocumentStore
+    @ObservedObject var playback: PlaybackController
+    var layout: TabLayout
+    var stringCount: Int
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 60.0,
+                                paused: !playback.isPlaying)) { timeline in
+            let quarter = playback.isPlaying
+                ? playback.interpolatedQuarter(at: timeline.date)
+                : playback.currentQuarter
+            ZStack(alignment: .topLeading) {
+                Color.clear
+                if playback.isPlaying || quarter > 0 {
+                    cursorShape(quarter: quarter)
+                }
+            }
+            .frame(width: max(1, layout.contentWidth),
+                   height: max(1, layout.contentHeight),
+                   alignment: .topLeading)
+        }
+        .allowsHitTesting(false)
+    }
+
+    @ViewBuilder
+    private func cursorShape(quarter: Double) -> some View {
+        switch store.cursorMode {
+        case .beatLine:
+            if let cursor = layout.cursorPosition(
+                    quarter: quarter,
+                    trackIndex: store.selectedTrackIndex) {
+                let top = cursor.system.y + (store.showChords ? 22 : 16)
+                let height = layout.staffTopPadding
+                    + CGFloat(stringCount - 1) * layout.stringSpacing
+                    + 14 - (store.showChords ? 22 : 16)
+                Rectangle()
+                    .fill(Theme.cursor)
+                    .frame(width: 2, height: max(1, height))
+                    .offset(x: cursor.x - 1, y: top)
+            }
+        case .measureHighlight:
+            let measureIndex = store.measureIndex(atQuarter: quarter)
+            if let placement = layout.measures.first(where: {
+                    $0.measureIndex == measureIndex
+                }),
+               let system = layout.system(forMeasure: measureIndex) {
+                RoundedRectangle(cornerRadius: 4)
+                    .fill(Theme.playGreen.opacity(0.14))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 4)
+                            .stroke(Theme.playGreen.opacity(0.7),
+                                    lineWidth: 1.5))
+                    .frame(width: placement.width,
+                           height: CGFloat(stringCount - 1)
+                               * layout.stringSpacing + 12)
+                    .offset(x: placement.x,
+                            y: system.y + layout.staffTopPadding - 6)
+            }
+        case .scrollOnly:
+            EmptyView()
+        }
+    }
+}
+
+/// Scroll-offset preference for visible-range culling.
+private struct TabScrollOffsetKey: PreferenceKey {
+    static var defaultValue: CGPoint = .zero
+    static func reduce(value: inout CGPoint,
+                       nextValue: () -> CGPoint) {
+        value = nextValue()
+    }
+}
+
+/// Reports the enclosing platform scroll view's content offset.
+/// Placed in the scroll content's background so the scroll view is
+/// an ancestor. This is the primary offset source for tile
+/// culling: unlike SwiftUI geometry/preference delivery, AppKit/
+/// UIKit report every scroll movement, including the compositor-
+/// only translation of a macOS document view and programmatic
+/// `scrollTo` animations. (`onScrollGeometryChange` would be the
+/// SwiftUI-native route but needs macOS 15 / iOS 18; deployment
+/// targets here are macOS 13 / iOS 16.)
+#if os(macOS)
+private typealias ScrollOffsetObserver = ScrollOffsetObserverMac
+private struct ScrollOffsetObserverMac: NSViewRepresentable {
+    var onOffset: (CGPoint) -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onOffset: onOffset)
+    }
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView(frame: .zero)
+        context.coordinator.attach(to: view)
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        context.coordinator.onOffset = onOffset
+        // Re-find on updates too: toggling scroll axes can replace
+        // the NSScrollView under a surviving observer view.
+        context.coordinator.attach(to: nsView)
+    }
+
+    final class Coordinator {
+        var onOffset: (CGPoint) -> Void
+        private weak var clipView: NSClipView?
+        private var token: NSObjectProtocol?
+
+        init(onOffset: @escaping (CGPoint) -> Void) {
+            self.onOffset = onOffset
+        }
+
+        deinit {
+            if let token {
+                NotificationCenter.default.removeObserver(token)
+            }
+        }
+
+        func attach(to view: NSView, attempt: Int = 0) {
+            // The view is not in the hierarchy yet during make;
+            // deferring also keeps the initial report (a state
+            // write) out of the view-update pass.
+            DispatchQueue.main.async { [weak self, weak view] in
+                guard let self, let view else { return }
+                var ancestor = view.superview
+                while let current = ancestor {
+                    if let scrollView = current as? NSScrollView {
+                        self.observe(scrollView.contentView)
+                        return
+                    }
+                    ancestor = current.superview
+                }
+                // Not in the hierarchy yet (or the scroll view was
+                // just replaced): retry briefly instead of silently
+                // falling back to the preference probe alone.
+                if attempt < 20 {
+                    DispatchQueue.main.asyncAfter(
+                        deadline: .now() + 0.05) { [weak self, weak view] in
+                        guard let self, let view else { return }
+                        self.attach(to: view, attempt: attempt + 1)
+                    }
+                }
+            }
+        }
+
+        private func observe(_ clip: NSClipView) {
+            guard clipView !== clip else {
+                onOffset(clip.bounds.origin)
+                return
+            }
+            if let token {
+                NotificationCenter.default.removeObserver(token)
+            }
+            clipView = clip
+            clip.postsBoundsChangedNotifications = true
+            token = NotificationCenter.default.addObserver(
+                forName: NSView.boundsDidChangeNotification,
+                object: clip, queue: .main) { [weak self] _ in
+                guard let self, let clip = self.clipView else { return }
+                // SwiftUI's macOS document view is flipped, so the
+                // clip bounds origin is the content offset.
+                self.onOffset(clip.bounds.origin)
+            }
+            onOffset(clip.bounds.origin)
+        }
+    }
+}
+#elseif os(iOS)
+private typealias ScrollOffsetObserver = ScrollOffsetObserverIOS
+private struct ScrollOffsetObserverIOS: UIViewRepresentable {
+    var onOffset: (CGPoint) -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onOffset: onOffset)
+    }
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView(frame: .zero)
+        view.isUserInteractionEnabled = false
+        context.coordinator.attach(to: view)
+        return view
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {
+        context.coordinator.onOffset = onOffset
+        context.coordinator.attach(to: uiView)
+    }
+
+    final class Coordinator {
+        var onOffset: (CGPoint) -> Void
+        private weak var scrollView: UIScrollView?
+        private var observation: NSKeyValueObservation?
+
+        init(onOffset: @escaping (CGPoint) -> Void) {
+            self.onOffset = onOffset
+        }
+
+        func attach(to view: UIView, attempt: Int = 0) {
+            DispatchQueue.main.async { [weak self, weak view] in
+                guard let self, let view else { return }
+                var ancestor = view.superview
+                while let current = ancestor {
+                    if let scroll = current as? UIScrollView {
+                        self.observe(scroll)
+                        return
+                    }
+                    ancestor = current.superview
+                }
+                if attempt < 20 {
+                    DispatchQueue.main.asyncAfter(
+                        deadline: .now() + 0.05) { [weak self, weak view] in
+                        guard let self, let view else { return }
+                        self.attach(to: view, attempt: attempt + 1)
+                    }
+                }
+            }
+        }
+
+        private func observe(_ scroll: UIScrollView) {
+            guard scrollView !== scroll else {
+                report(scroll)
+                return
+            }
+            scrollView = scroll
+            observation = scroll.observe(
+                \.contentOffset, options: [.new]) { [weak self] scroll, _ in
+                self?.report(scroll)
+            }
+            report(scroll)
+        }
+
+        private func report(_ scroll: UIScrollView) {
+            onOffset(CGPoint(
+                x: scroll.contentOffset.x
+                    + scroll.adjustedContentInset.left,
+                y: scroll.contentOffset.y
+                    + scroll.adjustedContentInset.top))
+        }
+    }
+}
+#endif
+
+/// Lookup indexes over a layout, built once per layout instead of
+/// linear scans inside the draw loop (the old draw did
+/// `layout.beats.first(where:)` per beat — O(beats^2) — and scanned
+/// the whole chord timeline per measure).
+struct TabLayoutIndex {
+    var beatByKey: [Int: TabLayout.BeatPosition] = [:]
+    var chordEventsByMeasure: [Int: [ChordEvent]] = [:]
+    var systemStartMeasures: Set<Int> = []
+
+    func beatPosition(measureIndex: Int, voiceIndex: Int,
+                      beatIndex: Int) -> TabLayout.BeatPosition? {
+        beatByKey[(measureIndex << 20) | (voiceIndex << 16) | beatIndex]
+    }
+}
+
+/// Caches the tab layout + indexes; recomputes only when the score
+/// revision, track, width bucket, zoom or display options change.
+/// (Layout used to be recomputed on every view-body evaluation,
+/// i.e. 30x/s during playback.)
+@MainActor
+final class TabLayoutBox {
+    private(set) var key = ""
+    private var cachedLayout: TabLayout?
+    private var cachedIndex = TabLayoutIndex()
+
+    func resolve(store: DocumentStore, availableWidth: Double)
+        -> (layout: TabLayout, index: TabLayoutIndex) {
+        let widthBucket = Int(max(320, availableWidth) / 8) * 8
+        let newKey = "\(store.scoreRevision)|\(store.selectedTrackIndex)"
+            + "|\(widthBucket)|\(store.zoom)|\(store.showChords)"
+            + "|\(store.showStaff)|\(store.horizontalScroll)"
+        if newKey == key, let cachedLayout {
+            return (cachedLayout, cachedIndex)
+        }
+        let layout = TabLayoutEngine.layout(
+            score: store.score,
+            trackIndex: store.selectedTrackIndex,
+            availableWidth: store.horizontalScroll
+                ? 100000 : Double(widthBucket),
+            zoom: store.zoom, showChords: store.showChords,
+            showStaff: store.showStaff)
+        var index = TabLayoutIndex()
+        for beat in layout.beats {
+            index.beatByKey[(beat.measureIndex << 20)
+                | (beat.voiceIndex << 16) | beat.beatIndex] = beat
+        }
+        index.systemStartMeasures = Set(layout.systems.map(\.firstMeasure))
+        // Group chord events by measure once (binary search over the
+        // cached measure starts per event, not a scan per measure).
+        let starts = store.measureStarts
+        for event in store.chordTimeline {
+            var low = 0
+            var high = starts.count - 1
+            var measure = 0
+            while low <= high {
+                let mid = (low + high) / 2
+                if starts[mid] <= event.quarter {
+                    measure = mid
+                    low = mid + 1
+                } else {
+                    high = mid - 1
+                }
+            }
+            index.chordEventsByMeasure[measure, default: []].append(event)
+        }
+        key = newKey
+        cachedLayout = layout
+        cachedIndex = index
+        return (layout, index)
+    }
+}
+
+/// Logic-style dark chrome: layered neutral grays (#1e1e1e / #2c2c2c /
+/// #3a3a3a), hairline dividers, small radii, and exactly two accent
+/// colors — play green and selection blue. Everything else stays gray;
+/// chord/lyric labels use a desaturated warm gray only to remain
+/// distinguishable from note text.
+enum Theme {
+    // Layered grays
+    static let background = Color(red: 0.118, green: 0.118, blue: 0.118) // #1e1e1e
+    static let panel = Color(red: 0.173, green: 0.173, blue: 0.173)      // #2c2c2c
+    static let panelAlt = Color(red: 0.227, green: 0.227, blue: 0.227)   // #3a3a3a
+    static let controlBar = Color(red: 0.141, green: 0.141, blue: 0.141) // #242424
+    static let hairline = Color.white.opacity(0.09)
+    // Panel geometry tokens — one set for every panel junction
+    // (inspector / tone / fingering / bottom panel / track list) so
+    // borders, radii and spacing line up instead of each panel
+    // inventing its own. Layering rule (Logic-style dark grays):
+    //   background #1e1e1e  score / window base
+    //   controlBar #242424  chrome containers (inspector, bottom
+    //                       panel, track list, headers, strips)
+    //   panel      #2c2c2c  cards inside a container (tone sections,
+    //                       inspector summary, mixer strips,
+    //                       fingering strip)
+    //   inset      #242424  wells inside a card (fretboard board,
+    //                       chord box) with hairline + panelRadius
+    // Adjacent full-bleed strips are separated by exactly one
+    // hairline; cards inside a container use panelSpacing gaps and
+    // no extra dividers (no double borders).
+    static let panelRadius: CGFloat = 6
+    static let controlRadius: CGFloat = 4
+    static let panelPadding: CGFloat = 10
+    static let panelSpacing: CGFloat = 10
+    static let stripPaddingH: CGFloat = 12
+    static let stripPaddingV: CGFloat = 6
+    static let inset = controlBar
+    static let text = Color(red: 0.91, green: 0.91, blue: 0.91)
+    static let secondaryText = Color(red: 0.60, green: 0.60, blue: 0.60)
+    // The only two accents
+    static let playGreen = Color(red: 0.20, green: 0.78, blue: 0.35)
+    static let selectionBlue = Color(red: 0.25, green: 0.52, blue: 0.88)
+    static let accent = selectionBlue
+    static let selection = Color(red: 0.38, green: 0.65, blue: 1.0)
+    // LCD display
+    static let lcdBackground = Color(red: 0.055, green: 0.065, blue: 0.055)
+    static let lcdText = Color(red: 0.84, green: 0.90, blue: 0.82)
+    static let lcdLabel = Color(red: 0.45, green: 0.52, blue: 0.45)
+    // Score canvas
+    static let chord = Color(red: 0.82, green: 0.76, blue: 0.62)
+    static let noteText = Color(red: 0.93, green: 0.93, blue: 0.91)
+    static let tabLine = Color(red: 0.34, green: 0.34, blue: 0.34)
+    static let staffLine = Color(red: 0.29, green: 0.29, blue: 0.29)
+    static let barLine = Color(red: 0.52, green: 0.52, blue: 0.52)
+    static let measureNumber = Color(red: 0.46, green: 0.46, blue: 0.46)
+    static let cursor = playGreen
+    static let loopShade = selectionBlue.opacity(0.12)
+    static let rhythm = Color(red: 0.68, green: 0.68, blue: 0.68)
+    // Note-feedback verdicts
+    static let judgeRed = Color(red: 0.88, green: 0.32, blue: 0.30)
+    static let judgeAmber = Color(red: 0.90, green: 0.66, blue: 0.25)
+    static let lyric = Color(red: 0.78, green: 0.73, blue: 0.60)
+
+    /// Muted per-track color bars (track list + mixer strips), cycled
+    /// by track index. Deliberately desaturated so the chrome stays
+    /// gray and only play/selection accents stand out.
+    static func trackColor(_ index: Int) -> Color {
+        let palette: [Color] = [
+            Color(red: 0.42, green: 0.55, blue: 0.72),
+            Color(red: 0.55, green: 0.65, blue: 0.48),
+            Color(red: 0.72, green: 0.58, blue: 0.42),
+            Color(red: 0.62, green: 0.50, blue: 0.66),
+            Color(red: 0.48, green: 0.64, blue: 0.64),
+            Color(red: 0.70, green: 0.50, blue: 0.50),
+            Color(red: 0.58, green: 0.58, blue: 0.42),
+            Color(red: 0.50, green: 0.56, blue: 0.68),
+        ]
+        return palette[((index % palette.count) + palette.count)
+                       % palette.count]
+    }
+}
+
+extension View {
+    /// Card surface inside a chrome container: panel fill, hairline
+    /// border, shared radius. Used by inspector summary, tone
+    /// sections and mixer strips so their junctions match.
+    func panelCard() -> some View {
+        background(Theme.panel)
+            .cornerRadius(Theme.panelRadius)
+            .overlay(RoundedRectangle(cornerRadius: Theme.panelRadius)
+                .stroke(Theme.hairline, lineWidth: 1))
+    }
+
+    /// Inset well inside a card (chord box, search field): one step
+    /// darker than the card, same radius/border language.
+    func insetCard() -> some View {
+        background(Theme.inset)
+            .cornerRadius(Theme.panelRadius)
+            .overlay(RoundedRectangle(cornerRadius: Theme.panelRadius)
+                .stroke(Theme.hairline, lineWidth: 1))
+    }
+}
