@@ -2,6 +2,57 @@ import SwiftUI
 
 // MARK: - Shared bits
 
+/// Reliable hover tooltip: SwiftUI .help on macOS waits ~2s and is
+/// easily missed (user reported no tooltips at all), so icon buttons
+/// use this custom bubble after a short hover delay instead.
+struct HoverTip: ViewModifier {
+    var text: String
+    @State private var shown = false
+    @State private var task: Task<Void, Never>?
+    func body(content: Content) -> some View {
+        content
+            .onHover { hovering in
+                task?.cancel()
+                if hovering {
+                    task = Task {
+                        try? await Task.sleep(
+                            nanoseconds: 350_000_000)
+                        if !Task.isCancelled { shown = true }
+                    }
+                } else {
+                    shown = false
+                }
+            }
+            .overlay(alignment: .bottom) {
+                if shown, !text.isEmpty {
+                    Text(text)
+                        .font(.caption2)
+                        .foregroundStyle(Theme.text)
+                        .lineLimit(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(width: 180)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(Theme.panelAlt)
+                        .cornerRadius(Theme.controlRadius)
+                        .overlay(RoundedRectangle(
+                            cornerRadius: Theme.controlRadius)
+                            .stroke(Theme.hairline, lineWidth: 1))
+                        .shadow(radius: 4)
+                        .offset(y: 34)
+                        .allowsHitTesting(false)
+                        .zIndex(100)
+                }
+            }
+    }
+}
+
+extension View {
+    func hoverTip(_ text: String) -> some View {
+        modifier(HoverTip(text: text))
+    }
+}
+
 /// Flat inspector-style group: small-caps header, #2c2c2c fill,
 /// hairline border, small radius — no saturated card colors.
 struct PanelSection<Content: View>: View {
@@ -47,7 +98,7 @@ struct MSButton: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(accessibility)
-        .help(help ?? accessibility)
+        .hoverTip(help ?? accessibility)
     }
 }
 
@@ -112,7 +163,7 @@ struct TonePanel: View {
                             .foregroundStyle(Theme.text)
                             .lineLimit(1)
                             .truncationMode(.tail)
-                            .help(track.name)
+                            .hoverTip(track.name)
                     }
                     Picker(language.t(.preset), selection: Binding(
                         get: { tone.kind },
@@ -121,7 +172,10 @@ struct TonePanel: View {
                             preset.source = tone.source
                             store.setTone(preset, for: trackIndex)
                         })) {
-                        ForEach(ToneKind.allCases, id: \.self) { kind in
+                        ForEach(store.selectedTrack?.isPercussion == true
+                                ? [.drums]
+                                : ToneKind.allCases.filter { $0 != .drums },
+                                id: \.self) { kind in
                             Text(language.t(kind.localizationKey)).tag(kind)
                         }
                     }
@@ -715,21 +769,29 @@ struct LivePanel: View {
                     .onChange(of: live.inputChannel) { _ in
                         live.restartIfMonitoring()
                     }
+                    // Custom binding: routing changes only when the
+                    // user picks a device. refreshDevices() on tab
+                    // appear assigns selectedOutputID directly and
+                    // must not reroute playback (that silenced all
+                    // sound when the first listed device was not
+                    // the one the user was listening to).
                     Picker(language.t(.outputDevice),
-                           selection: $live.selectedOutputID) {
+                           selection: Binding(
+                            get: { live.selectedOutputID },
+                            set: { id in
+                                live.selectedOutputID = id
+                                #if os(macOS)
+                                if let device = live.outputDevices
+                                    .first(where: { $0.id == id }) {
+                                    store.playback.setOutputDevice(
+                                        device.coreAudioID)
+                                }
+                                #endif
+                                live.restartIfMonitoring()
+                            })) {
                         ForEach(live.outputDevices) { device in
                             Text(device.name).tag(device.id)
                         }
-                    }
-                    .onChange(of: live.selectedOutputID) { _ in
-                        #if os(macOS)
-                        if let device = live.outputDevices.first(where: {
-                            $0.id == live.selectedOutputID
-                        }) {
-                            store.playback.setOutputDevice(device.coreAudioID)
-                        }
-                        #endif
-                        live.restartIfMonitoring()
                     }
                     Text(language.t(outputHintKey))
                         .font(.caption2)
@@ -1012,6 +1074,160 @@ struct VerticalLevelMeter: View {
     }
 }
 
+
+/// Compact AU plugin slot inside a mixer channel strip (Logic-style
+/// insert slot): track strips pick an AU instrument as the track's
+/// sound source, the master strip adds AU effects to the master
+/// chain. Bypass + open-UI controls appear once a plugin is loaded.
+struct MixerPluginSlot: View {
+    @ObservedObject var store: DocumentStore
+    @ObservedObject private var plugins: PluginHost
+    @EnvironmentObject private var language: LanguageStore
+    /// nil = master output strip.
+    var trackIndex: Int?
+
+    init(store: DocumentStore, trackIndex: Int?) {
+        _store = ObservedObject(wrappedValue: store)
+        _plugins = ObservedObject(wrappedValue: store.plugins)
+        self.trackIndex = trackIndex
+    }
+
+    private var isMaster: Bool { trackIndex == nil }
+    private var trackSlot: PluginSlot? {
+        trackIndex.flatMap { plugins.trackSlot(trackIndex: $0) }
+    }
+    private var masterSlots: [PluginSlot] { plugins.slots(kind: .master) }
+
+    var body: some View {
+        VStack(spacing: 3) {
+            HStack(spacing: 3) {
+                Image(systemName: "puzzlepiece.extension")
+                    .font(.caption2)
+                Text(language.t(.pluginSlot))
+                    .font(.caption2.bold())
+                    .lineLimit(1)
+            }
+            .foregroundStyle(Theme.secondaryText)
+            if isMaster {
+                ForEach(masterSlots) { slot in
+                    slotControls(slot: slot, kind: .master)
+                }
+                addMenu
+            } else if let slot = trackSlot {
+                slotControls(slot: slot, kind: .track)
+            } else {
+                addMenu
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 4)
+        .background(Theme.background.opacity(0.55))
+        .cornerRadius(Theme.controlRadius)
+        .overlay(RoundedRectangle(cornerRadius: Theme.controlRadius)
+            .stroke(Theme.hairline, lineWidth: 1))
+        .hoverTip(language.t(isMaster ? .tipPluginMasterSlot
+                                       : .tipPluginSlot))
+        .onAppear { plugins.scanIfNeeded() }
+    }
+
+    private var addMenu: some View {
+        Menu {
+            if isMaster {
+                ForEach(grouped(plugins.availableEffects),
+                        id: \.manufacturer) { group in
+                    Menu(group.manufacturer) {
+                        ForEach(group.items) { descriptor in
+                            Button(descriptor.name) {
+                                plugins.addEffect(descriptor,
+                                                  kind: .master)
+                            }
+                        }
+                    }
+                }
+            } else if let trackIndex {
+                ForEach(grouped(plugins.availableInstruments),
+                        id: \.manufacturer) { group in
+                    Menu(group.manufacturer) {
+                        ForEach(group.items) { descriptor in
+                            Button(descriptor.name) {
+                                plugins.setTrackInstrument(
+                                    descriptor, trackIndex: trackIndex)
+                                store.scheduleRestartIfPlaying()
+                            }
+                        }
+                    }
+                }
+            }
+        } label: {
+            Label(language.t(.pluginAddEffect),
+                  systemImage: "plus.circle")
+                .font(.caption2)
+                .lineLimit(1)
+        }
+        .menuStyle(.borderlessButton)
+        .disabled(isMaster ? plugins.availableEffects.isEmpty
+                           : plugins.availableInstruments.isEmpty)
+        .hoverTip(language.t(isMaster ? .tipPluginMasterSlot
+                                       : .tipPluginSlot))
+    }
+
+    private func grouped(_ items: [PluginDescriptor])
+        -> [(manufacturer: String, items: [PluginDescriptor])] {
+        Dictionary(grouping: items, by: \.manufacturerName)
+            .map { (manufacturer: $0.key, items: $0.value) }
+            .sorted { $0.manufacturer < $1.manufacturer }
+    }
+
+    private func slotControls(slot: PluginSlot,
+                              kind: PluginChainKind) -> some View {
+        VStack(spacing: 2) {
+            Text(slot.descriptor.name)
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(slot.bypassed
+                                 ? Theme.secondaryText : Theme.text)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .hoverTip(slot.descriptor.name + " · "
+                          + slot.descriptor.manufacturerName)
+            HStack(spacing: 6) {
+                Button {
+                    plugins.setBypassed(!slot.bypassed, slot: slot,
+                                        kind: kind)
+                } label: {
+                    Image(systemName: slot.bypassed
+                          ? "power.circle" : "power.circle.fill")
+                        .font(.caption)
+                        .foregroundStyle(slot.bypassed
+                                         ? Theme.secondaryText
+                                         : Theme.playGreen)
+                }
+                .buttonStyle(.plain)
+                .hoverTip(language.t(.pluginBypass))
+                Button {
+                    plugins.openPluginUI(slot: slot, kind: kind)
+                } label: {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.caption)
+                }
+                .buttonStyle(.plain)
+                .disabled(!slot.isLoaded)
+                .hoverTip(language.t(.pluginOpenUI))
+                Button(role: .destructive) {
+                    plugins.removeSlot(slot, kind: kind)
+                    if kind == .track {
+                        store.scheduleRestartIfPlaying()
+                    }
+                } label: {
+                    Image(systemName: "xmark.circle")
+                        .font(.caption)
+                }
+                .buttonStyle(.plain)
+                .hoverTip(language.t(.pluginRemove))
+            }
+        }
+    }
+}
+
 struct MixerPanel: View {
     @ObservedObject var store: DocumentStore
     /// Meters follow the coarse (~15 Hz) playback publish; observing
@@ -1102,8 +1318,9 @@ struct MixerPanel: View {
                     store.toggleSolo(trackIndex: index)
                 }
             }
+            MixerPluginSlot(store: store, trackIndex: index)
         }
-        .frame(width: 84)
+        .frame(width: 96)
         .padding(.horizontal, 6)
         .padding(.vertical, 7)
         .background(selected ? Theme.panelAlt : Theme.panel)
@@ -1142,9 +1359,9 @@ struct MixerPanel: View {
             Text("\(Int((store.accompanimentVolume * 100).rounded()))%")
                 .font(.caption2.monospacedDigit())
                 .foregroundStyle(Theme.secondaryText)
-            Spacer().frame(height: 18)
+            MixerPluginSlot(store: store, trackIndex: nil)
         }
-        .frame(width: 84)
+        .frame(width: 96)
         .padding(.horizontal, 6)
         .padding(.vertical, 7)
         .panelCard()

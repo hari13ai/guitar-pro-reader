@@ -47,6 +47,22 @@ enum AudioDeviceManager {
     }
 
     #if os(macOS)
+    /// System default output device id, so first refresh selects
+    /// what the user already hears instead of an arbitrary first
+    /// CoreAudio device (HDMI/aggregate can be silent).
+    static func defaultOutputDeviceID() -> String? {
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain)
+        var id = AudioDeviceID(0)
+        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        guard AudioObjectGetPropertyData(
+            AudioObjectID(kAudioObjectSystemObject), &address, 0,
+            nil, &size, &id) == noErr, id != 0 else { return nil }
+        return String(id)
+    }
+
     static func setDevice(_ deviceID: UInt32?, on node: AVAudioIONode) {
         guard let deviceID, let unit = node.audioUnit else { return }
         var id = AudioDeviceID(deviceID)
@@ -310,7 +326,8 @@ final class LiveAudioController: ObservableObject {
                 forKey: "liveOutputDeviceName")
             selectedOutputID = outputDevices.first {
                 $0.name == remembered
-            }?.id ?? outputDevices.first?.id ?? ""
+            }?.id ?? AudioDeviceManager.defaultOutputDeviceID()
+                ?? outputDevices.first?.id ?? ""
         }
         if inputChannel > selectableInputChannels {
             inputChannel = 0

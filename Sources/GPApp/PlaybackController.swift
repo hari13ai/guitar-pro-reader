@@ -453,7 +453,14 @@ final class PlaybackController: ObservableObject {
     /// macOS output device selection for the playback engine.
     func setOutputDevice(_ deviceID: UInt32?) {
         #if os(macOS)
+        let wasRunning = engine.isRunning
         AudioDeviceManager.setDevice(deviceID, on: engine.outputNode)
+        // Changing the output device can stop the engine; bring it
+        // back so playback sound continues on the new device.
+        if wasRunning, !engine.isRunning {
+            try? engine.start()
+            if isPlaying, !isPaused { player.play() }
+        }
         #endif
     }
 

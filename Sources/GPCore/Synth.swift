@@ -1021,6 +1021,7 @@ enum Voices {
         case .vibraphone: return 0.04
         case .pad: return 0.03
         case .synthLead: return 0.04
+        case .drums: return 0.06
         }
     }
 

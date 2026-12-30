@@ -135,14 +135,14 @@ struct LibraryView: View {
             .buttonStyle(.plain)
             .accessibilityLabel(language.t(entry.favorite
                                            ? .unfavorite : .favorite))
-            .help(language.t(entry.favorite
+            .hoverTip(language.t(entry.favorite
                              ? .tipUnfavorite : .tipFavorite))
             VStack(alignment: .leading, spacing: 2) {
                 Text(entry.title)
                     .font(.callout)
                     .lineLimit(1)
                     .truncationMode(.tail)
-                    .help(entry.title)
+                    .hoverTip(entry.title)
                 Text(rowSubtitle(entry))
                     .font(.caption2)
                     .foregroundStyle(Theme.secondaryText)

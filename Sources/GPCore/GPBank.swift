@@ -273,6 +273,7 @@ public enum GPBankLoader: Sendable {
         case .vibraphone: return ["Vibraphone-Tuned", "Celesta-Tuned"]
         case .pad: return ["OBStrings-Pad", "SolinaString-Pad"]
         case .synthLead: return ["Classic-Lead", "Fat-Lead"]
+        case .drums: return []
         }
     }
 
@@ -293,6 +294,7 @@ public enum GPBankLoader: Sendable {
         case .vibraphone: return "vibraphone"
         case .pad: return "padSynthesizer"
         case .synthLead: return "leadSynthesizer"
+        case .drums: return "drumKit"
         case .clean, .jazz, .crunch, .lead, .mute:
             return "electricGuitar"
         }

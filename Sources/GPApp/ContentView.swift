@@ -77,7 +77,7 @@ private struct PlayTransportButton: View {
         .disabled(!store.canPlayOrExport)
         .accessibilityLabel(language.t(playback.isPlaying
                                        ? .pause : .play))
-        .help(language.t(playback.isPlaying ? .tipPause : .tipPlay))
+        .hoverTip(language.t(playback.isPlaying ? .tipPause : .tipPlay))
     }
 }
 
@@ -597,7 +597,7 @@ struct ContentView: View {
         .disabled(disabled)
         .accessibilityLabel(label)
         // Hover tooltip explaining the function (icon-only button).
-        .help(help ?? label)
+        .hoverTip(help ?? label)
     }
 
     @ViewBuilder
@@ -619,7 +619,7 @@ struct ContentView: View {
         .menuStyle(.borderlessButton)
         .disabled(!store.canPlayOrExport || isExporting)
         .accessibilityLabel(language.t(.exportMenu))
-        .help(language.t(.tipExport))
+        .hoverTip(language.t(.tipExport))
         #else
         Menu {
             Button(language.t(.saveGp)) { export(.gp) }
@@ -636,7 +636,7 @@ struct ContentView: View {
         }
         .disabled(!store.canPlayOrExport || isExporting)
         .accessibilityLabel(language.t(.exportMenu))
-        .help(language.t(.tipExport))
+        .hoverTip(language.t(.tipExport))
         #endif
     }
 
@@ -826,7 +826,7 @@ struct ContentView: View {
                                     Text(section.name)
                                         .lineLimit(1)
                                         .truncationMode(.tail)
-                                        .help(section.name)
+                                        .hoverTip(section.name)
                                     Spacer()
                                     Text("\(section.measureIndex + 1)")
                                         .font(.caption.monospacedDigit())
@@ -891,7 +891,7 @@ struct ContentView: View {
             Text(value)
                 .lineLimit(1)
                 .truncationMode(.tail)
-                .help(value)
+                .hoverTip(value)
         }
         .font(.caption)
     }
@@ -1045,7 +1045,7 @@ struct ContentView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(language.t(.collapse))
-                .help(language.t(.tipCloseInspector))
+                .hoverTip(language.t(.tipCloseInspector))
             }
             .padding(.horizontal, Theme.stripPaddingH)
             .padding(.vertical, 7)
@@ -1222,7 +1222,7 @@ struct ContentView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(label)
-                .help(tip)
+                .hoverTip(tip)
             }
             Spacer()
             chromeButton(systemName: bottomPanelOpen

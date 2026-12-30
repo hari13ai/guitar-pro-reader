@@ -64,7 +64,7 @@ struct FingerboardView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(language.t(.fingeringArea))
-                    .help(language.t(store.fretboardCollapsed
+                    .hoverTip(language.t(store.fretboardCollapsed
                                      ? .tipExpandFingering
                                      : .tipCollapseFingering))
                     Text(language.t(.fingeringArea))
@@ -116,7 +116,7 @@ struct FingerboardView: View {
                     .buttonStyle(.plain)
                     .font(.caption)
                     .foregroundColor(Theme.secondaryText)
-                    .help(language.t(store.fretboardCollapsed
+                    .hoverTip(language.t(store.fretboardCollapsed
                                      ? .tipExpandFingering
                                      : .tipCollapseFingering))
                 }
@@ -163,7 +163,7 @@ struct FingerboardView: View {
             .background(active ? Theme.selectionBlue : Color.clear)
             .foregroundColor(active ? .white : Theme.secondaryText)
             .cornerRadius(Theme.controlRadius)
-            .help(language.t(tip))
+            .hoverTip(language.t(tip))
     }
 
     private var currentChordName: String {

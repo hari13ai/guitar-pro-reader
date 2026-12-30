@@ -52,7 +52,7 @@ public enum PitchName: Sendable {
 public enum ToneKind: String, Codable, CaseIterable, Sendable {
     case acoustic, clean, jazz, nylon, crunch, lead, bass, piano, epiano
     case mute, voice, choir, strings, flute, brass, sax, organ
-    case vibraphone, pad, synthLead
+    case vibraphone, pad, synthLead, drums
 
     /// Every kind has bundled samples (Resources/Samples/mapping.json,
     /// 951 FLAC; drums are keyed separately by GM pitch, not a kind).
@@ -161,6 +161,9 @@ public struct ToneSettings: Codable, Equatable, Sendable {
         ToneSettings(kind: .synthLead, gain: 0.78, brightness: 0.6,
                      decay: 1.0, drive: 0.05, reverb: 0.07,
                      delayMix: 0.1, delayTime: 0.3),
+        ToneSettings(kind: .drums, gain: 1.0, brightness: 0.6,
+                     decay: 1.0, drive: 0, reverb: 0.03,
+                     delayMix: 0, delayTime: 0.28),
     ]
 
     public static func preset(kind: ToneKind) -> ToneSettings {
@@ -181,7 +184,7 @@ public struct ToneSettings: Codable, Equatable, Sendable {
     /// name wins over a conflicting program.
     ///
     /// Resolution order:
-    /// 1. Percussion flag -> drums (clean preset placeholder).
+    /// 1. Percussion flag -> drums preset.
     /// 2. Explicit non-guitar family in the name (voice/choir/organ/
     ///    strings/sax/flute/brass/piano/epiano/pad/vibraphone/bass)
     ///    wins over the program, even next to a guitar word
@@ -204,7 +207,7 @@ public struct ToneSettings: Codable, Equatable, Sendable {
     /// track whose midiProgram is a later program change, so playback
     /// can follow instrument changes by position.
     static func identifyKind(for track: Track) -> ToneKind {
-        if track.isPercussion { return .clean }
+        if track.isPercussion { return .drums }
         let name = NameFamily(trackName: track.name)
         let prog = track.midiProgram
 
@@ -279,7 +282,7 @@ public struct ToneSettings: Codable, Equatable, Sendable {
         if program == track.midiProgram {
             return identifyKind(for: track)
         }
-        if track.isPercussion { return .clean }
+        if track.isPercussion { return .drums }
         let name = NameFamily(trackName: track.name)
         if name.isLeadRole, (29...31).contains(program) { return .lead }
         if name.isRhythmRole, (30...31).contains(program) {
@@ -709,6 +712,7 @@ public enum Mixer: Sendable {
         case .synthLead: return 0.6
         case .voice, .choir, .strings, .organ: return 0.25
         case .pad: return 0.2
+        case .drums: return 3
         }
     }
 

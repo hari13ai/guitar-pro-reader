@@ -110,7 +110,7 @@ struct TabCanvasView: View {
                            height: max(1, layout.contentHeight))
                     .background(Theme.background)
                     .contentShape(Rectangle())
-                    .help(language.t(.tipScoreCanvas))
+                    .hoverTip(language.t(.tipScoreCanvas))
                     // Single tap: select beat + preview, fired
                     // immediately (audit B12: one tap handler).
                     .onTapGesture { location in

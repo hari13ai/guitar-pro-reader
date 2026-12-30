@@ -63,7 +63,8 @@ enum LKey: String, CaseIterable {
     case kindAcoustic, kindClean, kindJazz, kindNylon, kindCrunch
     case kindLead, kindBass, kindPiano, kindEpiano, kindMute, kindVoice, kindChoir
     case kindStrings, kindFlute, kindBrass, kindSax, kindOrgan
-    case kindVibraphone, kindPad, kindSynthLead
+    case kindVibraphone, kindPad, kindSynthLead, kindDrums
+    case pluginSlot, tipPluginSlot, tipPluginMasterSlot
     case settingsTitle, language, languageSystem, languageChinese
     case languageEnglish, languageNote, appearance, appearanceDark
     case webFallback, webFallbackHint, openWebFallback, close
@@ -453,6 +454,10 @@ final class LanguageStore: ObservableObject {
         .kindVibraphone: ("颤音琴", "Vibraphone"),
         .kindPad: ("合成铺底", "Synth pad"),
         .kindSynthLead: ("合成主音", "Synth lead"),
+        .kindDrums: ("鼓组", "Drum kit"),
+        .pluginSlot: ("插件", "Plugin"),
+        .tipPluginSlot: ("给这一轨加载 AU 乐器插件作音源，可旁通或打开插件界面", "Load an AU instrument plugin as this track's sound source; bypass or open its UI"),
+        .tipPluginMasterSlot: ("给主输出加载 AU 效果插件，可旁通或打开插件界面", "Load an AU effect plugin on the master output; bypass or open its UI"),
         .settingsTitle: ("设置", "Settings"),
         .language: ("界面语言", "Interface Language"),
         .languageSystem: ("跟随系统", "Follow System"),
@@ -743,6 +748,7 @@ extension ToneKind {
         case .vibraphone: return .kindVibraphone
         case .pad: return .kindPad
         case .synthLead: return .kindSynthLead
+        case .drums: return .kindDrums
         }
     }
 }
