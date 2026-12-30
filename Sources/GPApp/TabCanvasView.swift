@@ -1967,9 +1967,9 @@ enum Theme {
     static let secondaryText = Color(red: 0.60, green: 0.60, blue: 0.60)
     // The only two accents
     static let playGreen = Color(red: 0.20, green: 0.78, blue: 0.35)
-    static let selectionBlue = Color(red: 0.25, green: 0.52, blue: 0.88)
+    static let selectionBlue = Color(red: 1.0, green: 0.55, blue: 0.10)  // orange accent on gray
     static let accent = selectionBlue
-    static let selection = Color(red: 0.38, green: 0.65, blue: 1.0)
+    static let selection = Color(red: 1.0, green: 0.62, blue: 0.20)
     // LCD display
     static let lcdBackground = Color(red: 0.055, green: 0.065, blue: 0.055)
     static let lcdText = Color(red: 0.84, green: 0.90, blue: 0.82)

@@ -8,7 +8,7 @@ checks={
  "create/rename/delete/move":all(k in store for k in ["createFolder","renameFolder","deleteFolder","moveEntry"]),
  "delete unfiles":"entries[index].folderID = nil" in store,
  "merge preserves folder":"entries[index].folderID = folderID" in store,
- "inspector tabs":"inspectorTab" in cv and "LibraryPanelView(store: store)" in cv,
+ "stacked sections":"inspectorTab" not in cv and "LibraryPanelView(store: store)" in cv and "PluginPanelSection(store: store)" in cv,
  "drag drop import":"onDrop(of: [.fileURL]" in view and "importToLibrary" in view,
  "click open restore":"onTapGesture { store.openLibraryEntry(entry) }" in view,
  "search+filter":"filtered(search: search, filter: filter)" in view,

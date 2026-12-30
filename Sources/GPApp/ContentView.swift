@@ -269,7 +269,6 @@ struct ContentView: View {
     @State private var showTrackList = true
     @State private var showTuner = false
     @State private var showInspector = true
-    @State private var inspectorTab = 0  // 0 plugins, 1 library
     @State private var showInspectorSheet = false
     @State private var bottomTab: BottomTab = .mixer
     @State private var bottomPanelOpen = false
@@ -1371,14 +1370,6 @@ struct ContentView: View {
             .padding(.horizontal, 12)
             .frame(height: LayoutGrid.control)
             .background(Theme.controlBar)
-            Picker("", selection: $inspectorTab) {
-                Text(language.t(.pluginTab)).tag(0)
-                Text(language.t(.library)).tag(1)
-            }
-            .pickerStyle(.segmented).labelsHidden()
-            .padding(.horizontal, 12).padding(.vertical, 6)
-            .background(Theme.controlBar)
-            .hoverTip(language.t(.tipLibraryTab))
             hairline
             // Selected-track summary + plugin sections:
             // single track channel (Instrument + Insert FX,
@@ -1388,17 +1379,17 @@ struct ContentView: View {
             // stay in the bottom panel's Tone (Source) tab.
             ScrollView {
                 VStack(alignment: .leading, spacing: LayoutGrid.gap) {
-                    if inspectorTab == 1 {
-                        LibraryPanelView(store: store)
-                    } else {
-                        inspectorSummary
-                            .panelCard()
-                        PluginPanelSection(store: store)
-                        Text(language.t(.toneInBottomHint))
-                            .font(.caption2)
-                            .foregroundStyle(Theme.secondaryText)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
+                    // Plugins above, library below, one scroll.
+                    inspectorSummary
+                        .panelCard()
+                    sectionHeader(language.t(.pluginTab))
+                    PluginPanelSection(store: store)
+                    Text(language.t(.toneInBottomHint))
+                        .font(.caption2)
+                        .foregroundStyle(Theme.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                    sectionHeader(language.t(.library))
+                    LibraryPanelView(store: store)
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, LayoutGrid.gap)
