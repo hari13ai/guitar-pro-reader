@@ -1,6 +1,8 @@
 # Cloud macOS build for InstPro (internal target: GuitarProReader).
 # Runs on GitHub's macOS runner so no local Mac/Xcode is needed.
-# Produces an ad-hoc signed InstPro.app (zip) as a build artifact.
+# Produces an ad-hoc signed InstPro.app inside InstPro.dmg (drag to
+# Applications to replace the old version; avoids Finder renaming a
+# duplicate unzip to 'InstPro 2', which breaks the signature seal).
 # First launch on the user's Mac: right-click the app -> Open
 # (ad-hoc signing, no Apple Developer account involved).
 name: Build macOS app
@@ -72,25 +74,33 @@ jobs:
           grep -q "disable-library-validation" /tmp/ent.plist
           echo "signature structure OK"
 
-      - name: Package .app as zip
+      - name: Package .app as DMG installer
         run: |
           APP="build/DerivedData/Build/Products/Release/InstPro.app"
-          mkdir -p dist
-          ditto -c -k --keepParent "$APP" dist/InstPro-mac.zip
+          mkdir -p dist dmg-staging
+          cp -R "$APP" dmg-staging/
+          ln -s /Applications dmg-staging/Applications
+          hdiutil create -volname InstPro -srcfolder dmg-staging \
+            -ov -format UDZO dist/InstPro.dmg
           ls -lh dist/
-          # Fresh-unzip the shipped zip and re-verify the seal, exactly
-          # what the user's Mac will see after download.
-          mkdir -p /tmp/unzip-check
-          ditto -x -k dist/InstPro-mac.zip /tmp/unzip-check
-          codesign --verify --deep --strict --verbose=2 /tmp/unzip-check/InstPro.app
-          echo "unzipped app signature OK"
+          # Mount-verify exactly what the user's Mac will see: the app
+          # inside must keep a valid seal, and the Applications link
+          # must be present for drag-install/replace.
+          hdiutil verify dist/InstPro.dmg
+          MNT=$(hdiutil attach dist/InstPro.dmg -nobrowse -readonly | awk -F'\t' '/\/Volumes\//{print $NF}' | tail -1)
+          echo "mounted at: $MNT"
+          test -d "$MNT/InstPro.app"
+          test -L "$MNT/Applications"
+          codesign --verify --deep --strict --verbose=2 "$MNT/InstPro.app"
+          hdiutil detach "$MNT"
+          echo "dmg mount + signature OK"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: InstPro-mac
-          path: dist/InstPro-mac.zip
-          # Zip is already compressed; store as-is.
+          path: dist/InstPro.dmg
+          # DMG is already compressed; store as-is.
           compression-level: 0
           # Private-repo artifact storage is limited (500 MB shared);
           # the zip is ~135 MB, so keep only a week of builds.
