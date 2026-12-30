@@ -466,7 +466,7 @@ header{grid-template-columns:minmax(430px,1.3fr) auto minmax(410px,1fr)} .ctrlLe
 /* 英文标签更长：窄于 1560 时五线谱/节拍器收为图标（title 保留），保证 1440 不溢出 */
 @media (max-width:1560px){
   html[lang="en"] #topShell .staffToggle{font-size:0;gap:4px}
-  html[lang="en"] #topShell .staffToggle::after{content:"𝄞";font-size:16px;line-height:1}
+  html[lang="en"] #topShell .staffToggle::after{content:"G";font-size:16px;line-height:1}
   html[lang="en"] #topShell #metronomeBtn{font-size:0;min-width:36px}
   html[lang="en"] #topShell #metronomeBtn::before{content:"♩";font-size:15px}
   html[lang="en"] #topShell .viewGroup button{padding:0 7px}
@@ -556,6 +556,29 @@ body[data-theme="slate"]{--bg:#1b2027;--panel:#262d36;--panel3:#20262f;
 .shortcutTable td{padding:3px 4px;border-bottom:1px solid rgba(255,255,255,.05);
   color:var(--dim)}
 .shortcutTable td:first-child{white-space:nowrap;width:44%}
+
+/* ===== UI 修复A：统一栅格 / 实色 tooltip / 插件链右移检查器 ===== */
+:root{--grid-gap:8px;--card-min:320px}
+.settingsGrid,.editCols,.tabCols{display:grid;
+  grid-template-columns:repeat(auto-fill,minmax(var(--card-min),1fr));
+  gap:var(--grid-gap);align-items:stretch}
+.settingsCard,.editCard{height:100%;box-sizing:border-box}
+.tabCol,.tabCol.wide{min-width:0;max-width:none}
+.grid2,.editGrid2,.editGrid3,.toneGrid{gap:var(--grid-gap)}
+.techGrid,.editBtns,#tab-edit .techGrid .techBtns{gap:4px}
+.techGrid button,.editBtns button{min-height:28px;height:100%}
+#gprTip{position:fixed;z-index:999;max-width:260px;pointer-events:none;
+  background:#111111;color:#f0f0f0;border:1px solid rgba(255,255,255,.32);
+  border-radius:6px;box-shadow:0 10px 28px rgba(0,0,0,.65);
+  padding:7px 10px;font-size:12.5px;line-height:1.45;display:none}
+#topTrackSelect{width:132px;max-width:132px}
+.inspPlugin{margin-top:12px;border-top:1px solid var(--line);padding-top:10px;
+  display:flex;flex-direction:column;gap:8px}
+.inspPlugin .slotRow{display:grid;grid-template-columns:1fr auto auto auto;
+  gap:6px;align-items:center}
+.inspPlugin select{width:100%;height:32px;min-height:32px}
+.inspPlugin .slotRow button{min-height:32px;padding:0 8px}
+.inspPlugin .mixLatency{text-align:left;font-size:11px}
 </style>
 </head>
 <body>
@@ -660,6 +683,7 @@ body[data-theme="slate"]{--bg:#1b2027;--panel:#262d36;--panel3:#20262f;
     </div>
     <div class="tbGroup viewGroup" role="group" aria-label="视图开关">
       <span class="segGroup">
+        <select id="topTrackSelect" aria-label="选择当前音轨" title="选择当前音轨：谱面、指法、音色与右侧插件链都跟随选中轨"></select>
         <button id="trackToggleBtn" title="音轨列表" aria-pressed="true">音轨</button>
         <button id="mixerBtn" title="混音台">混音台</button>
       </span>
@@ -756,7 +780,17 @@ body[data-theme="slate"]{--bg:#1b2027;--panel:#262d36;--panel3:#20262f;
         <div class="field toneRow"><label for="t-volume">音轨音量</label><input type="range" id="t-volume" min="0" max="1" step="0.01"><output id="o-volume"></output></div>
           </div>
           <p class="helpText">音色按音轨保存于本次打开期间；播放中调整增益/混响/延迟立即生效，亮度/衰减/失真对之后触发的音符生效。</p>
-          <p class="helpText pluginNote">外部插件（AU/VST）无法在网页版中加载；如需使用 AU 插件，请使用 Mac 原生版。</p>
+          <div class="inspPlugin" aria-label="选中轨插件链">
+            <p class="sectionTitle">插件链 · <span id="inspPluginTrack">当前音轨</span></p>
+            <div class="slotRow">
+              <select id="inspPluginSelect" disabled title="AU 插件选择：网页版无法加载原生插件，请在 Mac 原生版右侧检查器里加载"><option>🧩 插件 · AU</option></select>
+              <button disabled title="旁通插件（网页版不可用）">旁通</button>
+              <button disabled title="打开插件界面（网页版不可用）">打开UI</button>
+              <button disabled title="移除插件（网页版不可用）">移除</button>
+            </div>
+            <div id="inspPluginLatency"></div>
+            <p class="helpText pluginNote">外部插件（AU/VST）无法在网页版中加载；如需使用 AU 插件，请使用 Mac 原生版（插件链在屏幕右侧检查器）。</p>
+          </div>
         </aside>
       </div>
     </div>
@@ -4296,7 +4330,8 @@ function renderPluck(sampleRate,pitch,opts){
   const velocity=Math.max(0.05,Math.min(1,(opts.velocity||95)/127));
   let amplitude=0.62*Math.pow(velocity,0.8);
   if(tech.includes("ghost")) amplitude*=0.32;
-  if(tech.includes("accent")) amplitude*=1.22;
+  if(tech.includes("heavyAccent")) amplitude*=1.14;
+  else if(tech.includes("accent")) amplitude*=1.09;
   if(tech.includes("hammerOn")||tech.includes("pullOff")) amplitude*=0.72;
   if(tech.includes("dead")){
     const frames=Math.floor(0.11*sampleRate), out=new Float32Array(frames);
@@ -5027,7 +5062,21 @@ function triggerSampled(pitch,note,tone,beatSeconds,destination,when,gainScale,i
   let amp=(isPercussion?0.95:0.9)*Math.pow(velocity,0.75)*(gainScale||1)
     *Math.pow(10,sampleGainDb/20);
   if(tech.includes("ghost")) amp*=0.35;
-  if(tech.includes("accent")) amp*=1.18;
+  if(tech.includes("heavyAccent")) amp*=1.12;
+  else if(tech.includes("accent")) amp*=1.08;
+  /* 峰值上限：采样按 RMS 归一，顶层力度峰值因数远高
+     (jazz74 顶层 1ms 内峰值0.80 vs 中层0.45)，重音 mf
+     吉他会像节拍器咔哒(Shine On m33)；与原生版同上限 */
+  if(!isPercussion){
+    if(buffer._gprPeak===undefined){ let pk=0;
+      for(let ch=0;ch<buffer.numberOfChannels;ch++){
+        const d=buffer.getChannelData(ch);
+        for(let i=0;i<d.length;i++){ const v=Math.abs(d[i]);
+          if(v>pk) pk=v; } }
+      buffer._gprPeak=pk; }
+    if(buffer._gprPeak>0&&amp*buffer._gprPeak>0.55)
+      amp=0.55/buffer._gprPeak;
+  }
   if(tech.includes("hammerOn")||tech.includes("pullOff")) amp*=0.74;
   const gain=ctx.createGain();
   let dur=buffer.duration/source.playbackRate.value;
@@ -5046,7 +5095,10 @@ function triggerSampled(pitch,note,tone,beatSeconds,destination,when,gainScale,i
     gain.gain.setValueAtTime(0.0008,when);
     gain.gain.exponentialRampToValueAtTime(Math.max(amp,0.001),
       when+Math.min(0.35,dur*0.4));
-  }else gain.gain.setValueAtTime(amp,when);
+  }else if(isPercussion) gain.gain.setValueAtTime(amp,when);
+  else{ /* 3ms 起音淡入，去采样首毫秒咔哒峰 */
+    gain.gain.setValueAtTime(amp*0.15,when);
+    gain.gain.linearRampToValueAtTime(amp,when+0.003); }
   gain.gain.setValueAtTime(amp,Math.max(when,when+dur-rel));
   gain.gain.exponentialRampToValueAtTime(0.0008,when+dur);
   const lp=ctx.createBiquadFilter(); lp.type="lowpass"; lp.Q.value=0.4;
@@ -6431,6 +6483,11 @@ const TRACK_COLORS=["#5b8dd9","#6aa84f","#c27d3a","#9b7ec8","#c25e5e",
   "#4fa3a5","#b8a24a","#7a8a99"];
 const trackColor=i=>TRACK_COLORS[i%TRACK_COLORS.length];
 function renderTrackList(){
+  const _ts=document.getElementById("topTrackSelect");
+  if(_ts&&state.score){_ts.innerHTML="";
+    state.score.tracks.forEach((t,i)=>{const o=document.createElement("option");
+      o.value=i;o.textContent=t.name||(i+1);_ts.appendChild(o);});
+    _ts.value=state.currentTrack;}
   els.trackList.innerHTML="";
   state.score.tracks.forEach((track,index)=>{
     const row=document.createElement("div");
@@ -8237,7 +8294,7 @@ function proDrawStaff(ctx,system,layout,track){
     ctx.moveTo(left-8,y); ctx.lineTo(system.endX,y); }
   ctx.stroke();
   ctx.fillStyle="#a8a8a8"; ctx.font="20px Georgia,serif"; ctx.textAlign="left";
-  ctx.fillText("𝄞",left-6,top+4*lineGap);
+  ctx.fillText("G",left-6,top+4*lineGap);
   const stepOf=p=>{ const names=[0,0,1,1,2,3,3,4,4,5,5,6];
     return Math.floor(p/12)*7+names[((p%12)+12)%12]; };
   const e4Step=stepOf(64); // 高音谱表底线 E4
@@ -8422,11 +8479,10 @@ function proBuildMixer(){
     strip.className="mixStrip"+(i===state.currentTrack?" current":"");
     strip.innerHTML='<div class="mixColor"></div><b class="mixName"></b>'+
       '<select class="mixPreset" aria-label="预设" title="当前音轨预设"></select>'+
-      '<div class="mixPlugin" title="AU 插件插槽：网页版无法加载原生插件，请在 Mac 原生版混音台里加载">🧩 插件 · AU</div>'+
       '<label class="mixPan">声像<input type="range" min="-1" max="1" step="0.01" aria-label="声像" title="声像"></label>'+
       '<div class="mixFaderWrap"><div class="mixMeter"><i id="mixLevel'+i+'"></i></div>'+
       '<input class="mixFader" type="range" min="0" max="1.2" step="0.01" aria-label="音量" title="音量"></div>'+
-      '<span class="mixVolVal"></span>'+latencyHtml(false)+
+      '<span class="mixVolVal"></span>'+
       '<div class="mixMS"><button title="静音">M</button><button title="独奏">S</button></div>';
     strip.querySelector(".mixColor").style.background=trackColor(i);
     const title=strip.querySelector(".mixName");
@@ -8491,11 +8547,10 @@ function proBuildMixer(){
   master.innerHTML='<div class="mixColor" style="background:#888"></div>'+
     '<b class="mixName" title="主输出">主输出</b>'+
     '<select class="mixPreset" disabled aria-label="主输出" title="主输出总线"><option>主输出</option></select>'+
-    '<div class="mixPlugin" title="主输出 AU 效果插件插槽：网页版无法加载原生插件，请在 Mac 原生版混音台里加载">🧩 插件 · AU</div>'+
     '<label class="mixPan">声像<input type="range" min="-1" max="1" step="0.01" value="0" disabled aria-label="声像" title="主输出无声像"></label>'+
     '<div class="mixFaderWrap"><div class="mixMeter"><i id="mixLevelMaster"></i></div>'+
     '<input class="mixFader" type="range" min="0" max="1.2" step="0.01" aria-label="主输出音量" title="主输出音量"></div>'+
-    '<span class="mixVolVal"></span>'+latencyHtml(true)+
+    '<span class="mixVolVal"></span>'+
     '<div class="mixMS"><button title="主输出静音">M</button><button title="主输出无独奏" disabled>S</button></div>';
   const mVol=master.querySelector(".mixFader");
   const mVal=master.querySelector(".mixVolVal");
@@ -8511,6 +8566,11 @@ function proBuildMixer(){
   mMute.onclick=()=>{ state.masterMuted=!state.masterMuted; syncMasterMute(); applyMaster(); };
   syncMasterMute(); applyMaster();
   (masterHost||panel).appendChild(master);
+  const inspLat=document.getElementById("inspPluginLatency");
+  if(inspLat) inspLat.innerHTML=latencyHtml(false);
+  const inspTrack=document.getElementById("inspPluginTrack");
+  const cur=state.score.tracks[state.currentTrack];
+  if(inspTrack&&cur) inspTrack.textContent=cur.name||(state.currentTrack+1);
 }
 const PRO_CHORD_SHAPES={C:[0,1,0,2,3,-1],G:[3,0,0,0,2,3],D:[2,3,2,0,-1,-1],
   A:[0,2,2,2,0,-1],E:[0,0,1,2,2,0],F:[1,1,2,3,3,1],Am:[0,1,2,2,0,-1],
@@ -11644,6 +11704,60 @@ initSettings();
 initTonePanel();
 initEditPanel();
 loadScore(GPCore.demoScore(),"");
+</script>
+
+<script>
+/* UI修复A: 实色自定义 tooltip（替代原生 title，防透字）+ 顶栏轨道选择 */
+(function(){
+  const tip=document.createElement("div"); tip.id="gprTip";
+  tip.setAttribute("role","tooltip"); document.body.appendChild(tip);
+  let cur=null,timer=null;
+  function hide(){ if(cur&&cur.dataset.gprTitle!=null){
+      cur.setAttribute("title",cur.dataset.gprTitle);
+      delete cur.dataset.gprTitle; }
+    cur=null; tip.style.display="none"; clearTimeout(timer); }
+  function show(el){
+    const text=el.getAttribute("title"); if(!text) return;
+    hide(); cur=el; el.dataset.gprTitle=text; el.removeAttribute("title");
+    timer=setTimeout(()=>{
+      tip.textContent=text; tip.style.display="block";
+      const r=el.getBoundingClientRect();
+      const x=Math.min(Math.max(8,r.left),innerWidth-tip.offsetWidth-8);
+      let y=r.bottom+8;
+      if(y+tip.offsetHeight>innerHeight-8) y=r.top-tip.offsetHeight-8;
+      tip.style.left=x+"px"; tip.style.top=Math.max(8,y)+"px";
+    },300);
+  }
+  document.addEventListener("mouseover",e=>{
+    const el=e.target.closest&&e.target.closest("[title]");
+    if(el&&el!==cur) show(el); else if(!el&&cur&&!cur.contains(e.target)) hide();
+  },true);
+  document.addEventListener("mouseout",e=>{
+    if(cur&&!cur.contains(e.relatedTarget)) hide();
+  },true);
+  document.addEventListener("focusin",e=>{
+    const el=e.target.closest&&e.target.closest("[title]");
+    if(el) show(el);
+  },true);
+  document.addEventListener("focusout",hide,true);
+  addEventListener("scroll",hide,true);
+  const sel=document.getElementById("topTrackSelect");
+  if(sel) sel.addEventListener("change",()=>{
+    const i=parseInt(sel.value,10);
+    if(!state.score||!state.score.tracks[i]) return;
+    state.currentTrack=i;
+    state.selection.measure=Math.min(state.selection.measure,
+      state.score.tracks[i].measures.length-1);
+    state.selection.beat=0;
+    if(typeof computeLayout==="function") computeLayout();
+    renderTrackList();
+    if(typeof syncTonePanel==="function") syncTonePanel();
+    if(typeof syncEditPanel==="function") syncEditPanel();
+    if(typeof draw==="function") draw();
+    if(typeof proBuildMixer==="function") proBuildMixer();
+  });
+  if(typeof renderTrackList==="function") renderTrackList();
+})();
 </script>
 </body>
 </html>

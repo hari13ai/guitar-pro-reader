@@ -97,11 +97,16 @@ for token in ["monitorPDCNode", "AVAudioUnitDelay()",
 check("renderCompensation" in store and "instrumentCompensations" in store,
       "DocumentStore does not forward PDC compensation")
 
-# --- 4. Mixer strip display + toggle + hover ---
-for token in ["latencyLine", "channelLatency(trackIndex: trackIndex)",
-              "channelCompensation(trackIndex: trackIndex)",
+# --- 4. Right-inspector plugin chain display + toggle + hover ---
+# (Plugin chain moved out of the mixer strips into the inspector;
+# strips keep only fader/pan/M/S/preset.)
+for token in ["pdcLine", "pluginLatency(for: slot)",
+              "channelLatency(",
+              "channelCompensation(",
               "$plugins.pdcEnabled", "tipPluginLatency", "tipPluginPDC"]:
     check(token in panels, f"Panels missing: {token}")
+check("MixerPluginSlot" not in panels,
+      "mixer strips still carry a plugin slot")
 for key in ["pluginLatency", "pluginCompensation",
             "tipPluginLatency", "tipPluginPDC"]:
     check(loc.count(f".{key}:") == 1, f"Localization entry missing: {key}")

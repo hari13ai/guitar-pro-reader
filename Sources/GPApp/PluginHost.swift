@@ -1,8 +1,15 @@
 import Foundation
 import AVFoundation
 import AudioToolbox
+// CoreAudioKit supplies AUAudioUnit.requestViewController and
+// AUGenericViewController; without it the former does not exist
+// for the compiler (which once led to the macOS plugin-UI route
+// being deleted instead of fixed).
+import CoreAudioKit
 #if os(macOS)
 import AppKit
+import AudioUnit  // AUCocoaUIBase (AUv2 Cocoa UI factory protocol)
+import ObjectiveC  // associated-object retention of UI factories
 #else
 import UIKit
 #endif
@@ -11,8 +18,9 @@ import UIKit
 //
 // Hosts system Audio Units (the only plugin format supported; VST3
 // would need Steinberg's SDK and a separate hosting stack):
-// - scan: AVAudioUnitComponentManager for instruments (aumu) and
-//   effects (aufx + music effects aumf)
+// - scan: AudioComponentFindNext registry enumeration merged
+//   with AVAudioUnitComponentManager, for instruments (aumu)
+//   and effects (aufx + music effects aumf), unfiltered
 // - master effect chain in the playback engine, monitor effect
 //   chain in the live-input engine, and per-track AU instruments
 //   driven by a MIDI scheduler synced to the transport clock
@@ -96,6 +104,8 @@ final class PluginHost: ObservableObject {
     @Published private(set) var availableEffects: [PluginDescriptor] = []
     @Published private(set) var availableInstruments: [PluginDescriptor] = []
     @Published private(set) var hasScanned = false
+    private var scanInFlight = false
+    private var lastScanDate: Date?
     @Published private(set) var masterSlots: [PluginSlot] = []
     @Published private(set) var monitorSlots: [PluginSlot] = []
     @Published private(set) var trackSlots: [PluginSlot] = []
@@ -177,46 +187,173 @@ final class PluginHost: ObservableObject {
 
     // MARK: Scanning
 
-    /// Scans the system for Audio Units. First scan can take a
-    /// while (the system validates components), so it runs off the
-    /// main actor and only when the plugin UI is first shown.
+    /// Scans the system for Audio Units: every instrument (aumu),
+    /// effect (aufx) and music effect (aumf), system units
+    /// included, with subtype/manufacturer as wildcards and no
+    /// componentFlags filtering (a flagsMask would hide every
+    /// non-sandbox-safe AUv2). Two sources are merged and deduped
+    /// by component identity:
+    /// - AudioComponentFindNext, the low-level registry every
+    ///   host (Logic, JUCE, Element) enumerates; it lists AUv2
+    ///   .component bundles that AVAudioUnitComponentManager can
+    ///   omit for a sandboxed process.
+    /// - AVAudioUnitComponentManager, which additionally surfaces
+    ///   AUv3 app extensions and carries cleaner display names.
+    /// Rescans are allowed (throttled): latching "scanned" before
+    /// the first, possibly partial, result landed — e.g. while
+    /// the system was still validating components — used to pin
+    /// a short list for the whole session.
     func scanIfNeeded() {
-        guard !hasScanned else { return }
-        hasScanned = true
+        guard !scanInFlight else { return }
+        if hasScanned, let last = lastScanDate,
+           Date().timeIntervalSince(last) < 30,
+           !availableEffects.isEmpty
+            || !availableInstruments.isEmpty {
+            return
+        }
+        scanInFlight = true
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let manager = AVAudioUnitComponentManager.shared()
-            func descriptors(type: OSType, instrument: Bool)
-                -> [PluginDescriptor] {
-                let description = AudioComponentDescription(
-                    componentType: type, componentSubType: 0,
-                    componentManufacturer: 0,
-                    componentFlags: 0, componentFlagsMask: 0)
-                return manager.components(matching: description).map {
-                    PluginDescriptor(
-                        type: $0.audioComponentDescription.componentType,
-                        subtype: $0.audioComponentDescription.componentSubType,
-                        manufacturer: $0.audioComponentDescription
-                            .componentManufacturer,
-                        name: $0.name,
-                        manufacturerName: $0.manufacturerName,
-                        isInstrument: instrument)
+            let scanned = Self.scanComponents()
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.scanInFlight = false
+                self.hasScanned = true
+                self.lastScanDate = Date()
+                if scanned.instruments != self.availableInstruments {
+                    self.availableInstruments = scanned.instruments
+                }
+                if scanned.effects != self.availableEffects {
+                    self.availableEffects = scanned.effects
                 }
             }
-            let instruments = descriptors(
-                type: kAudioUnitType_MusicDevice, instrument: true)
-            let effects = descriptors(
-                type: kAudioUnitType_Effect, instrument: false)
-                + descriptors(type: kAudioUnitType_MusicEffect,
-                              instrument: false)
-            let sort: (PluginDescriptor, PluginDescriptor) -> Bool = {
-                ($0.manufacturerName + $0.name)
-                    < ($1.manufacturerName + $1.name)
-            }
-            Task { @MainActor [weak self] in
-                self?.availableInstruments = instruments.sorted(by: sort)
-                self?.availableEffects = effects.sorted(by: sort)
+        }
+    }
+
+    private nonisolated static func scanComponents()
+        -> (instruments: [PluginDescriptor],
+            effects: [PluginDescriptor]) {
+        let types: [(OSType, Bool)] = [
+            (kAudioUnitType_MusicDevice, true),   // aumu
+            (kAudioUnitType_Effect, false),       // aufx
+            (kAudioUnitType_MusicEffect, false),  // aumf
+        ]
+        var byID: [String: PluginDescriptor] = [:]
+        // Registry first, component manager second so its names
+        // win on duplicates; a duplicate only replaces an entry
+        // when it carries at least as much display information.
+        for (type, instrument) in types {
+            for descriptor in registryDescriptors(
+                type: type, instrument: instrument) {
+                byID[descriptor.id] = descriptor
             }
         }
+        let manager = AVAudioUnitComponentManager.shared()
+        for (type, instrument) in types {
+            let description = AudioComponentDescription(
+                componentType: type, componentSubType: 0,
+                componentManufacturer: 0,
+                componentFlags: 0, componentFlagsMask: 0)
+            for component in manager.components(matching: description) {
+                let desc = component.audioComponentDescription
+                var descriptor = PluginDescriptor(
+                    type: desc.componentType,
+                    subtype: desc.componentSubType,
+                    manufacturer: desc.componentManufacturer,
+                    name: component.name,
+                    manufacturerName: component.manufacturerName,
+                    isInstrument: instrument)
+                descriptor = normalized(descriptor)
+                if let existing = byID[descriptor.id],
+                   descriptor.manufacturerName.isEmpty,
+                   !existing.manufacturerName.isEmpty {
+                    continue
+                }
+                byID[descriptor.id] = descriptor
+            }
+        }
+        let sort: (PluginDescriptor, PluginDescriptor) -> Bool = {
+            ($0.manufacturerName + "\u{1}" + $0.name)
+                .localizedCaseInsensitiveCompare(
+                    $1.manufacturerName + "\u{1}" + $1.name)
+                == .orderedAscending
+        }
+        let all = byID.values.map(normalized)
+        return (all.filter(\.isInstrument).sorted(by: sort),
+                all.filter { !$0.isInstrument }.sorted(by: sort))
+    }
+
+    /// AudioComponentFindNext enumeration for one type, subtype
+    /// and manufacturer wildcarded (0), flags unfiltered.
+    private nonisolated static func registryDescriptors(
+        type: OSType, instrument: Bool) -> [PluginDescriptor] {
+        var query = AudioComponentDescription(
+            componentType: type, componentSubType: 0,
+            componentManufacturer: 0,
+            componentFlags: 0, componentFlagsMask: 0)
+        var result: [PluginDescriptor] = []
+        var component: AudioComponent? = nil
+        // Cap is a runaway guard only; real systems list hundreds.
+        for _ in 0..<10000 {
+            guard let next = AudioComponentFindNext(component, &query)
+            else { break }
+            component = next
+            var desc = AudioComponentDescription()
+            guard AudioComponentGetDescription(next, &desc) == noErr,
+                  desc.componentType == type else { continue }
+            var nameRef: Unmanaged<CFString>? = nil
+            var fullName = ""
+            if AudioComponentCopyName(next, &nameRef) == noErr,
+               let nameRef {
+                fullName = nameRef.takeRetainedValue() as String
+            }
+            // Registry names are "Manufacturer: Name".
+            var manufacturerName = ""
+            var name = fullName
+            if let colon = fullName.firstIndex(of: ":") {
+                manufacturerName = String(fullName[..<colon])
+                    .trimmingCharacters(in: .whitespaces)
+                name = String(fullName[fullName.index(after: colon)...])
+                    .trimmingCharacters(in: .whitespaces)
+            }
+            result.append(normalized(PluginDescriptor(
+                type: desc.componentType,
+                subtype: desc.componentSubType,
+                manufacturer: desc.componentManufacturer,
+                name: name, manufacturerName: manufacturerName,
+                isInstrument: instrument)))
+        }
+        return result
+    }
+
+    /// Guarantees a non-empty name and manufacturer: the picker
+    /// groups by manufacturer, so an empty one would bury the
+    /// plugin in an untitled submenu that looks like it is gone.
+    private nonisolated static func normalized(
+        _ descriptor: PluginDescriptor) -> PluginDescriptor {
+        var descriptor = descriptor
+        descriptor.name = descriptor.name
+            .trimmingCharacters(in: .whitespaces)
+        descriptor.manufacturerName = descriptor.manufacturerName
+            .trimmingCharacters(in: .whitespaces)
+        if descriptor.manufacturerName.isEmpty {
+            descriptor.manufacturerName =
+                fourCCString(descriptor.manufacturer)
+        }
+        if descriptor.name.isEmpty {
+            descriptor.name = fourCCString(descriptor.subtype)
+        }
+        return descriptor
+    }
+
+    private nonisolated static func fourCCString(
+        _ value: UInt32) -> String {
+        let bytes: [UInt8] = [
+            UInt8((value >> 24) & 0xff), UInt8((value >> 16) & 0xff),
+            UInt8((value >> 8) & 0xff), UInt8(value & 0xff),
+        ]
+        let text = String(bytes: bytes, encoding: .macOSRoman)?
+            .trimmingCharacters(in: .whitespaces) ?? ""
+        return text.isEmpty ? "Audio Unit" : text
     }
 
     // MARK: Slot management
@@ -692,13 +829,10 @@ final class PluginHost: ObservableObject {
     //    AUv2 units that vend no view controller: load the view
     //    bundle named by AudioUnitCocoaViewInfo, instantiate its
     //    AUCocoaUIBase factory, and embed the NSView it returns.
-    // 3. Neither: an alert explaining the Privacy & Security
-    //    allow step (never "lower Gatekeeper"), with a button to
-    //    open that settings pane and, when the unit is running
-    //    out-of-process, a reload-in-process retry (some AUv2
-    //    units hosted by the system service vend no UI at all,
-    //    while their in-process Cocoa UI works). Generic
-    //    parameters in the panel remain available either way.
+    // 3. Neither: AUGenericViewController (system generic
+    //    parameter UI) in the plugin window, reason in the
+    //    subtitle; the Privacy & Security / reload-in-process
+    //    alert remains for units with no parameter tree either.
 
     func openPluginUI(slot: PluginSlot, kind: PluginChainKind) {
         guard let unit = units[slot.id] else { return }
@@ -708,16 +842,35 @@ final class PluginHost: ObservableObject {
             existing.makeKeyAndOrderFront(nil)
             return
         }
-        Task { @MainActor [weak self] in
-            guard let self, self.units[slot.id] === unit else { return }
-            if let view = self.cocoaUIView(for: unit) {
+        // Route 1: requestViewController (CoreAudioKit). On
+        // macOS the completion vends an NSViewController
+        // (AUViewController, already associated with the unit by
+        // the system; for out-of-process AUv3 it is a remote
+        // view). The handler may fire off the main thread.
+        unit.auAudioUnit.requestViewController { [weak self] controller in
+            Task { @MainActor [weak self] in
+                guard let self, self.units[slot.id] === unit
+                else { return }
+                if let controller {
+                    // Force loadView now so the window can size
+                    // to the plugin's real frame/preferred size.
+                    _ = controller.view
+                    self.showPluginWindow(
+                        contentViewController: controller,
+                        slot: slot, kind: kind)
+                } else if let view = self.cocoaUIView(for: unit) {
+                    // Route 2: in-process AUv2 Cocoa UI.
+                    view.autoresizingMask = [.width, .height]
                     let wrapper = NSViewController()
                     wrapper.view = view
+                    wrapper.preferredContentSize = view.frame.size
                     self.showPluginWindow(
                         contentViewController: wrapper,
                         slot: slot, kind: kind)
-            } else {
-                self.showPluginUIFailure(slot: slot, kind: kind)
+                } else {
+                    self.showGenericPluginUI(
+                        unit: unit, slot: slot, kind: kind)
+                }
             }
         }
         #else
@@ -741,7 +894,8 @@ final class PluginHost: ObservableObject {
     #if os(macOS)
     private func showPluginWindow(
         contentViewController controller: NSViewController,
-        slot: PluginSlot, kind: PluginChainKind) {
+        slot: PluginSlot, kind: PluginChainKind,
+        subtitle: String? = nil) {
         if let existing = pluginWindows[slot.id] {
             NSApp.activate(ignoringOtherApps: true)
             existing.makeKeyAndOrderFront(nil)
@@ -752,6 +906,7 @@ final class PluginHost: ObservableObject {
             styleMask: [.titled, .closable, .resizable],
             backing: .buffered, defer: false)
         window.title = slot.descriptor.name
+        window.subtitle = subtitle ?? ""
         window.isReleasedWhenClosed = false
         // Retains the (possibly remote) view controller for the
         // window's lifetime; dropping it would blank an
@@ -762,6 +917,14 @@ final class PluginHost: ObservableObject {
         // the visible screen.
         var size = controller.preferredContentSize
         if size.width <= 0 || size.height <= 0 {
+            size = controller.view.frame.size
+        }
+        // Some units vend a zero-frame view and only lay out
+        // once given a size; seed one before measuring again.
+        if size.width <= 0 || size.height <= 0 {
+            controller.view.frame = NSRect(
+                x: 0, y: 0, width: 640, height: 480)
+            controller.view.layoutSubtreeIfNeeded()
             size = controller.view.frame.size
         }
         if size.width <= 0 || size.height <= 0 {
@@ -792,17 +955,19 @@ final class PluginHost: ObservableObject {
     }
 
     /// AUv2 Cocoa UI: AudioUnitCocoaViewInfo is a CFURL (view
-    /// bundle) followed by one or more CFString class names; the
-    /// first class conforms to AUCocoaUIBase and vends the view.
-    /// Only meaningful in-process — for an out-of-process unit the
-    /// property simply fails and nil is returned.
+    /// bundle) followed by one or more CFString class names; a
+    /// class conforming to AUCocoaUIBase vends the view. The CF
+    /// objects are caller-owned (takeRetainedValue balances the
+    /// property copy). Only meaningful in-process — for an
+    /// out-of-process unit the property simply fails.
     private func cocoaUIView(for unit: AVAudioUnit) -> NSView? {
         let audioUnit = unit.audioUnit
         var size: UInt32 = 0
+        let pointerSize = MemoryLayout<UnsafeRawPointer>.size
         guard AudioUnitGetPropertyInfo(
                 audioUnit, kAudioUnitProperty_CocoaUI,
                 kAudioUnitScope_Global, 0, &size, nil) == noErr,
-              size >= UInt32(MemoryLayout<UnsafeRawPointer>.size * 2)
+              size >= UInt32(pointerSize * 2)
         else { return nil }
         let buffer = UnsafeMutableRawPointer.allocate(
             byteCount: Int(size), alignment: 8)
@@ -811,26 +976,83 @@ final class PluginHost: ObservableObject {
         guard AudioUnitGetProperty(
                 audioUnit, kAudioUnitProperty_CocoaUI,
                 kAudioUnitScope_Global, 0, buffer, &ioSize) == noErr,
-              ioSize >= UInt32(MemoryLayout<UnsafeRawPointer>.size * 2)
+              ioSize >= UInt32(pointerSize * 2)
         else { return nil }
-        let bundlePointer = buffer.load(as: UnsafeRawPointer.self)
-        let classPointer = buffer.load(
-            fromByteOffset: MemoryLayout<UnsafeRawPointer>.size,
-            as: UnsafeRawPointer.self)
-        let bundleURL = Unmanaged<CFURL>.fromOpaque(bundlePointer)
-            .takeUnretainedValue() as URL
-        let className = Unmanaged<CFString>.fromOpaque(classPointer)
-            .takeUnretainedValue() as String
-        guard let bundle = Bundle(url: bundleURL) else { return nil }
-        _ = bundle.load()
-        guard let factoryClass = bundle.classNamed(className)
-                as? NSObject.Type else { return nil }
-        let factory = factoryClass.init()
-        let selector = NSSelectorFromString("uiViewForAudioUnit:withSize:")
-        guard factory.responds(to: selector) else { return nil }
-        let sizeValue = NSValue(size: NSSize(width: 640, height: 480))
-        let result = factory.perform(selector, with: audioUnit, with: sizeValue)
-        return result?.takeUnretainedValue() as? NSView
+        let classCount = (Int(ioSize) - pointerSize) / pointerSize
+        let bundleURL = Unmanaged<CFURL>.fromOpaque(
+            buffer.load(as: UnsafeRawPointer.self))
+            .takeRetainedValue() as URL
+        var classNames: [String] = []
+        for index in 0..<classCount {
+            let pointer = buffer.load(
+                fromByteOffset: pointerSize * (index + 1),
+                as: UnsafeRawPointer.self)
+            classNames.append(
+                Unmanaged<CFString>.fromOpaque(pointer)
+                    .takeRetainedValue() as String)
+        }
+        guard let bundle = Bundle(url: bundleURL),
+              bundle.load() || bundle.isLoaded else { return nil }
+        for className in classNames {
+            guard let factoryClass = bundle.classNamed(className)
+                    as? NSObject.Type,
+                  let factory = factoryClass.init()
+                    as? AUCocoaUIBase
+            else { continue }
+            // Typed protocol call: withSize is an NSSize struct.
+            // The previous perform(_:with:with:) passed an
+            // NSValue object pointer where the plugin read two
+            // doubles, so AUv2 views got a garbage size and
+            // typically never appeared.
+            // AUCocoaUIView.h has no nullability annotations, so
+            // route through an explicit Optional: a factory that
+            // returns nil must not trap as an implicitly
+            // unwrapped optional.
+            let rawView: NSView? = factory.uiView(
+                for: audioUnit,
+                withSize: NSSize(width: 640, height: 480))
+            guard let view = rawView else { continue }
+            // The view does not guarantee retaining its factory;
+            // keep it alive for the view's lifetime.
+            objc_setAssociatedObject(
+                view, &Self.cocoaFactoryKey, factory,
+                .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+            return view
+        }
+        return nil
+    }
+
+    private static var cocoaFactoryKey: UInt8 = 0
+
+    /// Route 3: no custom UI from either route. Open the system
+    /// generic parameter UI (AUGenericViewController) in the
+    /// plugin window instead of dead-ending, with the reason in
+    /// the window subtitle; only when even that is unavailable
+    /// (no parameter tree) fall back to the explanatory alert,
+    /// which also offers the in-process reload for units running
+    /// out-of-process.
+    private func showGenericPluginUI(unit: AVAudioUnit,
+                                     slot: PluginSlot,
+                                     kind: PluginChainKind) {
+        let hasParameters = !(unit.auAudioUnit.parameterTree?
+            .allParameters.isEmpty ?? true)
+        guard hasParameters else {
+            showPluginUIFailure(slot: slot, kind: kind)
+            return
+        }
+        let controller = AUGenericViewController(
+            audioUnit: unit.auAudioUnit)
+        controller.showsExpertParameters = true
+        let language = LanguageStore()
+        var reason = language.t(.pluginUINoViewTitle)
+        if loadedOutOfProcess[slot.id] == true {
+            reason += " (out-of-process unit vended no view; "
+                + "generic parameters shown)"
+        } else {
+            reason += " (no custom view; generic parameters shown)"
+        }
+        showPluginWindow(contentViewController: controller,
+                         slot: slot, kind: kind, subtitle: reason)
     }
 
     private func showPluginUIFailure(slot: PluginSlot,
@@ -839,7 +1061,7 @@ final class PluginHost: ObservableObject {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = language.t(.pluginUINoViewTitle)
-            + " — " + slot.descriptor.name
+            + " \u{2014} " + slot.descriptor.name
         alert.informativeText = language.t(.pluginUINoViewBody)
         alert.addButton(withTitle: language.t(.ok))
         alert.addButton(withTitle: language.t(.pluginUIOpenSettings))

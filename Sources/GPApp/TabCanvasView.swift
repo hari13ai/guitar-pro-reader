@@ -687,9 +687,9 @@ struct ScoreCanvasView: View, Equatable {
                 }
                 // Clef label
                 let clef = track.tuning.max().map { $0 < 50 } == true
-                    ? "𝄢" : "𝄞"
+                    ? "F" : "G"
                 context.draw(
-                    Text(clef).font(.system(size: 26))
+                    Text(clef).font(.system(size: 20, weight: .bold, design: .serif))
                         .foregroundColor(Theme.secondaryText),
                     at: CGPoint(x: layout.leftMargin - 20,
                                 y: staffTop + 14), anchor: .center)
@@ -1077,12 +1077,17 @@ struct ScoreCanvasView: View, Equatable {
                                     alpha: alpha)
         }
         if beat.isRest || beat.notes.isEmpty {
-            context.draw(
-                Text("𝄾").font(.system(size: 16))
-                    .foregroundColor(Theme.secondaryText.opacity(alpha)),
-                at: CGPoint(x: x + 6, y: tabTop
-                    + CGFloat(track.stringCount - 1) * layout.stringSpacing / 2),
-                anchor: .center)
+            // Rest mark drawn as a zigzag (musical glyphs render as ?).
+            let ry = tabTop + CGFloat(track.stringCount - 1)
+                * layout.stringSpacing / 2
+            var rest = Path()
+            rest.move(to: CGPoint(x: x + 2, y: ry - 7))
+            rest.addLine(to: CGPoint(x: x + 10, y: ry - 7))
+            rest.addLine(to: CGPoint(x: x + 3, y: ry + 1))
+            rest.addLine(to: CGPoint(x: x + 10, y: ry + 1))
+            rest.addLine(to: CGPoint(x: x + 4, y: ry + 8))
+            context.stroke(rest, with: .color(
+                Theme.secondaryText.opacity(alpha)), lineWidth: 1.6)
             drawRhythm(context: &context, beat: beat, x: x + 6,
                        stemBaseY: tabTop + CGFloat(track.stringCount - 1)
                            * layout.stringSpacing + 8, alpha: alpha)
@@ -1098,7 +1103,7 @@ struct ScoreCanvasView: View, Equatable {
             // Fret label, web parity: dead = x, ghost/tie = (n),
             // harmonic = <n> (wrapping the ghost parentheses).
             var label: String
-            if note.techniques.contains(.deadNote) {
+            if note.techniques.contains(.deadNote) || note.fret < 0 {
                 label = "x"
             } else {
                 label = "\(note.fret)"

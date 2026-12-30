@@ -132,6 +132,7 @@ enum LKey: String, CaseIterable {
     // Icon-button tooltips (hover help): one descriptive key per
     // icon-only control, so the function is explained, not just named.
     case tipOpenScore, tipLibrary, tipUndo, tipRedo, tipExport
+    case tipSaveScore, tipTrackSelect
     case tipTrackList, tipFingering, tipBottomPanel, tipFocusMode
     case tipInspector, tipGoToStart, tipPlay, tipPause, tipStop
     case tipPlayFromSelection, tipLoop, tipMetronome, tipCountIn
@@ -744,6 +745,8 @@ final class LanguageStore: ObservableObject {
         .tipUndo: ("撤销上一步编辑（⌘Z）", "Undo the last edit (Cmd+Z)"),
         .tipRedo: ("重做刚撤销的编辑（⇧⌘Z）", "Redo the undone edit (Shift+Cmd+Z)"),
         .tipExport: ("导出：保存 .gp、MIDI、WAV、分轨、PDF 或 MusicXML", "Export: save .gp, MIDI, WAV, stems, PDF or MusicXML"),
+        .tipSaveScore: ("保存当前谱子为 .gp 文件（顶栏常驻，不用进导出菜单）", "Save the current score as a .gp file (always in the top bar)"),
+        .tipTrackSelect: ("选择当前音轨：谱面、指法、音色与右侧插件链都跟随选中轨", "Select the current track: score, fingering, tone and the right-hand plugin chain follow it"),
         .tipTrackList: ("显示 / 隐藏左侧音轨列表", "Show / hide the track list on the left"),
         .tipFingering: ("显示 / 隐藏谱面上方的指板 / 键盘指法区", "Show / hide the fretboard / piano fingering area above the score"),
         .tipBottomPanel: ("显示 / 隐藏底部面板（混音台、音色（音源）、乐器、编辑、和弦、设置）", "Show / hide the bottom panel (mixer, tone/source, instrument, edit, chords, settings)"),

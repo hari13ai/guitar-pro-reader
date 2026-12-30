@@ -421,7 +421,7 @@ struct ContentView: View {
                         if showInspector, wide {
                             verticalHairline
                             inspectorView { showInspector = false }
-                                .frame(width: 268)
+                                .frame(width: 292)
                         }
                     }
                     bottomArea
@@ -704,20 +704,20 @@ struct ContentView: View {
     }
 
     private func toolbarRow(width: CGFloat) -> some View {
-        // Full LCD (405) + equal 176 pt side groups fit the 900 pt
+        // Full LCD (405) + equal 212 pt side groups fit the 900 pt
         // minimum window; compact LCD only on narrow iPad widths,
         // where the language menu also drops its text label.
         let compactLCD = width < 820
         let narrow = width < 640
         return HStack(spacing: LayoutGrid.gap) {
             fileGroup
-                .frame(width: narrow ? nil : 176, alignment: .leading)
+                .frame(width: narrow ? nil : 212, alignment: .leading)
             Spacer(minLength: 0)
             LCDView(store: store, playback: store.playback,
                     compact: compactLCD)
             Spacer(minLength: 0)
             languageSettingsGroup(showLabel: !narrow)
-                .frame(width: narrow ? nil : 176, alignment: .trailing)
+                .frame(width: narrow ? nil : 212, alignment: .trailing)
         }
         .padding(.horizontal, LayoutGrid.edge)
         .padding(.vertical, LayoutGrid.gap)
@@ -743,6 +743,11 @@ struct ContentView: View {
                          label: language.t(.redo),
                          help: language.t(.tipRedo),
                          disabled: !store.canRedo) { store.redo() }
+            chromeButton(systemName: "square.and.arrow.down",
+                         label: language.t(.saveGp),
+                         help: language.t(.tipSaveScore),
+                         disabled: !store.canPlayOrExport
+                             || isExporting) { export(.gp) }
             exportMenu
         }
     }
@@ -816,6 +821,8 @@ struct ContentView: View {
         HStack(spacing: 0) {
             playGroup
             groupDivider
+            trackSelectMenu
+            groupDivider
             loopMetronomeGroup
             groupDivider
             speedGroup
@@ -864,6 +871,51 @@ struct ContentView: View {
                 store.playFromSelection()
             }
         }
+    }
+
+    /// Current-track selector, always in the transport row (not
+    /// buried in the track list): score, fingering, tone and the
+    /// right inspector's plugin chain follow the selection.
+    private var trackSelectMenu: some View {
+        Menu {
+            ForEach(Array(store.score.tracks.enumerated()),
+                    id: \.offset) { index, track in
+                Button {
+                    store.selectedTrackIndex = index
+                } label: {
+                    if index == store.selectedTrackIndex {
+                        Label(track.name.isEmpty
+                              ? "\(index + 1)" : track.name,
+                              systemImage: "checkmark")
+                    } else {
+                        Text(track.name.isEmpty
+                             ? "\(index + 1)" : track.name)
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: LayoutGrid.tightGap) {
+                Image(systemName: "music.note.list")
+                    .font(.system(size: 13))
+                Text(store.selectedTrack?.name.isEmpty == false
+                     ? store.selectedTrack!.name
+                     : "\(store.selectedTrackIndex + 1)")
+                    .font(.caption)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 8))
+                    .foregroundStyle(Theme.secondaryText)
+            }
+            .foregroundStyle(Theme.secondaryText)
+            .padding(.horizontal, LayoutGrid.gap)
+            .frame(width: 128, height: LayoutGrid.control,
+                   alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .menuStyle(.borderlessButton)
+        .accessibilityLabel(language.t(.selectedTrack))
+        .hoverTip(language.t(.tipTrackSelect))
     }
 
     private var loopMetronomeGroup: some View {
@@ -1285,19 +1337,23 @@ struct ContentView: View {
             .frame(height: LayoutGrid.control)
             .background(Theme.controlBar)
             hairline
-            // Summary only: tone / sound-source options moved to
-            // the bottom panel's Tone (Source) tab.
-            inspectorSummary
-                .panelCard()
+            // Selected-track summary + its plugin chain (AU
+            // instrument / master / monitor, bypass, open UI,
+            // remove, latency, PDC). Tone / sound-source options
+            // stay in the bottom panel's Tone (Source) tab.
+            ScrollView {
+                VStack(alignment: .leading, spacing: LayoutGrid.gap) {
+                    inspectorSummary
+                        .panelCard()
+                    PluginPanelSection(store: store)
+                    Text(language.t(.toneInBottomHint))
+                        .font(.caption2)
+                        .foregroundStyle(Theme.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 .padding(.horizontal, 12)
-                .padding(.top, LayoutGrid.gap)
-            Text(language.t(.toneInBottomHint))
-                .font(.caption2)
-                .foregroundStyle(Theme.secondaryText)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 12)
-                .padding(.top, LayoutGrid.gap)
-            Spacer()
+                .padding(.vertical, LayoutGrid.gap)
+            }
         }
         .background(Theme.controlBar)
     }

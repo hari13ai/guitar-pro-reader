@@ -289,7 +289,8 @@ final class SampleLibrary: NoteSampleProvider, @unchecked Sendable {
             return SampleBuffer(samples: cached.samples,
                                 sampleRate: cached.sampleRate,
                                 rootPitch: rootPitch,
-                                gainDb: entry.gainDb ?? 0)
+                                gainDb: entry.gainDb ?? 0,
+                                peak: cached.peak)
         }
         lock.unlock()
 
@@ -525,7 +526,8 @@ final class SampleLibrary: NoteSampleProvider, @unchecked Sendable {
                                 sampleRate: cached.sampleRate,
                                 rootPitch: Double(pick.sample.midi)
                                     - pick.wave.repitch,
-                                gainDb: pick.wave.gainDb)
+                                gainDb: pick.wave.gainDb,
+                                peak: cached.peak)
         }
         lock.unlock()
 

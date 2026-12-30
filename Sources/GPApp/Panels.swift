@@ -14,6 +14,18 @@ enum LayoutGrid {
     static let stripWidth: CGFloat = 104 // mixer channel strip
     static let labelColumn: CGFloat = 72 // inspector slider labels
     static let valueColumn: CGFloat = 48 // inspector slider values
+    /// One card grid for every panel (settings / tone / edit):
+    /// equal-width columns, one gap, top-leading so rows of cards
+    /// share a baseline and (via PanelSection filling its cell)
+    /// equal height per row.
+    static let cardColumns = [GridItem(.adaptive(minimum: 320),
+                                       spacing: gap,
+                                       alignment: .topLeading)]
+    /// Equal-width chip/button grid (techniques, chords, scale).
+    static func chipColumns(minimum: CGFloat) -> [GridItem] {
+        [GridItem(.adaptive(minimum: minimum), spacing: tightGap,
+                  alignment: .topLeading)]
+    }
 }
 
 // MARK: - Shared bits
@@ -42,19 +54,24 @@ struct HoverTip: ViewModifier {
             .overlay(alignment: .bottom) {
                 if shown, !text.isEmpty {
                     Text(text)
-                        .font(.caption2)
+                        .font(.caption)
                         .foregroundStyle(Theme.text)
-                        .lineLimit(3)
+                        .lineLimit(4)
                         .fixedSize(horizontal: false, vertical: true)
-                        .frame(width: 180)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 5)
-                        .background(Theme.panelAlt)
-                        .cornerRadius(Theme.controlRadius)
-                        .overlay(RoundedRectangle(
-                            cornerRadius: Theme.controlRadius)
-                            .stroke(Theme.hairline, lineWidth: 1))
-                        .shadow(radius: 4)
+                        .frame(width: 200, alignment: .leading)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        // Fully opaque near-black fill + bright
+                        // border + deep shadow: text underneath
+                        // must never show through the bubble.
+                        .background(Color(red: 0.07, green: 0.07,
+                                          blue: 0.07))
+                        .cornerRadius(6)
+                        .overlay(RoundedRectangle(cornerRadius: 6)
+                            .stroke(Color.white.opacity(0.32),
+                                    lineWidth: 1))
+                        .shadow(color: Color.black.opacity(0.65),
+                                radius: 10, x: 0, y: 3)
                         .offset(y: 34)
                         .allowsHitTesting(false)
                         .zIndex(100)
@@ -83,7 +100,8 @@ struct PanelSection<Content: View>: View {
                 .fixedSize(horizontal: false, vertical: true)
             content
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity,
+               alignment: .topLeading)
         .padding(12)
         .panelCard()
     }
@@ -178,8 +196,7 @@ struct TonePanel: View {
         // Bottom-panel tab (音色/音源): sections side by side on
         // wide windows, stacked when narrow.
         ScrollView {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 300),
-                                         spacing: LayoutGrid.gap)],
+            LazyVGrid(columns: LayoutGrid.cardColumns,
                       alignment: .leading, spacing: LayoutGrid.gap) {
                 PanelSection(title: language.t(.toneTab)) {
                     if let track = store.selectedTrack {
@@ -292,7 +309,6 @@ struct TonePanel: View {
                         .font(.caption2)
                         .foregroundStyle(Theme.secondaryText)
                 }
-                PluginPanelSection(store: store)
             }
             .padding(Theme.panelPadding)
         }
@@ -353,10 +369,12 @@ struct TonePanel: View {
     }
 }
 
-// MARK: - Audio Unit plugins (inspector, under Tone)
+// MARK: - Audio Unit plugins (right inspector)
 
-/// Plugin host UI: master/monitor AU effect chains and the current
-/// track's AU instrument. Scanning starts when this section first
+/// Plugin host UI in the right inspector (not the mixer strips,
+/// not the tone tab): selected track's AU instrument first, then
+/// master/monitor AU effect chains, each slot with bypass / open
+/// UI / remove / latency. Scanning starts when this section first
 /// appears; slot state (bypass, preset fullState) persists via
 /// PluginHost.
 struct PluginPanelSection: View {
@@ -385,13 +403,43 @@ struct PluginPanelSection: View {
                         .foregroundColor(Theme.secondaryText)
                 }
             }
+            trackInstrumentView
             chainView(kind: .master,
                       title: language.t(.pluginMasterChain))
             chainView(kind: .monitor,
                       title: language.t(.pluginMonitorChain))
-            trackInstrumentView
+            pdcLine
         }
         .onAppear { plugins.scanIfNeeded() }
+    }
+
+    /// Channel latency + PDC switch (formerly squeezed into each
+    /// mixer strip; now one line in the inspector).
+    private var pdcLine: some View {
+        let latency = plugins.channelLatency(
+            trackIndex: store.selectedTrackIndex)
+        let comp = plugins.channelCompensation(
+            trackIndex: store.selectedTrackIndex)
+        return HStack(spacing: LayoutGrid.gap) {
+            Text(language.t(.pluginLatency)
+                 + " \(latency.samples)smp · "
+                 + String(format: "%.1f", latency.milliseconds)
+                 + "ms · " + language.t(.pluginCompensation)
+                 + " +\(comp.samples)smp")
+                .font(.caption2.monospacedDigit())
+                .foregroundColor(Theme.secondaryText)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            Spacer(minLength: 0)
+            Toggle("PDC", isOn: $plugins.pdcEnabled)
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+                .fixedSize()
+                .accessibilityLabel("PDC")
+                .hoverTip(language.t(.tipPluginPDC))
+        }
+        .frame(height: LayoutGrid.smallControl)
+        .hoverTip(language.t(.tipPluginLatency))
     }
 
     private func chainView(kind: PluginChainKind,
@@ -508,6 +556,15 @@ struct PluginPanelSection: View {
                     .toggleStyle(.switch)
                     .controlSize(.mini)
                     .fixedSize()
+            }
+            if let info = plugins.pluginLatency(for: slot) {
+                Text(language.t(.pluginLatency)
+                     + " \(info.samples)smp · "
+                     + String(format: "%.1f", info.milliseconds)
+                     + "ms")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundColor(Theme.secondaryText)
+                    .hoverTip(language.t(.tipPluginLatency))
             }
             if let error = slot.errorMessage {
                 Text(error)
@@ -639,9 +696,9 @@ struct EditPanel: View {
         ScrollView {
             VStack(spacing: LayoutGrid.gap) {
                 statusSection
-                LazyVGrid(columns: [GridItem(
-                    .adaptive(minimum: 304), spacing: LayoutGrid.gap)],
-                    alignment: .leading, spacing: LayoutGrid.gap) {
+                LazyVGrid(columns: LayoutGrid.cardColumns,
+                          alignment: .leading,
+                          spacing: LayoutGrid.gap) {
                     newScoreSection
                     noteSection
                     techniqueSection
@@ -919,7 +976,7 @@ struct EditPanel: View {
             Text(language.t(titleKey))
                 .font(.caption2.bold())
                 .foregroundStyle(Theme.secondaryText)
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 88))],
+            LazyVGrid(columns: LayoutGrid.chipColumns(minimum: 88),
                       spacing: LayoutGrid.tightGap) {
                 ForEach(items, id: \.1) { technique, key, shortcut in
                     let active = store.selectedNote?
@@ -1374,7 +1431,7 @@ struct LivePanel: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: Theme.panelSpacing) {
+            VStack(spacing: LayoutGrid.gap) {
                 PanelSection(title: language.t(.liveTitle)) {
                     AudioDevicePickers(store: store, live: live)
                     HStack {
@@ -1663,262 +1720,13 @@ struct VerticalLevelMeter: View {
 /// padding) so every
 /// strip's pan/fader rows line up; a master chain longer than one
 /// slot scrolls inside the slot instead of pushing the fader down.
-struct MixerPluginSlot: View {
-    @ObservedObject var store: DocumentStore
-    @ObservedObject private var plugins: PluginHost
-    @EnvironmentObject private var language: LanguageStore
-    /// nil = master output strip.
-    var trackIndex: Int?
-
-    init(store: DocumentStore, trackIndex: Int?) {
-        _store = ObservedObject(wrappedValue: store)
-        _plugins = ObservedObject(wrappedValue: store.plugins)
-        self.trackIndex = trackIndex
-    }
-
-    private var isMaster: Bool { trackIndex == nil }
-    private var trackSlot: PluginSlot? {
-        trackIndex.flatMap { plugins.trackSlot(trackIndex: $0) }
-    }
-    private var masterSlots: [PluginSlot] { plugins.slots(kind: .master) }
-    private var addDisabled: Bool {
-        isMaster ? plugins.availableEffects.isEmpty
-                 : plugins.availableInstruments.isEmpty
-    }
-
-    var body: some View {
-        VStack(spacing: LayoutGrid.tightGap) {
-            HStack(spacing: LayoutGrid.tightGap) {
-                Image(systemName: "puzzlepiece.extension")
-                    .font(.caption2)
-                Text(language.t(.pluginSlot))
-                    .font(.caption2.bold())
-                    .lineLimit(1)
-                Spacer(minLength: 0)
-                if isMaster, !masterSlots.isEmpty {
-                    addMenu(iconOnly: true)
-                }
-            }
-            .foregroundStyle(Theme.secondaryText)
-            .frame(height: 16)
-            latencyLine
-                .frame(height: 14)
-            slotContent
-                .frame(height: 36)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.horizontal, LayoutGrid.gap)
-        .padding(.vertical, LayoutGrid.tightGap)
-        .background(Theme.background.opacity(0.55))
-        .cornerRadius(Theme.controlRadius)
-        .overlay(RoundedRectangle(cornerRadius: Theme.controlRadius)
-            .stroke(Theme.hairline, lineWidth: 1))
-        .hoverTip(language.t(isMaster ? .tipPluginMasterSlot
-                                       : .tipPluginSlot))
-        .onAppear { plugins.scanIfNeeded() }
-    }
-
-    /// Plugin latency + PDC compensation for this channel, e.g.
-    /// "512smp 10.7ms +256"; the master strip also carries the
-    /// PDC on/off switch. Values come from PluginHost and refresh
-    /// live when plugin latency/bypass/chain changes.
-    private var latencyLine: some View {
-        let latency = plugins.channelLatency(trackIndex: trackIndex)
-        let comp = plugins.channelCompensation(trackIndex: trackIndex)
-        let monitor = plugins.monitorLatency
-        let monitorComp = plugins.monitorCompensation
-        let tip = language.t(.tipPluginLatency) + "\n"
-            + language.t(.pluginLatency) + " \(latency.samples) smp · "
-            + String(format: "%.1f", latency.milliseconds) + " ms · "
-            + language.t(.pluginCompensation) + " +\(comp.samples) smp"
-            + (isMaster
-               ? "\n" + language.t(.tipPluginPDC) + "\n"
-                   + language.t(.pluginMonitorChain) + ": "
-                   + "\(monitor.samples) smp · "
-                   + String(format: "%.1f", monitor.milliseconds)
-                   + " ms · " + language.t(.pluginCompensation)
-                   + " +\(monitorComp.samples) smp"
-               : "")
-        return HStack(spacing: 2) {
-            Text("\(latency.samples)smp "
-                 + String(format: "%.1f", latency.milliseconds)
-                 + "ms")
-                .lineLimit(1)
-            Spacer(minLength: 0)
-            Text("+\(comp.samples)")
-                .foregroundStyle(plugins.pdcEnabled
-                                 ? Theme.playGreen
-                                 : Theme.secondaryText)
-                .lineLimit(1)
-            if isMaster {
-                Toggle("PDC", isOn: $plugins.pdcEnabled)
-                    .toggleStyle(.switch)
-                    .controlSize(.mini)
-                    .fixedSize()
-                    .accessibilityLabel("PDC")
-                    .hoverTip(language.t(.tipPluginPDC))
-            }
-        }
-        .font(.caption2.monospacedDigit())
-        .foregroundStyle(Theme.secondaryText)
-        .minimumScaleFactor(0.7)
-        .hoverTip(tip)
-    }
-
-    @ViewBuilder
-    private var slotContent: some View {
-        if isMaster {
-            if masterSlots.isEmpty {
-                addMenu(iconOnly: false)
-            } else {
-                ScrollView(.vertical, showsIndicators: false) {
-                    VStack(spacing: LayoutGrid.tightGap) {
-                        ForEach(masterSlots) { slot in
-                            slotControls(slot: slot, kind: .master)
-                        }
-                    }
-                }
-            }
-        } else if let slot = trackSlot {
-            slotControls(slot: slot, kind: .track)
-        } else {
-            addMenu(iconOnly: false)
-        }
-    }
-
-    private func addMenu(iconOnly: Bool) -> some View {
-        Menu {
-            menuItems
-        } label: {
-            if iconOnly {
-                Image(systemName: "plus.circle")
-                    .font(.caption)
-                    .frame(width: 20, height: 16)
-                    .contentShape(Rectangle())
-            } else {
-                HStack(spacing: LayoutGrid.tightGap) {
-                    Image(systemName: "plus.circle")
-                        .font(.caption2)
-                    Text(language.t(.pluginAddEffect))
-                        .font(.caption2)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                }
-                .frame(maxWidth: .infinity)
-                .frame(height: LayoutGrid.smallControl)
-                .background(Theme.panelAlt)
-                .cornerRadius(Theme.controlRadius)
-                .contentShape(Rectangle())
-            }
-        }
-        .menuStyle(.borderlessButton)
-        .disabled(addDisabled)
-        .opacity(addDisabled ? 0.45 : 1)
-        .accessibilityLabel(language.t(.pluginAddEffect))
-    }
-
-    @ViewBuilder
-    private var menuItems: some View {
-        if isMaster {
-            ForEach(grouped(plugins.availableEffects),
-                    id: \.manufacturer) { group in
-                Menu(group.manufacturer) {
-                    ForEach(group.items) { descriptor in
-                        Button(descriptor.name) {
-                            plugins.addEffect(descriptor, kind: .master)
-                        }
-                    }
-                }
-            }
-        } else if let trackIndex {
-            ForEach(grouped(plugins.availableInstruments),
-                    id: \.manufacturer) { group in
-                Menu(group.manufacturer) {
-                    ForEach(group.items) { descriptor in
-                        Button(descriptor.name) {
-                            plugins.setTrackInstrument(
-                                descriptor, trackIndex: trackIndex)
-                            store.scheduleRestartIfPlaying()
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    private func grouped(_ items: [PluginDescriptor])
-        -> [(manufacturer: String, items: [PluginDescriptor])] {
-        Dictionary(grouping: items, by: \.manufacturerName)
-            .map { (manufacturer: $0.key, items: $0.value) }
-            .sorted { $0.manufacturer < $1.manufacturer }
-    }
-
-    private func slotControls(slot: PluginSlot,
-                              kind: PluginChainKind) -> some View {
-        VStack(spacing: 2) {
-            Text(slot.descriptor.name)
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(slot.bypassed
-                                 ? Theme.secondaryText : Theme.text)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .frame(maxWidth: .infinity)
-                .hoverTip(slot.descriptor.name + " · "
-                          + slot.descriptor.manufacturerName)
-            HStack(spacing: 16) {
-                Button {
-                    plugins.setBypassed(!slot.bypassed, slot: slot,
-                                        kind: kind)
-                } label: {
-                    Image(systemName: slot.bypassed
-                          ? "power.circle" : "power.circle.fill")
-                        .font(.caption)
-                        .foregroundStyle(slot.bypassed
-                                         ? Theme.secondaryText
-                                         : Theme.playGreen)
-                        .frame(width: 20, height: 20)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(language.t(.pluginBypass))
-                .hoverTip(language.t(.pluginBypass))
-                Button {
-                    plugins.openPluginUI(slot: slot, kind: kind)
-                } label: {
-                    Image(systemName: "slider.horizontal.3")
-                        .font(.caption)
-                        .frame(width: 20, height: 20)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .disabled(!slot.isLoaded)
-                .accessibilityLabel(language.t(.pluginOpenUI))
-                .hoverTip(language.t(.pluginOpenUI))
-                Button(role: .destructive) {
-                    plugins.removeSlot(slot, kind: kind)
-                    if kind == .track {
-                        store.scheduleRestartIfPlaying()
-                    }
-                } label: {
-                    Image(systemName: "xmark.circle")
-                        .font(.caption)
-                        .frame(width: 20, height: 20)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(language.t(.pluginRemove))
-                .hoverTip(language.t(.pluginRemove))
-            }
-        }
-    }
-}
-
 /// One mixer channel strip skeleton, shared by track and master
 /// strips so every row lands on the same baseline: color bar (4),
-/// two-line track name (28), preset slot (24), plugin slot (82, incl. latency line),
-/// pan (32), fader + meter (80), value (16), M/S footer (24),
-/// 8 pt gaps, 104 pt wide overall.
-private struct ChannelStrip<Preset: View, Plugin: View, Pan: View,
+/// two-line track name (28), preset slot (24), pan (32),
+/// fader + meter (80), value (16), M/S footer (24), 8 pt gaps,
+/// 104 pt wide overall. Plugin chains live in the right
+/// inspector, not in the strips.
+private struct ChannelStrip<Preset: View, Pan: View,
                             Fader: View, Footer: View>: View {
     var color: Color
     var name: String
@@ -1927,7 +1735,6 @@ private struct ChannelStrip<Preset: View, Plugin: View, Pan: View,
     var valueText: String
     var onTap: (() -> Void)? = nil
     @ViewBuilder var preset: Preset
-    @ViewBuilder var plugin: Plugin
     @ViewBuilder var pan: Pan
     @ViewBuilder var fader: Fader
     @ViewBuilder var footer: Footer
@@ -1961,8 +1768,6 @@ private struct ChannelStrip<Preset: View, Plugin: View, Pan: View,
                 .hoverTip(name)
             preset
                 .frame(height: LayoutGrid.smallControl)
-            plugin
-                .frame(height: 82)
             pan
                 .frame(height: LayoutGrid.control)
             fader
@@ -2036,8 +1841,6 @@ struct MixerPanel: View {
         ) {
             presetMenu(index: index, track: track, tone: tone,
                        role: role)
-        } plugin: {
-            MixerPluginSlot(store: store, trackIndex: index)
         } pan: {
             panRow(value: store.effectivePan(trackIndex: index),
                    interactive: true) { pan in
@@ -2095,8 +1898,6 @@ struct MixerPanel: View {
                     cornerRadius: Theme.controlRadius)
                     .stroke(Theme.hairline, lineWidth: 1))
                 .hoverTip(language.t(.accompanimentVolume))
-        } plugin: {
-            MixerPluginSlot(store: store, trackIndex: nil)
         } pan: {
             panRow(value: 0, interactive: false) { _ in }
         } fader: {
@@ -2216,14 +2017,13 @@ struct SettingsPanel: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: Theme.panelSpacing) {
+            VStack(alignment: .leading, spacing: LayoutGrid.gap) {
                 Text(language.t(.settingsSavedNote))
                     .font(.caption2)
                     .foregroundStyle(Theme.secondaryText)
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 320),
-                                             spacing: Theme.panelSpacing)],
+                LazyVGrid(columns: LayoutGrid.cardColumns,
                           alignment: .leading,
-                          spacing: Theme.panelSpacing) {
+                          spacing: LayoutGrid.gap) {
                     audioSection
                     playbackSection
                     scoreSection
@@ -2448,13 +2248,13 @@ struct SettingsPanel: View {
             Text(label)
                 .foregroundStyle(Theme.secondaryText)
                 .lineLimit(1)
-                .frame(width: 56, alignment: .leading)
+                .frame(width: LayoutGrid.labelColumn, alignment: .leading)
             Slider(value: value, in: range) { editing in
                 if !editing { onCommit() }
             }
             Text(valueText)
                 .font(.caption.monospacedDigit())
-                .frame(width: 44, alignment: .trailing)
+                .frame(width: LayoutGrid.valueColumn, alignment: .trailing)
         }
         .hoverTip(tip)
     }
@@ -2481,7 +2281,7 @@ struct ChordPanel: View {
         let event = ChordTimeline.current(in: store.chordTimeline,
                                           atQuarter: quarter)
         let flat = PitchName.preferFlats(score: store.score)
-        HStack(alignment: .top, spacing: 14) {
+        HStack(alignment: .top, spacing: LayoutGrid.gap) {
             VStack(spacing: 3) {
                 Text(language.t(.currentChord))
                     .font(.caption2)
@@ -2514,8 +2314,9 @@ struct ChordPanel: View {
                         .controlSize(.small)
                 }
                 ScrollView {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 58))],
-                              spacing: 6) {
+                    LazyVGrid(columns: LayoutGrid.chipColumns(
+                                  minimum: 58),
+                              spacing: LayoutGrid.tightGap) {
                         ForEach(ChordLibrary.shapes, id: \.name) { shape in
                             Button(shape.name) {
                                 store.previewChordShape(frets: shape.frets)
@@ -2523,6 +2324,8 @@ struct ChordPanel: View {
                             .buttonStyle(.bordered)
                             .tint(Theme.secondaryText)
                             .font(.caption)
+                            .frame(maxWidth: .infinity,
+                                   minHeight: LayoutGrid.smallControl)
                         }
                     }
                 }
@@ -2544,11 +2347,12 @@ struct ScalePanel: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
-                VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: LayoutGrid.gap) {
+                VStack(alignment: .leading, spacing: LayoutGrid.gap) {
                     PanelSection(title: language.t(.scaleFretboard)) {
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 46))],
-                                  spacing: 6) {
+                        LazyVGrid(columns: LayoutGrid.chipColumns(
+                                      minimum: 46),
+                                  spacing: LayoutGrid.tightGap) {
                             Button(language.t(.scaleOff)) {
                                 store.scaleRoot = -1
                             }
@@ -2630,7 +2434,7 @@ struct PracticePanel: View {
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
             ScrollView {
-                VStack(spacing: 10) {
+                VStack(spacing: LayoutGrid.gap) {
                     PanelSection(title: language.t(.speedTrainer)) {
                         HStack(spacing: 8) {
                             Text("\(language.t(.speed)) "

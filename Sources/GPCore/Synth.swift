@@ -12,12 +12,22 @@ public struct SampleBuffer: Sendable {
     /// Pitch the sample was recorded at (repitch already applied).
     public var rootPitch: Double
     public var gainDb: Double
+    /// Peak absolute sample value, for the renderer's peak ceiling.
+    /// Bundled layers are RMS-normalized, so top velocity layers can
+    /// carry a far higher crest factor (jazz 74 layer 2 peaks at
+    /// 0.80 within 1 ms vs 0.45 for layer 1 at the same RMS) — that
+    /// transient is what made accented mf guitar notes tick like a
+    /// metronome (Shine On m33).
+    public var peak: Double
     public init(samples: [Float], sampleRate: Double, rootPitch: Double,
-                gainDb: Double = 0) {
+                gainDb: Double = 0, peak: Double? = nil) {
         self.samples = samples
         self.sampleRate = sampleRate
         self.rootPitch = rootPitch
         self.gainDb = gainDb
+        self.peak = peak ?? samples.reduce(0) {
+            max($0, Double(abs($1)))
+        }
     }
 }
 
@@ -709,9 +719,19 @@ public enum Synth: Sendable {
         var amplitude = (isPercussion ? 0.95 : 0.9) * pow(velocity, 0.75)
             * pow(10, sample.gainDb / 20) * gainScale
         if note.techniques.contains(.ghostNote) { amplitude *= 0.35 }
-        if note.techniques.contains(.accentuated)
-            || note.techniques.contains(.heavyAccent) {
-            amplitude *= 1.18
+        // Accent boost stays modest: velocity already selects a
+        // louder sample layer and scales amplitude, so the old flat
+        // 1.18 triple-counted accented mf notes (Shine On m33).
+        if note.techniques.contains(.heavyAccent) {
+            amplitude *= 1.12
+        } else if note.techniques.contains(.accentuated) {
+            amplitude *= 1.08
+        }
+        // Peak ceiling, mirroring the synth voice normalize() cap:
+        // RMS-normalized top layers must not spike past it.
+        if !isPercussion, sample.peak > 0,
+           amplitude * sample.peak > 0.55 {
+            amplitude = 0.55 / sample.peak
         }
         if note.techniques.contains(.hammerOn)
             || note.techniques.contains(.pullOff) { amplitude *= 0.74 }
@@ -812,6 +832,14 @@ public enum Synth: Sendable {
                 value = tanh(value * driveGain) / driveNorm * 0.6
             }
             var envelope = amplitude
+            // 3 ms raised-cosine attack: several bundled samples
+            // peak inside the first millisecond, which reads as a
+            // metronome tick at full gain; the fade keeps the pick
+            // attack but removes the click edge.
+            if !isPercussion, time < 0.003 {
+                let phase = time / 0.003
+                envelope *= 0.5 - 0.5 * cos(Double.pi * phase)
+            }
             let remaining = duration - time
             if remaining < release {
                 envelope *= max(0, remaining / release)
@@ -968,9 +996,10 @@ enum Voices {
         let velocity = max(0.05, min(1, Double(note.velocity) / 127))
         var amplitude = 0.62 * pow(velocity, 0.8)
         if note.techniques.contains(.ghostNote) { amplitude *= 0.32 }
-        if note.techniques.contains(.accentuated)
-            || note.techniques.contains(.heavyAccent) {
-            amplitude *= 1.22
+        if note.techniques.contains(.heavyAccent) {
+            amplitude *= 1.14
+        } else if note.techniques.contains(.accentuated) {
+            amplitude *= 1.09
         }
         if note.techniques.contains(.hammerOn)
             || note.techniques.contains(.pullOff) { amplitude *= 0.72 }
