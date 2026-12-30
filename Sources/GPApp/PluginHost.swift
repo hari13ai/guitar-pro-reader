@@ -1,5 +1,5 @@
 import Foundation
-import AVFoundation
+@preconcurrency import AVFoundation
 import AudioToolbox
 // CoreAudioKit supplies AUAudioUnit.requestViewController and
 // AUGenericViewController; without it the former does not exist
