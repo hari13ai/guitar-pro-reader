@@ -41,7 +41,6 @@ enum LayoutGrid {
 /// the roomier of below/above, clamped inside the bounds.
 /// Coordinates are window-content points, origin top-left,
 /// matching SwiftUI's `.global` coordinate space. The web build
-/// (Resources/GuitarProReader.html, #gprTip) mirrors this logic.
 enum TooltipPlacement {
     static let margin: CGFloat = 8
     static let gap: CGFloat = 8
@@ -347,6 +346,15 @@ struct LabeledSlider: View {
     var range: ClosedRange<Double>
     var format: String = "%.2f"
     var onCommit: (() -> Void)? = nil
+    /// Local drag mirror: volume bindings are deliberately not
+    /// @Published (publishing per tick flickered the whole
+    /// app), so this row redraws itself from @State while the
+    /// binding write only retargets a gain ramp. External
+    /// changes still win once not editing (onChange below).
+    @State private var localValue: Double? = nil
+    @State private var editing = false
+
+    private var displayValue: Double { localValue ?? value }
 
     var body: some View {
         HStack(spacing: LayoutGrid.gap) {
@@ -358,11 +366,18 @@ struct LabeledSlider: View {
                 .minimumScaleFactor(0.8)
                 .frame(width: LayoutGrid.labelColumn, alignment: .leading)
                 .hoverTip(label)
-            Slider(value: $value, in: range) { editing in
-                if !editing { onCommit?() }
+            Slider(value: Binding(
+                get: { displayValue },
+                set: { localValue = $0; value = $0 }),
+                   in: range) { isEditing in
+                editing = isEditing
+                if !isEditing { onCommit?() }
             }
             .controlSize(.small)
-            Text(String(format: format, value))
+            .onChange(of: value) { _ in
+                if !editing { localValue = nil }
+            }
+            Text(String(format: format, displayValue))
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(Theme.text)
                 .lineLimit(1)
@@ -370,6 +385,42 @@ struct LabeledSlider: View {
                 .frame(width: LayoutGrid.valueColumn, alignment: .trailing)
         }
         .frame(height: LayoutGrid.smallControl)
+    }
+}
+
+/// Bare volume slider with the same local-mirror isolation as
+/// LabeledSlider, for rows whose value is a plain snapshot
+/// (track list mini fader): drag ticks redraw only this
+/// control, commit fires once on release.
+struct IsolatedVolumeSlider: View {
+    var value: Double
+    var range: ClosedRange<Double>
+    var onChange: (Double) -> Void
+    var onCommit: () -> Void
+    @State private var localValue: Double? = nil
+    @State private var dragStartValue: Double? = nil
+
+    var body: some View {
+        Slider(value: Binding(
+            get: { localValue ?? value },
+            set: { localValue = $0; onChange($0) }),
+               in: range) { editing in
+            if editing {
+                dragStartValue = localValue ?? value
+            } else {
+                onCommit()
+            }
+        }
+        .onChange(of: value) { newValue in
+            // Adopt external changes (new song, commit landing)
+            // but not a stale pre-drag snapshot redraw.
+            guard let local = localValue else { return }
+            if abs(newValue - local) < 0.001
+                || newValue != dragStartValue {
+                localValue = nil
+                dragStartValue = nil
+            }
+        }
     }
 }
 
@@ -574,12 +625,16 @@ struct TonePanel: View {
 
 // MARK: - Audio Unit plugins (right inspector)
 
-/// Plugin host UI in the right inspector (not the mixer strips,
-/// not the tone tab): selected track's AU instrument first, then
-/// master/monitor AU effect chains, each slot with bypass / open
-/// UI / remove / latency. Scanning starts when this section first
-/// appears; slot state (bypass, preset fullState) persists via
-/// PluginHost.
+/// Plugin host UI in the right inspector: the selected
+/// track's own chain first (AU instrument + serial AU
+/// effects — every track can carry both, independently),
+/// then master/monitor AU effect chains, each slot with
+/// bypass / open UI / remove / latency. Switching the
+/// selected track (track list, mixer strip, score) switches
+/// this chain; mixer strips show each track's plugin status
+/// at a glance. Scanning starts when this section first
+/// appears; slot state (bypass, preset fullState) persists
+/// per song via PluginHost.
 struct PluginPanelSection: View {
     @ObservedObject var store: DocumentStore
     @ObservedObject private var plugins: PluginHost
@@ -606,18 +661,77 @@ struct PluginPanelSection: View {
                         .foregroundColor(Theme.secondaryText)
                 }
             }
+            // Section 1 — single track channel: Instrument +
+            // Insert FX for the selected track only, following
+            // the selection. Clearly separate from the Master
+            // Bus section below (whole-premix inserts).
+            sectionHeader(
+                title: language.t(.pluginTrackChannel),
+                trackName: store.selectedTrack?.name.isEmpty
+                    == false
+                    ? store.selectedTrack!.name
+                    : "\(store.selectedTrackIndex + 1)",
+                color: Theme.trackColor(
+                    store.selectedTrackIndex))
             trackInstrumentView
+            trackEffectChainView
+            pdcLine
+            sectionDivider
+            // Section 2 — Master Bus: inserts on the whole
+            // premix, not on any single track.
+            sectionHeader(
+                title: language.t(.pluginMasterBus),
+                trackName: nil, color: Theme.secondaryText)
             chainView(kind: .master,
                       title: language.t(.pluginMasterChain))
+            sectionDivider
+            // Section 3 — Monitor Channel: inserts on the live
+            // input, separate from playback tracks and Master.
+            sectionHeader(
+                title: language.t(.pluginMonitorChannel),
+                trackName: nil, color: Theme.secondaryText)
             chainView(kind: .monitor,
                       title: language.t(.pluginMonitorChain))
-            pdcLine
         }
         .onAppear { plugins.scanIfNeeded() }
     }
 
-    /// Channel latency + PDC switch (formerly squeezed into each
-    /// mixer strip; now one line in the inspector).
+    /// Inspector plugin section header: color bar + DAW
+    /// section name (+ track name for the track channel), on
+    /// a tinted band so 单通道 / Master 总线 / 监听通道 read
+    /// as distinct regions at a glance.
+    private func sectionHeader(title: String,
+                               trackName: String?,
+                               color: Color) -> some View {
+        HStack(spacing: LayoutGrid.tightGap) {
+            RoundedRectangle(cornerRadius: 2)
+                .fill(color)
+                .frame(width: 4, height: 16)
+            Text(trackName.map { title + " · " + $0 } ?? title)
+                .font(.caption.bold())
+                .foregroundColor(Theme.text)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, LayoutGrid.gap)
+        .padding(.vertical, 5)
+        .background(Theme.background.opacity(0.55))
+        .cornerRadius(Theme.controlRadius)
+        .overlay(RoundedRectangle(
+            cornerRadius: Theme.controlRadius)
+            .stroke(Theme.hairline, lineWidth: 1))
+    }
+
+    private var sectionDivider: some View {
+        Rectangle()
+            .fill(Theme.hairline)
+            .frame(height: 1)
+            .padding(.vertical, 2)
+    }
+
+    /// Track-channel latency + PDC switch, inside the
+    /// single-channel section it describes.
     private var pdcLine: some View {
         let latency = plugins.channelLatency(
             trackIndex: store.selectedTrackIndex)
@@ -647,11 +761,35 @@ struct PluginPanelSection: View {
 
     private func chainView(kind: PluginChainKind,
                            title: String) -> some View {
+        effectChainView(title: title,
+                        slots: plugins.slots(kind: kind),
+                        kind: kind) { descriptor in
+            plugins.addEffect(descriptor, kind: kind)
+        }
+    }
+
+    /// Selected track's serial AU effect chain. Adding here
+    /// affects only this track; other tracks keep their own
+    /// chains (or stay in the premix with none).
+    private var trackEffectChainView: some View {
+        let trackIndex = store.selectedTrackIndex
+        return effectChainView(
+            title: language.t(.pluginTrackEffects),
+            slots: plugins.effectSlots(trackIndex: trackIndex),
+            kind: .trackEffect) { descriptor in
+            plugins.addTrackEffect(descriptor,
+                                   trackIndex: trackIndex)
+        }
+    }
+
+    private func effectChainView(
+        title: String, slots: [PluginSlot],
+        kind: PluginChainKind,
+        add: @escaping (PluginDescriptor) -> Void) -> some View {
         VStack(alignment: .leading, spacing: LayoutGrid.gap) {
             Text(title)
                 .font(.caption.bold())
                 .foregroundColor(Theme.text)
-            let slots = plugins.slots(kind: kind)
             if slots.isEmpty {
                 Text(language.t(.pluginNone))
                     .font(.caption2)
@@ -665,7 +803,7 @@ struct PluginPanelSection: View {
                     Menu(group.manufacturer) {
                         ForEach(group.effects) { descriptor in
                             Button(descriptor.name) {
-                                plugins.addEffect(descriptor, kind: kind)
+                                add(descriptor)
                             }
                         }
                     }
@@ -695,9 +833,10 @@ struct PluginPanelSection: View {
                 .foregroundColor(Theme.text)
             Menu {
                 Button(language.t(.pluginInstrumentNone)) {
+                    // Graph rebuild snapshot-restores the
+                    // transport; no restart-from-here needed.
                     plugins.setTrackInstrument(nil,
                                                trackIndex: trackIndex)
-                    store.scheduleRestartIfPlaying()
                 }
                 ForEach(groupedInstruments, id: \.manufacturer) { group in
                     Menu(group.manufacturer) {
@@ -705,7 +844,6 @@ struct PluginPanelSection: View {
                             Button(descriptor.name) {
                                 plugins.setTrackInstrument(
                                     descriptor, trackIndex: trackIndex)
-                                store.scheduleRestartIfPlaying()
                             }
                         }
                     }
@@ -786,10 +924,9 @@ struct PluginPanelSection: View {
                 .disabled(!slot.isLoaded)
                 Spacer()
                 Button(language.t(.pluginRemove), role: .destructive) {
+                    // Removal rewires the graph with snapshot
+                    // position restore (PlaybackController).
                     plugins.removeSlot(slot, kind: kind)
-                    if kind == .track {
-                        store.scheduleRestartIfPlaying()
-                    }
                 }
             }
             .font(.caption2)
@@ -1548,7 +1685,8 @@ struct AudioSettingsControls: View {
                 Text(language.t(.renderLoad))
                     .font(.caption)
                     .foregroundStyle(Theme.secondaryText)
-                LevelBar(level: min(1, live.renderLoad))
+                LevelBar(target: { _ in min(1, live.renderLoad) },
+                         smoothed: false)
                 Text("\(Int((live.renderLoad * 100).rounded()))%")
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(live.renderLoad > 0.85
@@ -1663,7 +1801,8 @@ struct LivePanel: View {
                         Text(language.t(.inputLevel))
                             .font(.caption)
                             .foregroundStyle(Theme.secondaryText)
-                        LevelBar(level: live.inputLevel)
+                        LevelBar(target: { _ in live.rawInputLevel },
+                                 active: live.isMonitoring)
                     }
                 }
                 PanelSection(title: language.t(.audioSettingsTitle)) {
@@ -1789,22 +1928,119 @@ struct LivePanel: View {
     }
 }
 
+/// Level-meter ballistics, one spec shared with the web version
+/// Attack is instant (the
+/// bar jumps straight to a louder target), release falls at
+/// 12 dB/s instead of snapping to zero when a note ends or the
+/// input goes quiet, and the peak line holds for 1 s before
+/// falling at the same release rate. Levels are linear 0...1;
+/// the dB/s fall is a per-frame multiplier, so it is frame-rate
+/// independent. This is what stops the meters flashing on/off:
+/// the raw targets are on/off (note velocity, input RMS), the
+/// needle is not.
+struct MeterBallistics {
+    static let releaseDbPerSecond = 12.0
+    static let peakHoldSeconds = 1.0
+    /// -60 dB: below this the needle is parked at zero.
+    static let floor = 0.001
+
+    private(set) var level = 0.0
+    private(set) var peak = 0.0
+    private var peakHoldUntil = 0.0
+    private var lastTime: Double? = nil
+
+    var isSettled: Bool {
+        level <= Self.floor && peak <= Self.floor
+    }
+
+    /// Advance to `now` (seconds, any monotonic clock) chasing
+    /// `target`. Call once per display frame (60 fps).
+    mutating func step(target rawTarget: Double, now: Double) {
+        let target = rawTarget.isFinite
+            ? min(1, max(0, rawTarget)) : 0
+        // Clamp dt so returning from a hidden panel / paused
+        // TimelineView decays smoothly instead of teleporting.
+        let dt = lastTime.map { min(0.25, max(0, now - $0)) } ?? 0
+        lastTime = now
+        if target >= level {
+            level = target // instant attack
+        } else {
+            level = max(target, level * Self.fallFactor(dt))
+        }
+        if target >= peak {
+            peak = target
+            peakHoldUntil = now + Self.peakHoldSeconds
+        } else if now >= peakHoldUntil {
+            // Fall only for the part of the frame past the hold.
+            let fallDt = min(dt, now - peakHoldUntil)
+            peak = max(level, peak * Self.fallFactor(fallDt))
+        }
+        if level < Self.floor { level = 0 }
+        if peak < Self.floor { peak = 0 }
+    }
+
+    private static func fallFactor(_ dt: Double) -> Double {
+        pow(10, -releaseDbPerSecond * dt / 20)
+    }
+}
+
+/// Horizontal level bar with peak-hold line. Samples `target`
+/// from a 60 fps TimelineView and runs it through
+/// MeterBallistics, so callers hand it the raw on/off value.
+/// `active` keeps the clock running while the source is live
+/// (monitoring / playing) so an attack is never missed while
+/// parked; once settled and inactive the clock pauses.
+/// `smoothed: false` renders the raw value (render-load bar,
+/// which is a load gauge, not an audio meter).
 struct LevelBar: View {
-    var level: Double
+    var target: (Date) -> Double
+    var active: Bool = false
+    var smoothed: Bool = true
+    @State private var ballistics = MeterBallistics()
+
     var body: some View {
+        if smoothed {
+            TimelineView(.animation(
+                minimumInterval: 1.0 / 60.0,
+                paused: !active && ballistics.isSettled
+                    && target(Date()) <= MeterBallistics.floor
+            )) { timeline in
+                bar(level: ballistics.level, peak: ballistics.peak)
+                    .onChange(of: timeline.date) { date in
+                        ballistics.step(
+                            target: target(date),
+                            now: date.timeIntervalSinceReferenceDate)
+                    }
+            }
+        } else {
+            bar(level: target(Date()), peak: 0)
+        }
+    }
+
+    private func bar(level: Double, peak: Double) -> some View {
         GeometryReader { geometry in
+            let width = geometry.size.width.isFinite
+                ? max(0, geometry.size.width) : 0
             ZStack(alignment: .leading) {
                 RoundedRectangle(cornerRadius: 3)
                     .fill(Theme.panel)
                 RoundedRectangle(cornerRadius: 3)
                     .fill(level > 0.85 ? Color.red : Theme.playGreen)
-                    .frame(width: (geometry.size.width.isFinite
-                        ? max(0, geometry.size.width) : 0)
-                        * CGFloat(level.isFinite
-                            ? max(0, min(1, level)) : 0))
+                    .frame(width: width * CGFloat(clamped(level)))
+                if peak > MeterBallistics.floor {
+                    Rectangle()
+                        .fill(Color.white.opacity(0.9))
+                        .frame(width: 2)
+                        .offset(x: max(0, width - 2)
+                                * CGFloat(clamped(peak)))
+                }
             }
         }
         .frame(height: 10)
+    }
+
+    private func clamped(_ value: Double) -> Double {
+        value.isFinite ? max(0, min(1, value)) : 0
     }
 }
 
@@ -1816,13 +2052,18 @@ struct VerticalFader: View {
     var value: Double
     var range: ClosedRange<Double>
     var onChange: (Double) -> Void
+    var onCommit: (() -> Void)? = nil
+    /// Local drag mirror (see LabeledSlider): fader ticks must
+    /// not publish into the store — only this handle redraws.
+    @State private var localValue: Double? = nil
+    @State private var dragStartValue: Double? = nil
 
     var body: some View {
         GeometryReader { geometry in
             let height = geometry.size.height.isFinite
                 ? max(0, geometry.size.height) : 0
             let fraction = CGFloat(
-                (value - range.lowerBound)
+                ((localValue ?? value) - range.lowerBound)
                 / max(0.0001, range.upperBound - range.lowerBound))
             let clamped = fraction.isFinite
                 ? min(1, max(0, fraction)) : 0
@@ -1846,12 +2087,30 @@ struct VerticalFader: View {
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0)
                 .onChanged { gesture in
+                    if dragStartValue == nil {
+                        dragStartValue = localValue ?? value
+                    }
                     let usable = max(1, height - 12)
                     let y = min(usable, max(0, gesture.location.y - 6))
                     let newFraction = 1 - Double(y / usable)
-                    onChange(range.lowerBound + newFraction
-                             * (range.upperBound - range.lowerBound))
+                    let newValue = range.lowerBound + newFraction
+                        * (range.upperBound - range.lowerBound)
+                    localValue = newValue
+                    onChange(newValue)
+                }
+                .onEnded { _ in
+                    dragStartValue = nil
+                    onCommit?()
                 })
+            .onChange(of: value) { newValue in
+                // Adopt external changes / commit landing, not a
+                // stale pre-drag snapshot redraw.
+                guard let local = localValue else { return }
+                if abs(newValue - local) < 0.001
+                    || dragStartValue == nil {
+                    localValue = nil
+                }
+            }
         }
     }
 }
@@ -1861,6 +2120,7 @@ struct VerticalFader: View {
 struct PanKnob: View {
     var value: Double // -1...1
     var onChange: (Double) -> Void
+    var onCommit: (() -> Void)? = nil
     @State private var dragStartValue: Double? = nil
 
     var body: some View {
@@ -1884,25 +2144,62 @@ struct PanKnob: View {
                                     start - Double(gesture.translation.height)
                                         / 90)))
             }
-            .onEnded { _ in dragStartValue = nil })
-        .onTapGesture(count: 2) { onChange(0) }
+            .onEnded { _ in dragStartValue = nil; onCommit?() })
+        .onTapGesture(count: 2) { onChange(0); onCommit?() }
     }
 }
 
-/// Segmented vertical level meter (green / amber / red at the top).
+/// Segmented vertical level meter (green / amber / red at the
+/// top) with a white peak-hold line. Self-drives at 60 fps from
+/// a TimelineView sampling `target` (the raw note-velocity
+/// on/off value at the interpolated playhead) through
+/// MeterBallistics: instant attack, 12 dB/s release, 1 s peak
+/// hold. Only this 8 pt column redraws per frame; the clock
+/// pauses once settled while playback is stopped.
 struct VerticalLevelMeter: View {
-    var level: Double
+    var target: (Date) -> Double
+    var active: Bool = false
+    @State private var ballistics = MeterBallistics()
     private let segments = 14
 
     var body: some View {
-        VStack(spacing: 2) {
-            ForEach((0..<segments).reversed(), id: \.self) { segment in
-                let threshold = Double(segment + 1) / Double(segments)
-                RoundedRectangle(cornerRadius: 1)
-                    .fill(color(for: threshold)
-                          .opacity(level >= threshold ? 1 : 0.16))
-                    .frame(width: 8)
-                    .frame(maxHeight: .infinity)
+        TimelineView(.animation(
+            minimumInterval: 1.0 / 60.0,
+            paused: !active && ballistics.isSettled
+                && target(Date()) <= MeterBallistics.floor
+        )) { timeline in
+            meter(level: ballistics.level, peak: ballistics.peak)
+                .onChange(of: timeline.date) { date in
+                    ballistics.step(
+                        target: target(date),
+                        now: date.timeIntervalSinceReferenceDate)
+                }
+        }
+    }
+
+    private func meter(level: Double, peak: Double) -> some View {
+        GeometryReader { geometry in
+            ZStack(alignment: .bottom) {
+                VStack(spacing: 2) {
+                    ForEach((0..<segments).reversed(),
+                            id: \.self) { segment in
+                        let threshold = Double(segment + 1)
+                            / Double(segments)
+                        RoundedRectangle(cornerRadius: 1)
+                            .fill(color(for: threshold)
+                                  .opacity(level >= threshold
+                                           ? 1 : 0.16))
+                            .frame(width: 8)
+                            .frame(maxHeight: .infinity)
+                    }
+                }
+                if peak > MeterBallistics.floor {
+                    Rectangle()
+                        .fill(Color.white.opacity(0.9))
+                        .frame(height: 2)
+                        .offset(y: -max(0, geometry.size.height - 2)
+                                * CGFloat(min(1, peak)))
+                }
             }
         }
     }
@@ -1916,21 +2213,16 @@ struct VerticalLevelMeter: View {
 }
 
 
-/// Compact AU plugin slot inside a mixer channel strip (Logic-style
-/// insert slot): track strips pick an AU instrument as the track's
-/// sound source, the master strip adds AU effects to the master
-/// chain. Fixed height (header 16 + latency 14 + content 36 +
-/// padding) so every
-/// strip's pan/fader rows line up; a master chain longer than one
-/// slot scrolls inside the slot instead of pushing the fader down.
-/// One mixer channel strip skeleton, shared by track and master
-/// strips so every row lands on the same baseline: color bar (4),
-/// two-line track name (28), preset slot (24), pan (32),
-/// fader + meter (80), value (16), M/S footer (24), 8 pt gaps,
-/// 104 pt wide overall. Plugin chains live in the right
-/// inspector, not in the strips.
-private struct ChannelStrip<Preset: View, Pan: View,
-                            Fader: View, Footer: View>: View {
+/// One mixer channel strip skeleton, shared by track and
+/// master strips so every row lands on the same baseline:
+/// color bar (4), two-line track name (28), preset slot (24),
+/// plugin status (30: chain names + bypass/latency, read-only
+/// — editing lives in the right inspector, which follows the
+/// selected strip), pan (32), fader + meter (80), value (16),
+/// M/S footer (24), 8 pt gaps, 104 pt wide overall.
+private struct ChannelStrip<Preset: View, PluginStatus: View,
+                            Pan: View, Fader: View,
+                            Footer: View>: View {
     var color: Color
     var name: String
     var selected: Bool
@@ -1938,6 +2230,7 @@ private struct ChannelStrip<Preset: View, Pan: View,
     var valueText: String
     var onTap: (() -> Void)? = nil
     @ViewBuilder var preset: Preset
+    @ViewBuilder var pluginStatus: PluginStatus
     @ViewBuilder var pan: Pan
     @ViewBuilder var fader: Fader
     @ViewBuilder var footer: Footer
@@ -1971,6 +2264,8 @@ private struct ChannelStrip<Preset: View, Pan: View,
                 .hoverTip(name)
             preset
                 .frame(height: LayoutGrid.smallControl)
+            pluginStatus
+                .frame(height: 30)
             pan
                 .frame(height: LayoutGrid.control)
             fader
@@ -1996,16 +2291,22 @@ private struct ChannelStrip<Preset: View, Pan: View,
 
 struct MixerPanel: View {
     @ObservedObject var store: DocumentStore
-    /// Meters follow the coarse (~15 Hz) playback publish; observing
-    /// it here keeps meter redraws inside the mixer panel instead of
-    /// invalidating the whole window (levels only move while
-    /// playing, since DocumentStore.level returns 0 when stopped).
+    /// Observing playback here keeps strip redraws inside the
+    /// mixer panel instead of invalidating the whole window. The
+    /// meters themselves self-drive at 60 fps (TimelineView +
+    /// MeterBallistics, sampling the interpolated playhead), so
+    /// they attack on the note and fall smoothly between notes
+    /// instead of flashing with the coarse (~15 Hz) publish.
     @ObservedObject private var playback: PlaybackController
+    /// Plugin status rows (names/bypass/latency) refresh when
+    /// any track chain changes or latency is repolled.
+    @ObservedObject private var plugins: PluginHost
     @EnvironmentObject private var language: LanguageStore
 
     init(store: DocumentStore) {
         _store = ObservedObject(wrappedValue: store)
         _playback = ObservedObject(wrappedValue: store.playback)
+        _plugins = ObservedObject(wrappedValue: store.plugins)
     }
 
     var body: some View {
@@ -2039,20 +2340,36 @@ struct MixerPanel: View {
             name: track.name.isEmpty ? "\(index + 1)" : track.name,
             selected: index == store.selectedTrackIndex,
             emphasized: false,
-            valueText: "\(Int((track.volume * 100).rounded()))%",
+            valueText: "\(Int((store.effectiveTrackVolume(
+                trackIndex: index) * 100).rounded()))%",
             onTap: { store.selectedTrackIndex = index }
         ) {
             presetMenu(index: index, track: track, tone: tone,
                        role: role)
+        } pluginStatus: {
+            trackPluginStatus(index: index)
         } pan: {
             panRow(value: store.effectivePan(trackIndex: index),
-                   interactive: true) { pan in
+                   interactive: true,
+                   onCommit: {
+                       store.commitTrackPan(trackIndex: index)
+                   }) { pan in
                 store.setTrackPan(pan, trackIndex: index)
             }
         } fader: {
-            faderRow(value: track.volume, range: 0...1.2,
-                     level: store.level(trackIndex: index),
-                     accessibility: language.t(.volume)) { volume in
+            faderRow(value: store.effectiveTrackVolume(
+                         trackIndex: index),
+                     range: 0...1.2,
+                     levelTarget: { date in
+                         store.level(
+                             trackIndex: index,
+                             atQuarter: store.playback
+                                 .interpolatedQuarter(at: date))
+                     },
+                     accessibility: language.t(.volume),
+                     onCommit: {
+                         store.commitTrackVolume(trackIndex: index)
+                     }) { volume in
                 store.setTrackVolume(volume, trackIndex: index)
             }
         } footer: {
@@ -2101,11 +2418,24 @@ struct MixerPanel: View {
                     cornerRadius: Theme.controlRadius)
                     .stroke(Theme.hairline, lineWidth: 1))
                 .hoverTip(language.t(.accompanimentVolume))
+        } pluginStatus: {
+            masterPluginStatus
         } pan: {
             panRow(value: 0, interactive: false) { _ in }
         } fader: {
             faderRow(value: store.accompanimentVolume, range: 0...1.5,
-                     level: 0,
+                     levelTarget: { date in
+                         // Master meter: loudest track, scaled by
+                         // the master fader (was hardcoded 0).
+                         let quarter = store.playback
+                             .interpolatedQuarter(at: date)
+                         let loudest = store.score.tracks.indices
+                             .map { store.level(trackIndex: $0,
+                                                atQuarter: quarter) }
+                             .max() ?? 0
+                         return loudest
+                             * min(1, store.accompanimentVolume)
+                     },
                      accessibility: language.t(.accompanimentVolume)) {
                 volume in
                 store.accompanimentVolume = volume
@@ -2115,6 +2445,83 @@ struct MixerPanel: View {
             // height as track strips without inventing a master mute.
             Color.clear
         }
+    }
+
+    /// Read-only plugin status for one track strip: first
+    /// plugin name (+N more), then FX count / bypass count /
+    /// channel latency. Tapping the strip selects the track
+    /// and the right inspector shows its full chain.
+    private func trackPluginStatus(index: Int) -> some View {
+        let instrument = plugins.trackSlot(trackIndex: index)
+        let effects = plugins.effectSlots(trackIndex: index)
+        let all = (instrument.map { [$0] } ?? []) + effects
+        let latency = plugins.channelLatency(trackIndex: index)
+        return pluginStatusView(
+            slots: all,
+            detail: effects.isEmpty
+                ? nil : "FX\(effects.count)",
+            latencyMs: all.isEmpty ? nil : latency.milliseconds)
+    }
+
+    private var masterPluginStatus: some View {
+        let slots = plugins.slots(kind: .master)
+        let latency = plugins.channelLatency(trackIndex: nil)
+        return pluginStatusView(
+            slots: slots,
+            detail: slots.isEmpty
+                ? nil : "FX\(slots.count)",
+            latencyMs: slots.isEmpty ? nil : latency.milliseconds)
+    }
+
+    private func pluginStatusView(slots: [PluginSlot],
+                                  detail: String?,
+                                  latencyMs: Double?)
+        -> some View {
+        let bypassed = slots.filter(\.bypassed).count
+        let names = slots.map(\.descriptor.name)
+            .joined(separator: " + ")
+        return VStack(alignment: .leading, spacing: 1) {
+            Text(slots.isEmpty
+                 ? language.t(.pluginNone)
+                 : slots[0].descriptor.name
+                    + (slots.count > 1
+                       ? " +\(slots.count - 1)" : ""))
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(slots.isEmpty
+                                 ? Theme.secondaryText
+                                 : Theme.text)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Text([detail,
+                  // BYP: strip width cannot fit 旁通×n next to
+                  // FX count + latency; full names in tooltip.
+                  bypassed > 0
+                      ? "BYP\(bypassed)" : nil,
+                  latencyMs.map { ms in
+                      // Compact: strip inner width is ~72 pt.
+                      ms >= 10
+                          ? String(format: "%.0fms", ms)
+                          : String(format: "%.1fms", ms)
+                  }]
+                .compactMap { $0 }
+                .joined(separator: " "))
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(Theme.secondaryText)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, LayoutGrid.gap)
+        .padding(.vertical, 3)
+        .background(Theme.background.opacity(0.55))
+        .cornerRadius(Theme.controlRadius)
+        .overlay(RoundedRectangle(
+            cornerRadius: Theme.controlRadius)
+            .stroke(Theme.hairline, lineWidth: 1))
+        .hoverTip(slots.isEmpty
+                  ? language.t(.pluginsTitle)
+                      + ": " + language.t(.pluginNone)
+                  : names)
     }
 
     /// Tone preset selector filling the strip width; applying a
@@ -2170,10 +2577,11 @@ struct MixerPanel: View {
     }
 
     private func panRow(value: Double, interactive: Bool,
+                        onCommit: (() -> Void)? = nil,
                         onChange: @escaping (Double) -> Void)
         -> some View {
         HStack(spacing: LayoutGrid.gap) {
-            PanKnob(value: value, onChange: onChange)
+            PanKnob(value: value, onChange: onChange, onCommit: onCommit)
                 .opacity(interactive ? 1 : 0.35)
                 .allowsHitTesting(interactive)
                 .accessibilityLabel(language.t(.pan))
@@ -2188,15 +2596,18 @@ struct MixerPanel: View {
 
     private func faderRow(value: Double,
                           range: ClosedRange<Double>,
-                          level: Double,
+                          levelTarget: @escaping (Date) -> Double,
                           accessibility: String,
+                          onCommit: (() -> Void)? = nil,
                           onChange: @escaping (Double) -> Void)
         -> some View {
         HStack(alignment: .bottom, spacing: LayoutGrid.gap) {
-            VerticalFader(value: value, range: range, onChange: onChange)
+            VerticalFader(value: value, range: range,
+                          onChange: onChange, onCommit: onCommit)
                 .frame(width: LayoutGrid.control)
                 .accessibilityLabel(accessibility)
-            VerticalLevelMeter(level: level)
+            VerticalLevelMeter(target: levelTarget,
+                               active: playback.isPlaying)
                 .frame(width: LayoutGrid.gap)
                 .accessibilityLabel(language.t(.level))
         }
@@ -2214,7 +2625,6 @@ struct MixerPanel: View {
 struct SettingsPanel: View {
     @ObservedObject var store: DocumentStore
     @EnvironmentObject private var language: LanguageStore
-    var onOpenWebFallback: () -> Void
 
     private var feedback: FeedbackController { store.feedback }
 
@@ -2243,14 +2653,6 @@ struct SettingsPanel: View {
                         .font(.caption)
                         .foregroundStyle(Theme.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
-                }
-                PanelSection(title: language.t(.webFallback)) {
-                    Text(language.t(.webFallbackHint))
-                        .font(.caption)
-                        .foregroundStyle(Theme.secondaryText)
-                    Button(language.t(.openWebFallback)) {
-                        onOpenWebFallback()
-                    }
                 }
                 PanelSection(title: language.t(.bundledSamples)) {
                     Text(language.t(.aboutSamples))

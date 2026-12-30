@@ -74,11 +74,6 @@ stb_vorbis 解码器），不会把整个音色库载入内存。加载后每轨
 也可在音色面板逐轨切换来源：内置采样 / 纯合成 / GP 音色库。
 本工程**不包含**任何 Guitar Pro 采样，只加载你本机已有的音色库。
 
-## 5. 更新内嵌网页兜底版
-
-`Resources/GuitarProReader.html` 是打包时的网页版副本。网页版更新后，
-把最新版同名文件覆盖到该路径重新编译即可（整合时请替换为最新版）。
-
 ## 6. 功能对照（按审计报告 §2 口径标注实现程度）
 
 | 功能 | 实现程度 | 说明 |
@@ -104,7 +99,6 @@ stb_vorbis 解码器），不会把整个音色库载入内存。加载后每轨
 | 歌词 | 🟡 部分 | beat 文本单行显示；歌词轨解析 ❌ |
 | 五线谱 | 🟡 部分 | 音符头/升降号/调号相关拼写/低音谱号；无完整连音线束与休止符雕版 |
 | 中英文切换 | ✅ 已实现 | 双语表 + 即时切换 + 持久化 + 默认跟随系统 |
-| 网页兜底页 | ✅ 已实现 | WKWebView 加载内嵌 HTML，文件面板/麦克风权限已接 |
 | 曲库+状态记忆 | ✅ 已实现 | 搜索/收藏/最近/艺人分组，批量导入文件与文件夹（复制进沙盒+元数据索引），按文件哈希记住速度/循环/混音/选中轨/伴奏设置，Finder/Files「打开方式」已注册 |
 | 跟原曲练（一期） | ✅ 已实现 | 本地音频伴奏轨与谱同播，毫秒偏移对齐，变速/暂停/跳转/循环同步，独立音量/静音，可静音合成轨；YouTube 二期暂缓 |
 | 播放体验 | ✅ 已实现 | 光标三模式（节拍线/小节高亮/只滚动）、拖拽框选小节即循环、Home 回段首/⇧S 跳前奏/[ ] 设循环、专注模式、防休眠、显示缩放档位 |
@@ -142,7 +136,6 @@ GuitarProReader.xcodeproj/   工程 + 共享 scheme
 Sources/GPCore/              解析/模型/合成/布局/GP音色库（纯逻辑）
 Sources/GPApp/               SwiftUI 界面/播放/监听/双语/采样库
 Sources/Vorbis/              stb_vorbis.c（public domain）+ 桥接头
-Resources/GuitarProReader.html  网页兜底版（整合时替换最新版）
 Resources/Samples/           951 个内置采样 FLAC（按乐器分文件夹）+ mapping.json + LICENSES/
 Assets.xcassets/             App 图标 + 强调色
 Info.plist / GuitarProReader.entitlements

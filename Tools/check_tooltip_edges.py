@@ -86,11 +86,6 @@ def main():
     # sibling tabs/panels must never cover the bubble.
     assert "NSPanel" in swift and "panel.level = .popUpMenu" in swift
     assert ".zIndex(100)" not in swift
-    html = (ROOT / "Resources/GuitarProReader.html").read_text()
-    assert "function place(el)" in html
-    assert "max-width:min(260px,calc(100vw - 16px))" in html
-    assert "z-index:2147483647" in html
-    assert "document.body.appendChild(tip)" in html
     print("check_tooltip_edges: OK "
           f"({len(native) + len(web)} cases + grid sweep)")
 

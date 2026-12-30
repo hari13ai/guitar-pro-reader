@@ -130,10 +130,19 @@ public struct Note: Codable, Equatable, Identifiable, Sendable {
     /// staves in GPIF). Encoding these through string/fret clamped
     /// every pitch below 64 to the open-string pitch.
     public var explicitPitch: Int?
+    /// Fingering written in the score, GP encoding: 0 = thumb,
+    /// 1 = index, 2 = middle, 3 = ring, 4 = little; nil = the
+    /// score does not say (GP3-5 signed byte -1, GPIF element
+    /// absent). GPIF letters P/I/M/A/C map to 0/1/2/3/4.
+    /// Optional so scores encoded before these fields existed
+    /// still decode.
+    public var leftFinger: Int?
+    public var rightFinger: Int?
 
     public init(id: UUID = UUID(), string: Int, fret: Int, velocity: Int = 95,
                 techniques: Technique = [], bendSemitones: Double = 0,
-                explicitPitch: Int? = nil) {
+                explicitPitch: Int? = nil,
+                leftFinger: Int? = nil, rightFinger: Int? = nil) {
         self.id = id
         self.string = string
         self.fret = max(0, fret)
@@ -141,6 +150,13 @@ public struct Note: Codable, Equatable, Identifiable, Sendable {
         self.techniques = techniques
         self.bendSemitones = bendSemitones
         self.explicitPitch = explicitPitch
+        self.leftFinger = Self.validFinger(leftFinger)
+        self.rightFinger = Self.validFinger(rightFinger)
+    }
+
+    static func validFinger(_ finger: Int?) -> Int? {
+        guard let finger, (0...4).contains(finger) else { return nil }
+        return finger
     }
 }
 

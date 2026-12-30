@@ -43,15 +43,19 @@ if [ ! -d "$APP_PATH" ]; then
 fi
 
 mkdir -p dist
-ZIP_PATH="dist/InstPro-mac.zip"
-rm -f "$ZIP_PATH"
-echo "==> Zipping to $ZIP_PATH ..."
-ditto -c -k --keepParent "$APP_PATH" "$ZIP_PATH"
+DMG_PATH="dist/InstPro.dmg"
+rm -f "$DMG_PATH"
+echo "==> Packaging DMG to $DMG_PATH ..."
+STAGING=$(mktemp -d)
+cp -R "$APP_PATH" "$STAGING/"
+ln -s /Applications "$STAGING/Applications"
+hdiutil create -volname InstPro -srcfolder "$STAGING" -ov -format UDZO "$DMG_PATH"
+rm -rf "$STAGING"
 
 echo ""
 echo "Done / 完成:"
 echo "  App: $(pwd)/$APP_PATH"
-echo "  Zip: $(pwd)/$ZIP_PATH"
+echo "  DMG: $(pwd)/$DMG_PATH"
 echo ""
 echo "The app is ad-hoc signed for local use. If macOS blocks the first"
 echo "launch, right-click the app and choose Open, or run:"

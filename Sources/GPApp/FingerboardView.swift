@@ -77,11 +77,26 @@ struct FingerboardView: View {
                         .foregroundColor(Theme.secondaryText.opacity(0.7))
                         .lineLimit(1)
                         .truncationMode(.tail)
+                    Text(language.t(.fingerLegend))
+                        .font(.caption2)
+                        .foregroundColor(Theme.secondaryText.opacity(0.7))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                     if let track = store.selectedTrack,
                        !track.isPercussion {
-                        Text(activeNotes.map {
-                            language.stringFretLabel(string: $0.string,
-                                                     fret: $0.fret)
+                        Text(activeNotes.map { note in
+                            var label = language.stringFretLabel(
+                                string: note.string, fret: note.fret)
+                            if let assignment = note.fingerAssignment {
+                                label += " " + language.t(.fingerLabel)
+                                    + assignment.label
+                                    + (assignment.isFromScore ? "" : "*")
+                            }
+                            if let right = Fretboard.rightFingerLabel(
+                                note.rightFinger) {
+                                label += " " + right
+                            }
+                            return label
                         }.joined(separator: "  "))
                             .font(.caption)
                             .foregroundColor(Theme.selection)
@@ -264,7 +279,6 @@ struct FingerboardView: View {
         let metrics = fretboardMetrics(width: width, height: height)
         let flat = PitchName.preferFlats(score: store.score)
         let notes = activeNotes
-        let fingers = Fretboard.suggestedFingers(notes: notes)
 
         // Board
         let board = CGRect(x: metrics.left, y: metrics.top - 4,
@@ -374,14 +388,34 @@ struct FingerboardView: View {
                 : metrics.left + CGFloat(displayFret) * metrics.fretWidth
                     + metrics.fretWidth / 2
             let y = metrics.top + CGFloat(note.string - 1) * metrics.stringSpacing
-            context.fill(
-                Path(ellipseIn: CGRect(x: x - 9, y: y - 9,
-                                       width: 18, height: 18)),
-                with: .color(Theme.accent))
-            let finger = fingers[note.string] ?? 0
+            let circle = Path(ellipseIn: CGRect(
+                x: x - 9, y: y - 9, width: 18, height: 18))
+            if note.isDead {
+                // Dead note: hollow marker, no finger label
+                // (it used to fall back to "0", as if open).
+                context.stroke(circle,
+                               with: .color(Theme.secondaryText),
+                               lineWidth: 1.5)
+                continue
+            }
+            context.fill(circle, with: .color(Theme.accent))
+            guard let assignment = note.fingerAssignment else {
+                continue
+            }
+            if !assignment.isFromScore {
+                // Suggested finger: dashed ring + italic, so it
+                // never reads as fingering written in the score.
+                context.stroke(
+                    circle,
+                    with: .color(Theme.text.opacity(0.8)),
+                    style: StrokeStyle(lineWidth: 1,
+                                       dash: [3, 2]))
+            }
             context.draw(
-                Text(finger == 0 ? "0" : "\(finger)")
-                    .font(.system(size: 11, weight: .bold))
+                Text(assignment.label)
+                    .font(assignment.isFromScore
+                          ? .system(size: 11, weight: .bold)
+                          : .system(size: 11).italic())
                     .foregroundColor(Theme.text),
                 at: CGPoint(x: x, y: y), anchor: .center)
         }

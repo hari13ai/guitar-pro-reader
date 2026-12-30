@@ -26,10 +26,14 @@ final class BackingTrackController: ObservableObject {
     @Published private(set) var fileName: String? = nil
     @Published private(set) var duration: Double = 0
     @Published var offsetMs: Double = 0
-    @Published var volume: Double = 0.9 {
+    /// Not @Published: DocumentStore forwards this object's
+    /// objectWillChange to the whole view tree, so publishing
+    /// every drag tick flickered the entire app. The slider
+    /// reads/writes the plain value; only the player gain moves.
+    var volume: Double = 0.9 {
         didSet { applyVolume() }
     }
-    @Published var muted: Bool = false {
+    var muted: Bool = false {
         didSet { applyVolume() }
     }
 
@@ -63,7 +67,16 @@ final class BackingTrackController: ObservableObject {
     }
 
     private func applyVolume() {
-        player?.volume = muted ? 0 : Float(min(1, max(0, volume)))
+        guard let player else { return }
+        let target = muted ? 0 : Float(min(1, max(0, volume)))
+        // 30 ms fade while playing: drag ticks coalesce into a
+        // smooth glide instead of stepped gain. Direct set when
+        // paused/stopped so cueing starts at the exact level.
+        if player.isPlaying {
+            player.setVolume(target, fadeDuration: 0.03)
+        } else {
+            player.volume = target
+        }
     }
 
     /// Cue and start in sync with the score.

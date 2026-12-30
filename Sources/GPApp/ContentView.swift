@@ -266,7 +266,6 @@ struct ContentView: View {
     @State private var isExporting = false
     @State private var pendingMusicXmlLosses: [MusicXMLLoss] = []
     @State private var showMusicXmlConfirm = false
-    @State private var showWebFallback = false
     @State private var showTrackList = true
     @State private var showInspector = true
     @State private var showInspectorSheet = false
@@ -334,10 +333,6 @@ struct ContentView: View {
             Button(language.t(.cancel), role: .cancel) {}
         } message: {
             Text(musicXmlLossMessage)
-        }
-        .sheet(isPresented: $showWebFallback) {
-            WebFallbackView()
-                .environmentObject(language)
         }
         .sheet(isPresented: Binding(
             get: { store.feedback.showSettlement },
@@ -1280,10 +1275,16 @@ struct ContentView: View {
                     .font(.caption2)
                     .foregroundStyle(Theme.secondaryText)
                     .lineLimit(1)
-                Slider(value: Binding(
-                    get: { track.volume },
-                    set: { store.setTrackVolume($0, trackIndex: index) }),
-                       in: 0...1.2)
+                IsolatedVolumeSlider(
+                    value: store.effectiveTrackVolume(
+                        trackIndex: index),
+                    range: 0...1.2,
+                    onChange: {
+                        store.setTrackVolume($0, trackIndex: index)
+                    },
+                    onCommit: {
+                        store.commitTrackVolume(trackIndex: index)
+                    })
                     .controlSize(.mini)
             }
         }
@@ -1337,9 +1338,11 @@ struct ContentView: View {
             .frame(height: LayoutGrid.control)
             .background(Theme.controlBar)
             hairline
-            // Selected-track summary + its plugin chain (AU
-            // instrument / master / monitor, bypass, open UI,
-            // remove, latency, PDC). Tone / sound-source options
+            // Selected-track summary + plugin sections:
+            // single track channel (Instrument + Insert FX,
+            // follows selection) separate from Master Bus and
+            // Monitor Channel inserts; bypass / open UI /
+            // remove / latency / PDC per slot. Tone options
             // stay in the bottom panel's Tone (Source) tab.
             ScrollView {
                 VStack(alignment: .leading, spacing: LayoutGrid.gap) {
@@ -1554,7 +1557,7 @@ struct ContentView: View {
                     .frame(width: 340)
             }
         case .settings:
-            SettingsPanel(store: store) { showWebFallback = true }
+            SettingsPanel(store: store)
         }
     }
 

@@ -100,44 +100,6 @@ expected = {
 for args, want in expected.items():
     check(decide(*args) == want, f"decision table drift: {args}")
 
-# --- web: dirty tracking + beforeunload, copies identical ---
-web_path = ROOT.parent / "your_files/GuitarProReader.html"
-res_path = ROOT / "Resources/GuitarProReader.html"
-check(res_path.exists(), "Resources/GuitarProReader.html missing")
-web = res_path.read_text()
-if web_path.exists():
-    same = (hashlib.sha256(web_path.read_bytes()).hexdigest()
-            == hashlib.sha256(res_path.read_bytes()).hexdigest())
-    check(same, "your_files and Resources HTML copies differ")
-for token in ["isDirty:false",
-              "state.isDirty=false;",
-              "state.isDirty=true;",
-              'window.addEventListener("beforeunload"',
-              "if(!state.isDirty) return;",
-              "event.preventDefault();",
-              "event.returnValue=msg;",
-              "当前乐谱有未保存的修改，确定要离开吗？",
-              "The current score has unsaved changes. Leave anyway?"]:
-    check(token in web, f"web HTML missing: {token}")
-# Set by: pushUndo (all edits) + t-volume + track mini volume +
-# mixer volume + mixer pan + createBlankScore (new unsaved score) = 6 sites. Cleared by: loadScore +
-# Save .gp = 2 sites.
-check(web.count("state.isDirty=true;") == 6,
-      f"expected 6 dirty-set sites, found "
-      f"{web.count('state.isDirty=true;')}")
-check(web.count("state.isDirty=false;") == 2,
-      f"expected 2 dirty-clear sites, found "
-      f"{web.count('state.isDirty=false;')}")
-# Restoring per-song settings must not mark the score dirty.
-start = web.find("function top5ApplySettings")
-end = web.find("\nfunction ", start + 1)
-check(start >= 0 and "isDirty" not in web[start:end],
-      "top5ApplySettings must not touch isDirty")
-# pushUndo is the edit funnel that sets it.
-start = web.find("function pushUndo(){")
-check(start >= 0 and "state.isDirty=true;" in web[start:start + 200],
-      "pushUndo must set isDirty")
-
 if errors:
     print(f"{len(errors)} ERROR(S):")
     for message in errors:

@@ -52,12 +52,11 @@ for path in swift_files:
     check(path.name in pbx, f"{path.name} not referenced in pbxproj")
     check("import GPCore" not in path.read_text(),
           f"{path.name} imports GPCore (single-target app must not)")
-for name in ["stb_vorbis.c", "GPBridging.h", "GuitarProReader.html",
-             "Samples", "Assets.xcassets", "Info.plist",
+for name in ["stb_vorbis.c", "GPBridging.h",              "Samples", "Assets.xcassets", "Info.plist",
              "GuitarProReader.entitlements", "README.md", "build_app.sh"]:
     check(name in pbx, f"{name} not referenced in pbxproj")
 for rel in ["Sources/Vorbis/stb_vorbis.c", "Sources/Vorbis/GPBridging.h",
-            "Resources/GuitarProReader.html", "Resources/Samples",
+            "Resources/Samples",
             "Assets.xcassets", "Info.plist", "GuitarProReader.entitlements",
             "README.md", "build_app.sh"]:
     check((ROOT / rel).exists(), f"{rel} missing on disk")
@@ -293,7 +292,7 @@ check(result.returncode == 0, f"build_app.sh syntax: {result.stderr}")
 check(bool(script.stat().st_mode & 0o111), "build_app.sh not executable")
 script_text = script.read_text()
 for token in ["xcodebuild", "-scheme GuitarProReader",
-              "-configuration Release", "CODE_SIGN_IDENTITY=-", "ditto"]:
+              "-configuration Release", "CODE_SIGN_IDENTITY=-", "hdiutil"]:
     check(token in script_text, f"build_app.sh missing: {token}")
 
 # --- InstPro rename (display/product name; internal target stays) ---
@@ -308,22 +307,19 @@ check(bundle_info.get("CFBundleDisplayName") == "InstPro",
 check(bundle_info.get("CFBundleName") in ("InstPro", "$(PRODUCT_NAME)"),
       "Info.plist CFBundleName does not resolve to InstPro")
 workflow = (ROOT / ".github/workflows/build-mac.yml").read_text()
-for token in ["Release/InstPro.app", "dist/InstPro-mac.zip",
+for token in ["Release/InstPro.app", "dist/InstPro.dmg",
               "name: InstPro-mac"]:
     check(token in workflow, f"workflow missing: {token}")
 check("GuitarProReader-mac" not in workflow
       and "GuitarProReader.app" not in workflow,
       "workflow still references old product name")
-check("InstPro.app" in script_text and "InstPro-mac.zip" in script_text,
+check("InstPro.app" in script_text and "InstPro.dmg" in script_text,
       "build_app.sh deliverable names are not InstPro")
 app_swift = (ROOT / "Sources/GPApp/GuitarProReaderApp.swift").read_text()
 check('WindowGroup("InstPro")' in app_swift,
       "window title is not InstPro")
-html = (ROOT / "Resources/GuitarProReader.html").read_text(
-    encoding="utf-8", errors="ignore")
-check("<title>InstPro" in html, "web title is not InstPro")
-check("GuitarProReader" not in html,
-      "web version still mentions GuitarProReader")
+check(not (ROOT / "Resources/GuitarProReader.html").exists(),
+      "embedded web version still present")
 
 # --- report ---
 print(f"Swift files: {len(swift_files)} "

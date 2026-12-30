@@ -29,10 +29,14 @@ import UIKit
 //   with AVAudioUnitComponentManager, for instruments (aumu)
 //   and effects (aufx + music effects aumf), unfiltered
 // - master effect chain in the playback engine, monitor effect
-//   chain in the live-input engine, and per-track AU instruments
-//   driven by a MIDI scheduler synced to the transport clock
-//   (the track's built-in render is muted while an AU instrument
-//   is assigned, so the plugin is the track's sound source)
+//   chain in the live-input engine, and a plugin channel per
+//   track: an optional AU instrument (MIDI scheduler synced to
+//   the transport clock; replaces the track's sample render)
+//   and/or a serial AU effect chain. A track with effects but
+//   no active instrument renders as a sample stem through its
+//   effects; a track with neither stays in the premix. Every
+//   track can carry its own chain, independent of the others
+//   and of the master chain.
 // - plugin UI in its own window on macOS: first
 //   AUAudioUnit.requestViewController, which on macOS returns an
 //   NSViewController (AUViewController) and is the route for
@@ -42,8 +46,9 @@ import UIKit
 //   the panel remain the fallback for units with neither.
 // - plugin latency (AUAudioUnit.latency) per slot/channel and
 //   automatic delay compensation (PDC): every channel (render
-//   mix through the master chain, each AU-instrument track, the
-//   monitor chain) is delayed by AVAudioUnitDelay lines in the
+//   mix through the master chain, each per-track plugin
+//   channel, the monitor chain) is delayed by AVAudioUnitDelay
+//   lines in the
 //   engines so all align to the highest-latency channel. Toggle
 //   persisted, default on; latency changes are polled and the
 //   delay lines retimed live without rebuilding the graph.
@@ -81,9 +86,45 @@ struct PluginDescriptor: Codable, Equatable, Identifiable, Sendable {
 }
 
 enum PluginChainKind: String, Codable, Sendable {
-    case master   // playback engine effect chain
-    case monitor  // live-input engine effect chain
-    case track    // per-track AU instrument
+    case master      // playback engine effect chain
+    case monitor     // live-input engine effect chain
+    case track       // per-track AU instrument (one per track)
+    case trackEffect // per-track AU effect (serial chain)
+}
+
+/// One track's plugin channel as wired into the playback
+/// engine: source is the AU instrument when present, else a
+/// sample-stem player node (needsStem); effects run serially
+/// after the source; compensation is this channel's PDC delay.
+struct TrackPluginChannel {
+    var trackIndex: Int
+    var instrument: AVAudioUnit?
+    var effects: [AVAudioUnit]
+    var compensation: Double
+    var needsStem: Bool { instrument == nil }
+
+    /// Identity comparison ignoring compensation, so a
+    /// bypass/latency retime does not rebuild the graph.
+    func hasSameUnits(as other: TrackPluginChannel) -> Bool {
+        trackIndex == other.trackIndex
+            && instrument === other.instrument
+            && effects == other.effects
+    }
+}
+
+/// Everything PluginHost wires into the playback engine.
+struct PlaybackPluginWiring {
+    var masterEffects: [AVAudioUnit]
+    var channels: [TrackPluginChannel]
+    var renderCompensation: Double
+
+    func hasSameUnits(as other: PlaybackPluginWiring) -> Bool {
+        masterEffects == other.masterEffects
+            && channels.count == other.channels.count
+            && zip(channels, other.channels).allSatisfy {
+                $0.hasSameUnits(as: $1)
+            }
+    }
 }
 
 /// One hosted plugin slot in a chain.
@@ -93,8 +134,14 @@ struct PluginSlot: Identifiable, Equatable {
     var bypassed: Bool = false
     var isLoaded: Bool = false
     var errorMessage: String? = nil
-    /// Track index for `.track` slots, nil for effect chains.
+    /// Track index for `.track` / `.trackEffect` slots, nil for
+    /// the master/monitor chains.
     var trackIndex: Int? = nil
+    /// Stable per-slot key, persisted with the assignment, so
+    /// two instances of the same plugin (same track or not)
+    /// keep separate fullState files instead of overwriting
+    /// each other's preset.
+    var slotKey: String = UUID().uuidString
 }
 
 /// Plugin/channel latency in seconds plus the sample rate used to
@@ -116,6 +163,7 @@ final class PluginHost: ObservableObject {
     @Published private(set) var masterSlots: [PluginSlot] = []
     @Published private(set) var monitorSlots: [PluginSlot] = []
     @Published private(set) var trackSlots: [PluginSlot] = []
+    @Published private(set) var trackEffectSlots: [PluginSlot] = []
 
     /// Automatic plugin delay compensation (PDC), default on.
     @Published var pdcEnabled: Bool {
@@ -127,14 +175,13 @@ final class PluginHost: ObservableObject {
         }
     }
 
-    /// Wiring callbacks (set by DocumentStore). Setting them rewires
-    /// immediately with whatever units are already loaded. The
-    /// Double arguments are PDC delay-line times in seconds: for
-    /// playback, the render path (through the master chain) and one
-    /// per instrument unit, aligned with the instruments array; for
-    /// the monitor chain, its single compensation delay.
-    var onPlaybackUnitsChanged:
-        (([AVAudioUnit], [AVAudioUnit], Double, [Double]) -> Void)? {
+    /// Wiring callbacks (set by DocumentStore). Setting them
+    /// rewires immediately with whatever units are already
+    /// loaded. The wiring carries the PDC delay-line times:
+    /// render path (through the master chain) plus one per
+    /// track channel; for the monitor chain, its single
+    /// compensation delay.
+    var onPlaybackUnitsChanged: ((PlaybackPluginWiring) -> Void)? {
         didSet { rewirePlayback() }
     }
     var onMonitorUnitsChanged: (([AVAudioUnit], Double) -> Void)? {
@@ -370,6 +417,7 @@ final class PluginHost: ObservableObject {
         case .master: return masterSlots
         case .monitor: return monitorSlots
         case .track: return trackSlots
+        case .trackEffect: return trackEffectSlots
         }
     }
 
@@ -377,16 +425,59 @@ final class PluginHost: ObservableObject {
         units[slot.id]
     }
 
-    /// Track indexes currently sounded by an AU instrument (their
-    /// built-in render is muted in DocumentStore.play).
+    /// Track indexes currently sounded by an AU instrument
+    /// (loaded and not bypassed; a bypassed instrument hands
+    /// the track back to its sample render/stem instead of
+    /// silencing it).
     var instrumentTrackIndexes: Set<Int> {
-        Set(trackSlots.filter { $0.isLoaded }
+        Set(trackSlots.filter { $0.isLoaded && !$0.bypassed }
             .compactMap(\.trackIndex))
+    }
+
+    /// Tracks with at least one loaded AU effect. The effect
+    /// stays in the channel even while bypassed (dry stem), so
+    /// bypass is a retime, not a graph rebuild.
+    var effectTrackIndexes: Set<Int> {
+        Set(trackEffectSlots.filter { $0.isLoaded }
+            .compactMap(\.trackIndex))
+    }
+
+    /// Tracks sounding through their own plugin channel rather
+    /// than the premix: active AU instrument and/or loaded
+    /// effects. DocumentStore excludes these from the premix.
+    var channelTrackIndexes: Set<Int> {
+        instrumentTrackIndexes.union(effectTrackIndexes)
+    }
+
+    /// Channel tracks whose source is the sample render (no
+    /// active AU instrument): playback renders these as stems
+    /// through their effect chain. A track whose instrument is
+    /// still loading or failed also stems, so it never goes
+    /// silent waiting for the plugin.
+    var stemTrackIndexes: Set<Int> {
+        effectTrackIndexes.subtracting(instrumentTrackIndexes)
+    }
+
+    /// Stable signature of every track chain (descriptor +
+    /// bypass + loaded), for DocumentStore's play fingerprint:
+    /// a chain change while paused must not instant-resume the
+    /// old render.
+    var chainFingerprint: String {
+        (trackSlots + trackEffectSlots)
+            .sorted {
+                ($0.trackIndex ?? -1, $0.slotKey)
+                    < ($1.trackIndex ?? -1, $1.slotKey)
+            }
+            .map {
+                "\($0.trackIndex ?? -1):\($0.descriptor.id)"
+                    + ":\($0.bypassed):\($0.isLoaded)"
+            }
+            .joined(separator: ",")
     }
 
     func addEffect(_ descriptor: PluginDescriptor,
                    kind: PluginChainKind) {
-        guard kind != .track else { return }
+        guard kind == .master || kind == .monitor else { return }
         let slot = PluginSlot(id: UUID(), descriptor: descriptor)
         if kind == .master {
             masterSlots.append(slot)
@@ -417,6 +508,23 @@ final class PluginHost: ObservableObject {
         trackSlots.first { $0.trackIndex == trackIndex }
     }
 
+    /// Appends an AU effect to one track's serial chain. Any
+    /// track can carry effects, with or without an AU
+    /// instrument, independent of every other track.
+    func addTrackEffect(_ descriptor: PluginDescriptor,
+                        trackIndex: Int) {
+        let slot = PluginSlot(id: UUID(), descriptor: descriptor,
+                              trackIndex: trackIndex)
+        trackEffectSlots.append(slot)
+        persistSlots(kind: .trackEffect)
+        instantiate(slot: slot, kind: .trackEffect)
+    }
+
+    /// One track's effect slots in chain (insertion) order.
+    func effectSlots(trackIndex: Int) -> [PluginSlot] {
+        trackEffectSlots.filter { $0.trackIndex == trackIndex }
+    }
+
     func removeSlot(_ slot: PluginSlot, kind: PluginChainKind) {
         saveState(slot: slot, kind: kind)
         allNotesOff(slotID: slot.id)
@@ -428,6 +536,8 @@ final class PluginHost: ObservableObject {
         case .master: masterSlots.removeAll { $0.id == slot.id }
         case .monitor: monitorSlots.removeAll { $0.id == slot.id }
         case .track: trackSlots.removeAll { $0.id == slot.id }
+        case .trackEffect:
+            trackEffectSlots.removeAll { $0.id == slot.id }
         }
         persistSlots(kind: kind)
         rewire(kind: kind)
@@ -457,7 +567,15 @@ final class PluginHost: ObservableObject {
             loadedOutOfProcess[slot.id] = nil
             pendingUIOpen.remove(slot.id)
         }
+        for slot in trackEffectSlots {
+            saveState(slot: slot, kind: .trackEffect)
+            closePluginWindow(slotID: slot.id)
+            units[slot.id] = nil
+            loadedOutOfProcess[slot.id] = nil
+            pendingUIOpen.remove(slot.id)
+        }
         trackSlots = []
+        trackEffectSlots = []
         currentSongHash = hash
         guard hash != nil else {
             rewirePlayback()
@@ -466,6 +584,11 @@ final class PluginHost: ObservableObject {
         trackSlots = Self.loadPersistedSlots(kind: .track, hash: hash)
         for slot in trackSlots {
             instantiate(slot: slot, kind: .track)
+        }
+        trackEffectSlots = Self.loadPersistedSlots(
+            kind: .trackEffect, hash: hash)
+        for slot in trackEffectSlots {
+            instantiate(slot: slot, kind: .trackEffect)
         }
         rewirePlayback()
     }
@@ -565,27 +688,45 @@ final class PluginHost: ObservableObject {
             if let i = trackSlots.firstIndex(where: { $0.id == id }) {
                 change(&trackSlots[i])
             }
+        case .trackEffect:
+            if let i = trackEffectSlots.firstIndex(
+                where: { $0.id == id }) {
+                change(&trackEffectSlots[i])
+            }
         }
     }
 
     private func rewire(kind: PluginChainKind) {
         switch kind {
-        case .master, .track: rewirePlayback()
+        case .master, .track, .trackEffect: rewirePlayback()
         case .monitor: rewireMonitor()
         }
     }
 
     private func rewirePlayback() {
-        let effects = masterSlots.compactMap { units[$0.id] }
-        let instrumentSlots = trackSlots.filter { units[$0.id] != nil }
-        let instruments = instrumentSlots.compactMap { units[$0.id] }
         let plan = pdcPlan
-        let instrumentDelays = instrumentSlots.map {
-            plan.trackCompensation[$0.trackIndex ?? -1] ?? 0
+        // One channel per track that has an active instrument
+        // and/or loaded effects, in track order. A bypassed or
+        // still-loading instrument is not wired as the source:
+        // the channel stems the sample render through the
+        // effects (or, with no effects, the track is simply
+        // back in the premix and has no channel).
+        let channels = channelTrackIndexes.sorted().map { index in
+            TrackPluginChannel(
+                trackIndex: index,
+                instrument: trackSlot(trackIndex: index).flatMap {
+                    slot in
+                    slot.isLoaded && !slot.bypassed
+                        ? units[slot.id] : nil
+                },
+                effects: effectSlots(trackIndex: index)
+                    .compactMap { units[$0.id] },
+                compensation: plan.trackCompensation[index] ?? 0)
         }
-        onPlaybackUnitsChanged?(effects, instruments,
-                                plan.masterCompensation,
-                                instrumentDelays)
+        onPlaybackUnitsChanged?(PlaybackPluginWiring(
+            masterEffects: masterSlots.compactMap { units[$0.id] },
+            channels: channels,
+            renderCompensation: plan.masterCompensation))
     }
 
     private func rewireMonitor() {
@@ -596,15 +737,18 @@ final class PluginHost: ObservableObject {
 
     // MARK: Latency + PDC (plugin delay compensation)
     //
-    // Channels: the render mix (through the master effect chain),
-    // each AU-instrument track (straight to the mixer, bypassing
-    // the master chain), and the monitor chain. A channel's
-    // latency is the sum of its loaded, non-bypassed units'
-    // AUAudioUnit.latency (seconds). PDC delays every channel by
-    // (max channel latency - own latency) with AVAudioUnitDelay
-    // lines in the playback/monitor engines, so all channels sound
-    // aligned at the maximum. Tracks without an AU instrument are
-    // part of the render mix and inherit its compensation.
+    // Channels: the render mix (through the master effect
+    // chain), each per-track plugin channel (AU instrument
+    // and/or serial track effects, straight to the mixer,
+    // bypassing the master chain), and the monitor chain. A
+    // channel's latency is the sum of its loaded, non-bypassed
+    // units' AUAudioUnit.latency (seconds) — for a track, its
+    // instrument (when active) plus every effect in its chain.
+    // PDC delays every channel by (max channel latency - own
+    // latency) with AVAudioUnitDelay lines in the
+    // playback/monitor engines, so all channels sound aligned
+    // at the maximum. Tracks with no plugin channel are part
+    // of the render mix and inherit its compensation.
 
     /// Pure alignment math, mirrored by
     /// Tools/check_plugin_latency.py: compensation per channel so
@@ -636,11 +780,21 @@ final class PluginHost: ObservableObject {
         let monitor = monitorSlots.reduce(0) {
             $0 + effectiveLatency($1)
         }
+        // Per-track channel latency: active instrument plus
+        // serial effects. Only real channels enter the PDC
+        // target; a bypassed instrument with no effects is
+        // back in the premix and must not raise the target.
         var trackLatency: [Int: Double] = [:]
-        for slot in trackSlots {
-            if let index = slot.trackIndex {
-                trackLatency[index] = effectiveLatency(slot)
+        for index in channelTrackIndexes {
+            var latency = 0.0
+            if let slot = trackSlot(trackIndex: index),
+               instrumentTrackIndexes.contains(index) {
+                latency += effectiveLatency(slot)
             }
+            for slot in effectSlots(trackIndex: index) {
+                latency += effectiveLatency(slot)
+            }
+            trackLatency[index] = latency
         }
         let trackIndexes = trackLatency.keys.sorted()
         let channels = [master, monitor]
@@ -678,15 +832,27 @@ final class PluginHost: ObservableObject {
             sampleRate: sampleRate(for: slot))
     }
 
-    /// Channel latency for the mixer strips: nil trackIndex is the
-    /// master/render channel; a track with an AU instrument is its
-    /// own channel, a track without one rides the render mix.
+    /// First loaded slot on a track (instrument, then effects),
+    /// for sample-rate conversion of its latency readout.
+    private func firstLoadedSlot(trackIndex: Int) -> PluginSlot? {
+        if let slot = trackSlot(trackIndex: trackIndex),
+           units[slot.id] != nil {
+            return slot
+        }
+        return effectSlots(trackIndex: trackIndex)
+            .first { units[$0.id] != nil }
+    }
+
+    /// Channel latency for the mixer strips / inspector: nil
+    /// trackIndex is the master/render channel; a track with a
+    /// plugin channel reports its own chain latency, a track
+    /// without one rides the render mix.
     func channelLatency(trackIndex: Int?) -> PluginLatencyInfo {
         let plan = pdcPlan
         if let trackIndex, let latency = plan.trackLatency[trackIndex] {
             return PluginLatencyInfo(
                 seconds: latency,
-                sampleRate: sampleRate(for: trackSlot(
+                sampleRate: sampleRate(for: firstLoadedSlot(
                     trackIndex: trackIndex)))
         }
         return PluginLatencyInfo(
@@ -745,6 +911,21 @@ final class PluginHost: ObservableObject {
             at: folder, withIntermediateDirectories: true)
         let trackPart = slot.trackIndex.map { "-\($0)" } ?? ""
         return folder.appendingPathComponent(
+            "\(kind.rawValue)-\(slot.descriptor.id)\(trackPart)"
+                + "-\(slot.slotKey).plist")
+    }
+
+    /// Pre-slotKey state filename, read as a migration fallback
+    /// so presets saved before per-slot files still restore.
+    private func legacyStateFileURL(slot: PluginSlot,
+                                    kind: PluginChainKind) -> URL? {
+        guard let support = FileManager.default.urls(
+            for: .applicationSupportDirectory,
+            in: .userDomainMask).first else { return nil }
+        let folder = support.appendingPathComponent(
+            "GuitarProReader/PluginStates", isDirectory: true)
+        let trackPart = slot.trackIndex.map { "-\($0)" } ?? ""
+        return folder.appendingPathComponent(
             "\(kind.rawValue)-\(slot.descriptor.id)\(trackPart).plist")
     }
 
@@ -764,9 +945,13 @@ final class PluginHost: ObservableObject {
     }
 
     private func restoreState(slot: PluginSlot, kind: PluginChainKind) {
-        guard let unit = units[slot.id],
-              let url = stateFileURL(slot: slot, kind: kind),
-              let data = try? Data(contentsOf: url) else { return }
+        guard let unit = units[slot.id] else { return }
+        let urls = [stateFileURL(slot: slot, kind: kind),
+                    legacyStateFileURL(slot: slot, kind: kind)]
+            .compactMap { $0 }
+        guard let data = urls.lazy.compactMap({
+            try? Data(contentsOf: $0)
+        }).first else { return }
         if let object = try? PropertyListSerialization.propertyList(
                 from: data, options: [], format: nil),
            let state = object as? [String: Any] {
@@ -786,20 +971,29 @@ final class PluginHost: ObservableObject {
         var descriptor: PluginDescriptor
         var bypassed: Bool
         var trackIndex: Int?
+        /// Optional so assignments saved before per-slot state
+        /// files still decode (they get a fresh key).
+        var slotKey: String?
     }
 
     private static func defaultsKey(kind: PluginChainKind,
                                     hash: String?) -> String {
-        kind == .track
-            ? "auTrackSlots.\(hash ?? "none")"
-            : "auSlots.\(kind.rawValue)"
+        switch kind {
+        case .track:
+            return "auTrackSlots.\(hash ?? "none")"
+        case .trackEffect:
+            return "auTrackEffectSlots.\(hash ?? "none")"
+        case .master, .monitor:
+            return "auSlots.\(kind.rawValue)"
+        }
     }
 
     private func persistSlots(kind: PluginChainKind) {
         let persisted = slots(kind: kind).map {
             PersistedSlot(descriptor: $0.descriptor,
                           bypassed: $0.bypassed,
-                          trackIndex: $0.trackIndex)
+                          trackIndex: $0.trackIndex,
+                          slotKey: $0.slotKey)
         }
         if let data = try? JSONEncoder().encode(persisted) {
             UserDefaults.standard.set(
@@ -819,7 +1013,8 @@ final class PluginHost: ObservableObject {
         return persisted.map {
             PluginSlot(id: UUID(), descriptor: $0.descriptor,
                        bypassed: $0.bypassed,
-                       trackIndex: $0.trackIndex)
+                       trackIndex: $0.trackIndex,
+                       slotKey: $0.slotKey ?? UUID().uuidString)
         }
     }
 

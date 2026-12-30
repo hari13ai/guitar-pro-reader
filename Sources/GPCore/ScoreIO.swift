@@ -265,6 +265,16 @@ enum GpifWriter {
             element += "<Property name=\"HopoDestination\"><Enable/></Property>"
         }
         element += "</Properties>"
+        // Fingering elements (letters P/I/M/A/C = thumb...little),
+        // the form GPIF readers (incl. ours) parse back.
+        let fingerLetters = ["P", "I", "M", "A", "C"]
+        if let left = note.leftFinger, fingerLetters.indices.contains(left) {
+            element += "<LeftFingering>\(fingerLetters[left])</LeftFingering>"
+        }
+        if let right = note.rightFinger,
+           fingerLetters.indices.contains(right) {
+            element += "<RightFingering>\(fingerLetters[right])</RightFingering>"
+        }
         if note.techniques.contains(.tie) {
             element += "<Tie><Destination/></Tie>"
         }

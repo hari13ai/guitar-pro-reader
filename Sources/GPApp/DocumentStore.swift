@@ -1,6 +1,7 @@
 import Foundation
 import SwiftUI
 import Combine
+import AVFoundation  // plugin wiring types from PluginHost
 
 /// Playback cursor rendering mode.
 enum CursorMode: String, CaseIterable, Sendable {
@@ -122,8 +123,40 @@ final class DocumentStore: ObservableObject {
                                       forKey: "fretboardCollapsed")
         }
     }
-    @Published var accompanimentVolume: Double = 0.85 {
+    /// Master fader. Deliberately NOT @Published: a drag fires
+    /// dozens of ticks per second and publishing each one
+    /// invalidated every view observing the store (score canvas,
+    /// track list, panels) — the whole app flickered while the
+    /// sound stuttered. The fader views keep a local mirror for
+    /// their own redraw; here the value only retargets the
+    /// playback gain ramp (see GainRamp).
+    var accompanimentVolume: Double = 0.85 {
         didSet { playback.accompanimentVolume = Float(accompanimentVolume) }
+    }
+    /// Track volumes being dragged, by track index. Kept out of
+    /// `score` until the drag commits: mutating the @Published
+    /// score per tick invalidated the whole view tree, and the
+    /// old code also scheduled a playback restart (full
+    /// re-render from the playhead) 120 ms after every tick, so
+    /// a slow drag restarted playback repeatedly. During a drag
+    /// nothing publishes and nothing restarts; on commit the
+    /// value lands in the score once and at most one coalesced
+    /// restart re-renders with the new balance (track gain is
+    /// baked into the premix render, there is no per-track gain
+    /// node to ramp for non-plugin tracks).
+    private var pendingTrackVolumes: [Int: Double] = [:]
+    private var pendingTrackPans: [Int: Double] = [:]
+
+    /// Volume a fader should show: the in-flight drag value if
+    /// any, else the score's.
+    func effectiveTrackVolume(trackIndex: Int) -> Double {
+        if let pending = pendingTrackVolumes[trackIndex] {
+            return pending
+        }
+        guard score.tracks.indices.contains(trackIndex) else {
+            return 0.8
+        }
+        return score.tracks[trackIndex].volume
     }
     // Top-5 additions: library/state, backing track, playback modes,
     // keyboard editing.
@@ -206,7 +239,7 @@ final class DocumentStore: ObservableObject {
     let playback = PlaybackController()
     let samples = SampleLibrary()
     /// Audio Unit plugin host (master/monitor effects, per-track
-    /// AU instruments). See PluginHost.swift.
+    /// AU instrument + serial effect chains). See PluginHost.swift.
     let plugins = PluginHost()
     let language = LanguageStore()
     /// Live input (monitor/tuner/pitch tracking) and note feedback.
@@ -304,13 +337,8 @@ final class DocumentStore: ObservableObject {
             }
             .store(in: &cancellables)
         feedback.bind(store: self, live: live)
-        plugins.onPlaybackUnitsChanged = {
-            [weak self] effects, instruments,
-            renderCompensation, instrumentCompensations in
-            self?.playback.setPluginUnits(
-                effects: effects, instruments: instruments,
-                renderCompensation: renderCompensation,
-                instrumentCompensations: instrumentCompensations)
+        plugins.onPlaybackUnitsChanged = { [weak self] wiring in
+            self?.playbackUnitsChanged(wiring: wiring)
         }
         plugins.onMonitorUnitsChanged = { [weak self] units, comp in
             self?.live.setMonitorPluginUnits(
@@ -437,6 +465,7 @@ final class DocumentStore: ObservableObject {
     }
 
     func effectivePan(trackIndex: Int) -> Double {
+        if let pending = pendingTrackPans[trackIndex] { return pending }
         guard score.tracks.indices.contains(trackIndex) else { return 0 }
         return Mixer.role(track: score.tracks[trackIndex],
                           tone: tone(for: trackIndex),
@@ -444,14 +473,19 @@ final class DocumentStore: ObservableObject {
                           trackIndex: trackIndex).pan
     }
 
-    /// Per-track level for the mixer meter, from notes sounding now.
-    func level(trackIndex: Int) -> Double {
-        guard playback.isPlaying,
+    /// Per-track meter target, from notes sounding now. The meter
+    /// samples this at 60 fps with the interpolated playhead
+    /// (`atQuarter`), so attacks land on the note instead of on the
+    /// next coarse (~15 Hz) publish; MeterBallistics smooths the
+    /// on/off target into a falling needle. Zero while stopped or
+    /// in count-in, so the meter decays instead of snapping off.
+    func level(trackIndex: Int, atQuarter: Double? = nil) -> Double {
+        guard playback.isPlaying, !playback.isInCountIn,
               score.tracks.indices.contains(trackIndex),
               !mutedTracks.contains(trackIndex) else { return 0 }
         let track = score.tracks[trackIndex]
         let starts = measureStarts
-        let quarter = playback.currentQuarter
+        let quarter = atQuarter ?? playback.currentQuarter
         let measureIndex = measureIndex(atQuarter: quarter)
         guard let measure = track.measures[safe: measureIndex] else { return 0 }
         var level = 0.0
@@ -485,6 +519,7 @@ final class DocumentStore: ObservableObject {
     // MARK: Per-song state (hash-keyed)
 
     func captureState() -> SongState {
+        flushPendingTrackVolumes()
         var state = SongState()
         state.speed = speed
         state.loopEnabled = loopEnabled
@@ -659,6 +694,8 @@ final class DocumentStore: ObservableObject {
               hash: String? = nil) {
         saveCurrentState()
         stateSaveTask?.cancel()
+        pendingTrackVolumes.removeAll()
+        pendingTrackPans.removeAll()
         // Rebuild the whole audio graph on score change (audit B3).
         playback.resetForNewScore()
         backing.unload()
@@ -825,7 +862,7 @@ final class DocumentStore: ObservableObject {
                 "\(countIn)", "\(repeatExpand)", "\(fixedTempo)",
                 "\(synthMuted)", "\(backing.offsetMs)",
                 "\(feedback.isEnabled && feedback.muteMyTrack)",
-                "\(plugins.instrumentTrackIndexes.sorted())",
+                "\(plugins.chainFingerprint)",
                 tonePart].joined(separator: "|")
     }
 
@@ -843,25 +880,167 @@ final class DocumentStore: ObservableObject {
         return quarter
     }
 
+    /// Render mute set (user/feedback state only; plugin
+    /// routing is separate below so focus/solo semantics stay
+    /// distinguishable from plugin exclusion).
+    private func renderMutedTracks() -> Set<Int> {
+        var muted = synthMuted
+            ? Set(score.tracks.indices) : mutedTracks
+        if feedback.isEnabled, feedback.muteMyTrack {
+            muted.insert(selectedTrackIndex)
+        }
+        return muted
+    }
+
+    /// Tracks the user can hear right now (focus wins over
+    /// mute, solo wins over mute, mirroring Synth.audibleTracks;
+    /// synthMuted and feedback-mute silence their tracks).
+    private func userAudibleTrackIndexes() -> Set<Int> {
+        if synthMuted { return [] }
+        var audible: Set<Int>
+        if focusTrack {
+            audible = [selectedTrackIndex]
+        } else if !soloTracks.isEmpty {
+            audible = soloTracks
+        } else {
+            audible = Set(score.tracks.indices)
+                .subtracting(mutedTracks)
+        }
+        if feedback.isEnabled, feedback.muteMyTrack {
+            audible.remove(selectedTrackIndex)
+        }
+        return audible.intersection(Set(score.tracks.indices))
+    }
+
+    /// Plugin-channel tracks excluded from the premix (they
+    /// sound through their own channel: AU instrument and/or
+    /// stem through track effects).
+    private func excludedTrackIndexes() -> Set<Int> {
+        plugins.channelTrackIndexes
+            .intersection(userAudibleTrackIndexes())
+    }
+
+    /// Tracks rendered as stems through their effect chain
+    /// (plugin channel without an active AU instrument).
+    private func stemTrackIndexes() -> Set<Int> {
+        plugins.stemTrackIndexes
+            .intersection(userAudibleTrackIndexes())
+    }
+
+    /// Plugin units changed (load/remove/replace/reload, or a
+    /// compensation-only retime for bypass/latency/PDC). A graph
+    /// rebuild snapshot-restores the transport inside
+    /// PlaybackController; here the companions that live outside
+    /// it — AU-instrument MIDI schedule and backing track — are
+    /// re-synced to the same snapshot so nothing restarts from
+    /// the top or drifts by the rebuild gap. Selection and
+    /// lastPlayStartQuarter are deliberately untouched.
+    private func playbackUnitsChanged(
+        wiring: PlaybackPluginWiring) {
+        let wasPaused = playback.isPaused
+        let wasPlaying = !wasPaused && (playback.isPlaying
+            || playback.isRendering)
+        let quarter = playback.interpolatedQuarter(at: Date())
+        let elapsed = playback.performanceElapsed
+        let countInRemaining = playback.countInRemainingSeconds
+        let rebuilt = playback.setPluginUnits(
+            wiring: wiring,
+            updatedMutedTracks: renderMutedTracks(),
+            updatedExcludedTracks: excludedTrackIndexes(),
+            updatedStemTracks: stemTrackIndexes())
+        // Compensation-only retime (bypass etc.) never interrupts
+        // playback; an idle rebuild has nothing to re-sync. The
+        // isPlaying/isPaused re-check covers a snapshot that
+        // landed in the final tail and finished instead.
+        guard rebuilt, wasPlaying || wasPaused,
+              playback.isPlaying || playback.isPaused else { return }
+        // The resumed performance already reflects the new units,
+        // so a later Shift+Space resume needs no re-render.
+        lastPlayFingerprint = playFingerprint()
+        restartInstrumentScheduleAfterGraphRebuild(
+            quarter: quarter, elapsed: elapsed,
+            countInRemaining: countInRemaining)
+        if backing.isLoaded {
+            startBacking(fromQuarter: quarter,
+                         countInSeconds: countInRemaining)
+            if wasPaused { backing.pause() }
+        }
+    }
+
+    /// Rebuilds the AU-instrument note schedule for a performance
+    /// already in progress at `quarter` / `elapsed` seconds, so a
+    /// newly added instrument joins at the current position (and
+    /// a removed one drops out) instead of the schedule built at
+    /// play-press time. The scheduler computes
+    /// local = performanceElapsed - countInSeconds, so the offset
+    /// passed here anchors local time to the snapshot: 0 at the
+    /// snapshot quarter non-loop (plus any count-in still to
+    /// run), music-seconds-into-the-loop in loop mode (schedule
+    /// built from the loop head, so wraps stay on the loop).
+    /// Notes already sounding at the snapshot retrigger via the
+    /// scheduler's fired-index scan.
+    private func restartInstrumentScheduleAfterGraphRebuild(
+        quarter: Double, elapsed: Double,
+        countInRemaining: Double) {
+        var renderScore = score
+        if fixedTempo {
+            renderScore.tempoMap = [TempoPoint(quarter: 0,
+                                               bpm: score.tempo)]
+        }
+        let startQuarter: Double
+        let endQuarter: Double
+        let offset: Double
+        if loopEnabled {
+            let starts = score.measureStartQuarters()
+            let loopStart = starts[safe: loopStartMeasure] ?? 0
+            let endMeasure = min(loopEndMeasure,
+                                 max(0, score.measureCount - 1))
+            if let track = score.tracks.first,
+               let measure = track.measures[safe: endMeasure],
+               let measureStart = starts[safe: endMeasure] {
+                endQuarter = measureStart + measure.quarterNotes
+            } else {
+                endQuarter = score.totalQuarters
+            }
+            startQuarter = loopStart
+            let intoLoop = max(0,
+                renderScore.seconds(atQuarter: quarter, speed: speed)
+                - renderScore.seconds(atQuarter: loopStart,
+                                      speed: speed))
+            offset = elapsed - intoLoop
+        } else {
+            startQuarter = quarter
+            endQuarter = score.totalQuarters
+            offset = elapsed + countInRemaining
+        }
+        plugins.startInstrumentSchedule(
+            score: renderScore, startQuarter: startQuarter,
+            endQuarter: endQuarter, loop: loopEnabled,
+            countInSeconds: offset, speed: speed,
+            transpose: transpose, capoSimulation: capoSimulation,
+            mutedTracks: mutedTracks, soloTracks: soloTracks,
+            focusTrack: focusTrack ? selectedTrackIndex : nil,
+            elapsed: { [weak self] in
+                self?.playback.performanceElapsed ?? 0
+            },
+            isPlaying: { [weak self] in
+                self?.playback.isPlaying ?? false
+            })
+    }
+
     /// - Parameter recordStart: false for internal restarts that
     ///   must not move the Logic-style start point (e.g. re-rendering
     ///   at the current position after a speed change mid-play).
     func play(fromQuarter quarter: Double, recordStart: Bool = true) {
         guard canPlayOrExport else { return }
+        flushPendingTrackVolumes()
         lastPlayFingerprint = playFingerprint()
         var options = RenderOptions()
         options.speed = speed
         options.metronome = metronome
-        options.mutedTracks = synthMuted
-            ? Set(score.tracks.indices) : mutedTracks
-        // Tracks sounded by an AU instrument are muted in the
-        // built-in render; the plugin plays them live via MIDI.
-        options.mutedTracks.formUnion(plugins.instrumentTrackIndexes)
-        if feedback.isEnabled, feedback.muteMyTrack {
-            // The player supplies this track live; mute its synth so
-            // the microphone hears only the real instrument.
-            options.mutedTracks.insert(selectedTrackIndex)
-        }
+        options.mutedTracks = renderMutedTracks()
+        options.excludedTracks = excludedTrackIndexes()
+        options.stemTrackIndexes = stemTrackIndexes()
         options.soloTracks = soloTracks
         options.focusTrack = focusTrack ? selectedTrackIndex : nil
         options.tones = tones
@@ -1628,16 +1807,61 @@ final class DocumentStore: ObservableObject {
         mutate { $0.title = title }
     }
 
+    /// Drag tick: record only. No @Published mutation, no
+    /// restart — see `pendingTrackVolumes`.
     func setTrackVolume(_ volume: Double, trackIndex: Int) {
         guard score.tracks.indices.contains(trackIndex) else { return }
-        score.tracks[trackIndex].volume = min(1.2, max(0, volume))
+        pendingTrackVolumes[trackIndex] = min(1.2, max(0, volume))
+    }
+
+    /// Drag ended: land the value in the score once (one
+    /// publish) and, if it changed while playing, one coalesced
+    /// restart so the premix re-renders at the new balance.
+    func commitTrackVolume(trackIndex: Int) {
+        guard let volume = pendingTrackVolumes
+            .removeValue(forKey: trackIndex),
+              score.tracks.indices.contains(trackIndex),
+              abs(score.tracks[trackIndex].volume - volume) > 0.0005
+        else { return }
+        score.tracks[trackIndex].volume = volume
         isDirty = true
         scheduleRestartIfPlaying()
     }
 
+    /// Land any in-flight drag values without restarting (play
+    /// press / state capture render or persist from `score`, so
+    /// they must see the dragged value even if a commit was
+    /// somehow missed).
+    private func flushPendingTrackVolumes() {
+        guard !pendingTrackVolumes.isEmpty
+            || !pendingTrackPans.isEmpty else { return }
+        for (index, volume) in pendingTrackVolumes
+        where score.tracks.indices.contains(index) {
+            score.tracks[index].volume = volume
+        }
+        for (index, pan) in pendingTrackPans
+        where score.tracks.indices.contains(index) {
+            score.tracks[index].pan = pan
+        }
+        pendingTrackVolumes.removeAll()
+        pendingTrackPans.removeAll()
+        isDirty = true
+    }
+
+    /// Pan drag isolation, same contract as volume: ticks only
+    /// update the pending value (no publish/restart/flicker);
+    /// commit lands once with one coalesced restart.
     func setTrackPan(_ pan: Double, trackIndex: Int) {
         guard score.tracks.indices.contains(trackIndex) else { return }
-        score.tracks[trackIndex].pan = min(1, max(-1, pan))
+        pendingTrackPans[trackIndex] = min(1, max(-1, pan))
+    }
+
+    func commitTrackPan(trackIndex: Int) {
+        guard let pan = pendingTrackPans.removeValue(forKey: trackIndex),
+              score.tracks.indices.contains(trackIndex),
+              abs(score.tracks[trackIndex].pan - pan) > 0.0005
+        else { return }
+        score.tracks[trackIndex].pan = pan
         isDirty = true
         scheduleRestartIfPlaying()
     }

@@ -868,7 +868,11 @@ struct ScoreCanvasView: View, Equatable {
                 at: CGPoint(x: placement.x + 2, y: systemY + 12),
                 anchor: .leading)
 
-            // Time signature at system start / on change
+            // Time signature at system start / on change. It sits
+            // in the dedicated zone TabLayout reserves at the
+            // measure's left edge (first beat starts after it);
+            // x matches the layout's sigExtra calculation, shifted
+            // right past a repeat-start sign when present.
             let previous = track.measures[safe: measureIndex - 1]
             let isSystemStart = index.systemStartMeasures
                 .contains(measureIndex)
@@ -878,10 +882,11 @@ struct ScoreCanvasView: View, Equatable {
                 let signature = "\(measure.timeSignatureNumerator)/\(measure.timeSignatureDenominator)"
                 context.draw(
                     Text(signature)
-                        .font(.system(size: 11, weight: .bold,
+                        .font(.system(size: 11 * min(2.5, max(0.5, store.zoom)), weight: .bold,
                                       design: .serif))
                         .foregroundColor(Theme.secondaryText),
-                    at: CGPoint(x: placement.x + 14,
+                    at: CGPoint(x: placement.x
+                                    + (measure.repeatStart ? 18 : 6) * min(2.5, max(0.5, store.zoom)),
                                 y: tabTop + CGFloat(stringCount - 1)
                                     * layout.stringSpacing / 2),
                     anchor: .leading)

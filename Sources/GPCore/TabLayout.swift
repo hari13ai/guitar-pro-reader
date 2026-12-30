@@ -207,6 +207,29 @@ public enum TabLayoutEngine: Sendable {
             if wrap, innerWidth < 560 { n = min(n, 2) }
             return n
         }
+        // Time-signature reserve: where the signature is drawn
+        // (system start / on change, matching TabCanvasView) it
+        // owns a dedicated zone at the measure's left edge and the
+        // first beat starts after it, instead of the signature
+        // text landing on the first notes. Extra width beyond the
+        // normal 16pt left pad: signature x (6, or 18 after a
+        // repeat-start sign) + text (~7pt/char at 11pt bold serif)
+        // + 8pt gap before the first note glyph.
+        func sigExtra(for mi: Int, systemStart: Bool) -> Double {
+            let measure = track.measures[mi]
+            let previous = mi > 0 ? track.measures[mi - 1] : nil
+            guard systemStart
+                || previous?.timeSignatureNumerator
+                    != measure.timeSignatureNumerator
+                || previous?.timeSignatureDenominator
+                    != measure.timeSignatureDenominator
+            else { return 0 }
+            let chars = "\(measure.timeSignatureNumerator)"
+                .count + 1
+                + "\(measure.timeSignatureDenominator)".count
+            let sigX = measure.repeatStart ? 18.0 : 6.0
+            return max(0, (sigX + Double(chars) * 7.0 + 8) * zoomC - 16 * zoomC)
+        }
         let targetPerSystem = wrap
             ? (measuresPerRow > 0 ? measuresPerRow : 4)
             : max(1, track.measures.count)
@@ -303,6 +326,25 @@ public enum TabLayoutEngine: Sendable {
                     + rowWidth - widths.reduce(0, +)
                 widths[widths.count - 1] = max(1, corrected)
             }
+            // Give signature measures their reserve as real width:
+            // grow the row when it has room, otherwise redistribute
+            // within the justified row width.
+            let sigExtras = rowMeasures.enumerated().map {
+                sigExtra(for: $0.element, systemStart: $0.offset == 0)
+            }
+            let sigSum = sigExtras.reduce(0, +)
+            if sigSum > 0 {
+                if justify || (wrap && rowWidth + sigSum > innerWidth) {
+                    let scale = rowWidth / (rowWidth + sigSum)
+                    widths = widths.enumerated().map {
+                        max(1, ($0.element + sigExtras[$0.offset]) * scale)
+                    }
+                } else {
+                    widths = widths.enumerated().map {
+                        $0.element + sigExtras[$0.offset]
+                    }
+                }
+            }
             var x = leftMargin
             for (i, mi) in rowMeasures.enumerated() {
                 let measure = track.measures[mi]
@@ -312,7 +354,8 @@ public enum TabLayoutEngine: Sendable {
                 measurePositions.append(TabLayout.MeasurePosition(
                     measureIndex: mi, systemIndex: systemIndex,
                     x: x, width: width, startQuarter: measureStart))
-                let padL = 16.0, padR = 12.0
+                // First beat starts after the signature zone.
+                let padL = 16.0 + sigExtras[i], padR = 12.0
                 let inner = max(40, width - padL - padR)
                 for (voiceIndex, voice) in measure.voices.enumerated() {
                     let totalQ = max(0.25, voice.reduce(0) {

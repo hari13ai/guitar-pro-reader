@@ -26,7 +26,7 @@ enum LKey: String, CaseIterable {
     case fretboardTitle, fretboardHint, collapse, expand, pianoHint
     case viewAuto, viewFret, viewPiano, percussionHidden
     case percussionNoFretboard, restLabel, stringLabel, fretLabel
-    case fingerLabel, currentChord, chordHint, showChords
+    case fingerLabel, fingerLegend, currentChord, chordHint, showChords
     case preset, pickup, pickupNeck, pickupMiddle, pickupBridge
     case gain, brightness, decay, drive, reverb, delayMix, delayTime
     case chorus, toneNote, soundSource, sourceBundled, sourceSynth
@@ -72,7 +72,7 @@ enum LKey: String, CaseIterable {
     case pluginSlot, tipPluginSlot, tipPluginMasterSlot
     case settingsTitle, language, languageSystem, languageChinese
     case languageEnglish, languageNote, appearance, appearanceDark
-    case webFallback, webFallbackHint, openWebFallback, close
+    case close
     case errorTitle, ok, openFailed, readFailed, partialBanner
     case emptyScoreBanner, savedGp, exportedMidi, openedScore
     case dropHint, trainerSpeed, countInLabel
@@ -143,8 +143,11 @@ enum LKey: String, CaseIterable {
     case tipFavorite, tipUnfavorite, tipExpandFingering
     case tipCollapseFingering, tipViewAuto, tipViewFret, tipViewPiano
     // Audio Unit plugin host
-    case pluginsTitle, pluginMasterChain, pluginMonitorChain
-    case pluginTrackInstrument, pluginAddEffect, pluginNone
+    case pluginsTitle, pluginTrackChannel, pluginMasterBus
+    case pluginMonitorChannel
+    case pluginMasterChain, pluginMonitorChain
+    case pluginTrackInstrument, pluginTrackEffects
+    case pluginAddEffect, pluginNone
     case pluginBypass, pluginOpenUI, pluginRemove, pluginSaveState
     case pluginLoading, pluginInstrumentNone, pluginHint
     case pluginGenericParams, pluginScanning
@@ -269,6 +272,16 @@ final class LanguageStore: ObservableObject {
         }
     }
 
+    // DAW terminology glossary (zh / en), used consistently
+    // across the whole app — do not coin synonyms:
+    //   轨道 Track · 通道 Channel · 通道条 Channel Strip
+    //   推子 Fader · 声像 Pan · 静音 Mute · 独奏 Solo
+    //   电平表 Meter · 音频效果 Audio FX · 乐器 Instrument
+    //   旁通 Bypass · 发送 Send (no aux sends in this app;
+    //   the term is reserved, never used for insert/mix knobs)
+    //   输出 Output · 监听 Monitor
+    //   延迟 Latency · 延迟补偿 PDC (plugin delay compensation)
+    //   预混 Premix · 分轨 Stem · 音源 Source · 预设 Preset
     static let table: [LKey: (zh: String, en: String)] = [
         .appName: ("InstPro", "InstPro"),
         .openScore: ("打开谱子", "Open Score"),
@@ -279,7 +292,7 @@ final class LanguageStore: ObservableObject {
         .exportMenu: ("导出", "Export"),
         .loadDemo: ("载入内置示例", "Load Built-in Demo"),
         .inspector: ("检查器", "Inspector"),
-        .tracks: ("音轨（点选切换，M 静音 / S 独奏）",
+        .tracks: ("轨道（点选切换，M 静音 / S 独奏）",
                   "Tracks (tap to select, M mute / S solo)"),
         .scoreInfo: ("乐谱信息", "Score Info"),
         .title: ("标题", "Title"),
@@ -306,7 +319,7 @@ final class LanguageStore: ObservableObject {
         .zoom: ("缩放", "Zoom"),
         .toneTab: ("音色", "Tone"),
         .editTab: ("编辑", "Edit"),
-        .liveTab: ("乐器", "Instrument"),
+        .liveTab: ("监听", "Monitor"),
         .helpTab: ("说明", "Help"),
         .settingsTab: ("设置", "Settings"),
         .fretboardTitle: ("指板 / 琴键指法", "Fretboard / Piano Fingering"),
@@ -325,11 +338,13 @@ final class LanguageStore: ObservableObject {
         .stringLabel: ("弦", "string"),
         .fretLabel: ("品", "fret"),
         .fingerLabel: ("指", "finger"),
+        .fingerLegend: ("粗体=谱内指法 · 斜体=推算",
+                        "Bold = in score · Italic = suggested"),
         .currentChord: ("当前和弦", "Current Chord"),
         .chordHint: ("点谱面上的和弦名或音符查看指法图",
                      "Tap a chord name or note in the score to see the fingering"),
         .showChords: ("显示和弦名", "Show Chord Names"),
-        .preset: ("当前音轨预设", "Track Preset"),
+        .preset: ("通道预设", "Channel Preset"),
         .pickup: ("拾音器（电吉他/贝斯）", "Pickup (electric guitar / bass)"),
         .pickupNeck: ("琴颈（暖、圆）", "Neck (warm, round)"),
         .pickupMiddle: ("中间（均衡）", "Middle (balanced)"),
@@ -352,7 +367,7 @@ final class LanguageStore: ObservableObject {
         .gpLibraryLoaded: ("GP 音色库已加载", "GP soundbank loaded"),
         .gpLibraryHint: ("选择 Guitar Pro 音色库文件夹（Mac 默认 /Library/Application Support/Arobas Music/Soundbanks）。采样只在本机使用，不上传、不复制。",
                          "Choose the Guitar Pro soundbank folder (Mac default: /Library/Application Support/Arobas Music/Soundbanks). Samples stay on this device; nothing is uploaded or copied."),
-        .currentTrackInstrument: ("当前轨乐器", "Track Instrument"),
+        .currentTrackInstrument: ("当前轨道乐器", "Track Instrument"),
         .bundledSamples: ("（内嵌采样）", "(Bundled samples)"),
         .editTitle: ("编辑", "Edit"),
         .selectionInfo: ("选区", "Selection"),
@@ -416,7 +431,7 @@ final class LanguageStore: ObservableObject {
         .durationSixteenth: ("十六分", "Sixteenth"),
         .durationThirtySecond: ("三十二分", "Thirty-second"),
         .durationSixtyFourth: ("六十四分", "Sixty-fourth"),
-        .liveTitle: ("练琴监听", "Practice Monitor"),
+        .liveTitle: ("监听 Monitor", "Monitor"),
         .inputDevice: ("输入设备（声卡/麦克风）", "Input device (interface / mic)"),
         .inputChannel: ("输入通道", "Input channel"),
         .outputDevice: ("输出设备", "Output device"),
@@ -429,23 +444,23 @@ final class LanguageStore: ObservableObject {
         .stopMonitor: ("关闭吉他监听", "Stop Guitar Monitor"),
         .monitorHint: ("未开启监听。建议戴耳机监听，避免音箱啸叫。",
                        "Monitor is off. Headphones recommended to avoid feedback."),
-        .inputLevel: ("输入电平", "Input level"),
-        .monitorPreset: ("监听音色", "Monitor tone"),
+        .inputLevel: ("输入电平表", "Input Meter"),
+        .monitorPreset: ("监听链预设", "Monitor Chain Preset"),
         .presetClean: ("清音", "Clean"),
         .presetCrunch: ("过载", "Crunch"),
         .presetLead: ("失真主音", "Lead distortion"),
         .presetAcoustic: ("原声直通（木吉他拾音）", "Acoustic direct (pickup)"),
         .inputGain: ("输入增益", "Input gain"),
-        .noiseGate: ("降噪门阈值", "Noise gate threshold"),
-        .guitarVolume: ("吉他音量", "Guitar volume"),
-        .accompanimentVolume: ("伴奏音量", "Accompaniment volume"),
+        .noiseGate: ("噪声门阈值", "Noise Gate Threshold"),
+        .guitarVolume: ("监听推子", "Monitor Fader"),
+        .accompanimentVolume: ("输出推子", "Output Fader"),
         .tuner: ("调音器", "Tuner"),
         .tunerHint: ("开启监听后拨弦", "Pluck a string after starting the monitor"),
         .standardTuning: ("标准调弦 E2 A2 D3 G3 B3 E4",
                           "Standard tuning E2 A2 D3 G3 B3 E4"),
         .latencyInfo: ("采样率 / 延迟", "Sample rate / latency"),
-        .latencyHint: ("延迟大时：声卡采样率设 48kHz、buffer 设 64–128；或用声卡硬件直连监听（Direct Monitor），软件里把吉他音量拉到 0 只开调音器。",
-                       "For lower latency set the interface to 48 kHz with a 64–128 buffer, or use hardware Direct Monitor and set guitar volume to 0 to keep only the tuner."),
+        .latencyHint: ("延迟大时：声卡采样率设 48kHz、buffer 设 64–128；或用声卡硬件直连监听（Direct Monitor），软件里把监听推子拉到 0 只开调音器。",
+                       "For lower latency set the interface to 48 kHz with a 64–128 buffer, or use hardware Direct Monitor and set the monitor fader to 0 to keep only the tuner."),
         .micDenied: ("麦克风权限被拒绝或无可用设备：请在系统设置里允许本 App 使用麦克风，确认声卡已连接后重试。",
                      "Microphone permission denied or no device available. Allow microphone access in system settings, check the interface connection, and try again."),
         .noInputDevice: ("先点下方授权按钮", "Tap Authorize below first"),
@@ -479,13 +494,13 @@ final class LanguageStore: ObservableObject {
         .scaleMixolydian: ("Mixolydian", "Mixolydian"),
         .chordLibrary: ("和弦库", "Chord library"),
         .chordPlaceholder: ("查询…", "Look up…"),
-        .focusTrack: ("专注当前轨", "Focus track"),
+        .focusTrack: ("专注当前轨道 Focus", "Focus Track"),
         .fixedTempo: ("固定速度", "Fixed tempo"),
-        .volume: ("音量", "Volume"),
+        .volume: ("推子", "Fader"),
         .pan: ("声像", "Pan"),
         .mute: ("静音", "Mute"),
         .solo: ("独奏", "Solo"),
-        .level: ("电平", "Level"),
+        .level: ("电平表", "Meter"),
         .roleDrums: ("鼓", "Drums"),
         .roleBass: ("贝斯", "Bass"),
         .roleLeadGuitar: ("主音吉他", "Lead guitar"),
@@ -522,9 +537,9 @@ final class LanguageStore: ObservableObject {
         .kindPad: ("合成铺底", "Synth pad"),
         .kindSynthLead: ("合成主音", "Synth lead"),
         .kindDrums: ("鼓组", "Drum kit"),
-        .pluginSlot: ("插件", "Plugin"),
-        .tipPluginSlot: ("给这一轨加载 AU 乐器插件作音源，可旁通或打开插件界面", "Load an AU instrument plugin as this track's sound source; bypass or open its UI"),
-        .tipPluginMasterSlot: ("给主输出加载 AU 效果插件，可旁通或打开插件界面", "Load an AU effect plugin on the master output; bypass or open its UI"),
+        .pluginSlot: ("音频效果 Audio FX", "Insert"),
+        .tipPluginSlot: ("单通道乐器 Instrument 槽：给这一轨道加载 AU 乐器作音源，可旁通 Bypass 或打开插件界面", "Load an AU instrument plugin as this track's sound source; bypass or open its UI"),
+        .tipPluginMasterSlot: ("输出 Output 音频效果 Audio FX：给总线加载 AU 效果，可旁通 Bypass 或打开插件界面", "Output insert: load an AU effect on the bus; bypass or open its UI"),
         .settingsTitle: ("设置", "Settings"),
         .language: ("界面语言", "Interface Language"),
         .languageSystem: ("跟随系统", "Follow System"),
@@ -535,16 +550,12 @@ final class LanguageStore: ObservableObject {
         .appearance: ("外观", "Appearance"),
         .appearanceDark: ("深色（固定，避免谱面刺眼）",
                           "Dark (fixed, easy on the eyes)"),
-        .webFallback: ("网页版兜底", "Web Version Fallback"),
-        .webFallbackHint: ("内嵌单文件网页版，仅作兜底对照；原生版为默认主体。",
-                           "The embedded single-file web version, for fallback comparison only; the native app is the primary experience."),
-        .openWebFallback: ("打开网页版", "Open Web Version"),
         .close: ("关闭", "Close"),
         .errorTitle: ("出错了", "Something went wrong"),
         .ok: ("好", "OK"),
         .openFailed: ("打开失败", "Could not open"),
         .readFailed: ("读取文件失败", "Could not read file"),
-        .partialBanner: ("部分解析：这是 Guitar Pro 1 老格式（.gtp），已读取标题、音轨与调弦，音符编码无公开规格、未解码，谱面为空。播放与导出已禁用。",
+        .partialBanner: ("部分解析：这是 Guitar Pro 1 老格式（.gtp），已读取标题、轨道与调弦，音符编码无公开规格、未解码，谱面为空。播放与导出已禁用。",
                          "Partial parse: this is the legacy Guitar Pro 1 format (.gtp). Title, tracks and tunings were read, but the note encoding is undocumented and not decoded, so the score is empty. Playback and export are disabled."),
         .emptyScoreBanner: ("这份谱没有可播放的音符，播放与导出已禁用。",
                             "This score has no playable notes; playback and export are disabled."),
@@ -562,19 +573,19 @@ final class LanguageStore: ObservableObject {
         .helpText: ("""
         使用说明
         · 把谱子文件拖进窗口，或点「打开谱子」选择文件。支持 .gp（GP7/8）、.gpx（GP6）、.gp5/.gp4/.gp3，以及老格式 .gtp（GP1 部分解析）。
-        · 左侧音轨列表切换音轨，M 静音、S 独奏；底部「混音台」页签用通道条调每轨音量/声像并看电平。顶部控制栏中部 LCD 显示小节.拍、速度、拍号与调号，右侧为播放控制。
+        · 左侧轨道列表切换轨道，M 静音、S 独奏；底部「混音台」页签用通道条调每轨推子/声像、看电平表与插入插件状态。顶部控制栏中部 LCD 显示小节.拍、速度、拍号与调号，右侧为播放控制。
         · 谱面上方可折叠的「指法」区里，指板与琴键跟随播放/选区高亮并给出指法建议，点按可试听；底部「音阶」页签可叠加音阶显示。
-        · 点选音符后在底部「编辑」页签改品位/弦/时值/技巧，可撤销重做；右侧检查器显示选中音轨/音符摘要，音色与音源在底部「音色（音源）」页签调。保存 .gp 与导出 MIDI 保留变速、反复与混音设置。
-        · 底部「乐器」页签调整速度/循环/速度训练，并选择声卡输入/输出与通道，开启监听效果链与调音器；在「弹奏反馈」里开启跟弹判定后，播放时按选中轨实时判定对错/早晚，Wait 模式弹对才前进，练完有结算与历史最佳。
+        · 点选音符后在底部「编辑」页签改品位/弦/时值/技巧，可撤销重做；右侧检查器显示选中轨道摘要与单通道插件链（乐器 Instrument + 音频效果 Audio FX，与输出 Output 插件分开），音色与音源在底部「音色（音源）」页签调。保存 .gp 与导出 MIDI 保留变速、反复与混音设置。
+        · 底部「监听」页签调整速度/循环/速度训练，并选择声卡输入/输出与通道，开启监听通道插入链与调音器；在「弹奏反馈」里开启跟弹判定后，播放时按选中轨实时判定对错/早晚，Wait 模式弹对才前进，练完有结算与历史最佳。
         · 播放控制（Logic 式）：空格从起点播放、暂停时回到起点，⇧空格暂停在原地并从暂停处续播；←/→ 跳到上/下一小节第一拍（⇧←/→ 扩展选区），双击谱面从该小节开始播放，单击选拍试听、拖拽框选循环。
         · 可加载本机 Guitar Pro 音色库文件夹，按轨选择乐器；采样只在本机使用。
         """, """
         How to use
         · Drop a score file into the window, or tap Open Score. Supports .gp (GP7/8), .gpx (GP6), .gp5/.gp4/.gp3, and legacy .gtp (GP1 partial parse).
-        · Switch tracks in the track list on the left; M mutes, S solos. The Mixer tab at the bottom sets per-track volume/pan with channel-strip meters. The LCD in the top control bar shows bar.beat, tempo, time signature and key; transport controls are on the right.
+        · Switch tracks in the track list on the left; M mutes, S solos. The Mixer tab at the bottom sets per-track fader/pan with channel-strip meters and insert status. The LCD in the top control bar shows bar.beat, tempo, time signature and key; transport controls are on the right.
         · In the collapsible Fingering area above the score, the fretboard and piano follow playback/selection with fingering suggestions; tap to preview. The Scale tab at the bottom overlays scales on them.
-        · Tap a note and edit fret/string/duration/techniques in the Edit tab at the bottom, with undo/redo; the Inspector on the right summarizes the selected track/note, and tone/source live in the Tone (Source) tab at the bottom. Saving .gp and exporting MIDI preserve tempo changes, repeats and mixer settings.
-        · In the Instrument tab at the bottom, adjust speed/loop/speed trainer and choose interface input/output and channel for the monitor effects chain and tuner. Enable Note Feedback there to judge your playing against the selected track in real time (correct/wrong/early/late), with a wait mode that advances only when you play the right note, plus a practice summary and per-song best.
+        · Tap a note and edit fret/string/duration/techniques in the Edit tab at the bottom, with undo/redo; the Inspector on the right shows the selected track and its track-channel plugin chain (Instrument + Audio FX, separate from the Output plugins), and tone/source live in the Tone (Source) tab at the bottom. Saving .gp and exporting MIDI preserve tempo changes, repeats and mixer settings.
+        · In the Monitor tab at the bottom, adjust speed/loop/speed trainer and choose interface input/output and channel for the monitor-channel insert chain and tuner. Enable Note Feedback there to judge your playing against the selected track in real time (correct/wrong/early/late), with a wait mode that advances only when you play the right note, plus a practice summary and per-song best.
         · Transport (Logic-style): Space plays from the start point and pauses back to it; Shift+Space pauses in place and resumes. Left/Right jump to the previous/next measure (Shift+Left/Right extends the selection); double-click the score to play from that measure; click to select/preview, drag to select a loop.
         · You can load a local Guitar Pro soundbank folder and assign instruments per track; samples stay on this device.
         """),
@@ -585,19 +596,19 @@ final class LanguageStore: ObservableObject {
         """),
         .aboutSamples: ("内嵌采样（951 个 FLAC）：电吉他 Karoryfer Shinyguitar、木吉他/尼龙/贝斯 Meta Open Sound（CC0）；钢琴 Salamander Grand Piano V3 by Alexander Holm（CC BY 3.0）；鼓组 Drum samples provided by DrumGizmo.org / MuldjordKit by Lars Muldjord（CC BY 4.0）；电钢/颤音琴/合唱/人声/风琴/铺底/合成主音 MuseScore_General（MIT）；弦乐/铜管/长笛 VSCO 2 CE（CC0）；萨克斯 VCSL（CC0）。许可原文见 Resources/Samples/LICENSES。Ogg Vorbis 解码使用 stb_vorbis（public domain）。",
                         "Bundled samples (951 FLAC): electric guitars Karoryfer Shinyguitar, acoustic/nylon/bass Meta Open Sound (CC0); piano Salamander Grand Piano V3 by Alexander Holm (CC BY 3.0); drums: Drum samples provided by DrumGizmo.org / MuldjordKit by Lars Muldjord (CC BY 4.0); e-piano/vibraphone/choir/voice/organ/pad/synth-lead MuseScore_General (MIT); strings/brass/flute VSCO 2 CE (CC0); sax VCSL (CC0). License texts in Resources/Samples/LICENSES. Ogg Vorbis decoding uses stb_vorbis (public domain)."),
-        .sparseTrackWarning: ("该音轨音符很少，可能与原曲不符（谱面本身缺失或解析未覆盖）。",
+        .sparseTrackWarning: ("该轨道音符很少，可能与原曲不符（谱面本身缺失或解析未覆盖）。",
                               "This track has very few notes and may not match the original recording (missing in the file or not covered by the parser)."),
         .bankLoadFailed: ("音色库加载失败", "Soundbank load failed"),
         .noBankFound: ("所选文件夹里没找到 .gp7bank / 乐器配置",
                        "No .gp7bank files or instrument sets found in the selected folder"),
         .positionTime: ("位置", "Position"),
         .beatsPerMeasure: ("拍/小节", "beats/measure"),
-        .noTrack: ("没有可显示的音轨", "No track to display"),
-        .presetBypass: ("直通（Flat）", "Flat (bypass)"),
+        .noTrack: ("没有可显示的轨道", "No track to display"),
+        .presetBypass: ("旁通（直通 Flat）", "Bypass (Flat)"),
         .inTune: ("准", "In tune"),
         .cents: ("音分", "cents"),
-        .tracksShort: ("音轨", "Tracks"),
-        .trackList: ("音轨列表", "Track List"),
+        .tracksShort: ("轨道", "Tracks"),
+        .trackList: ("轨道列表", "Track List"),
         .bottomPanel: ("底部面板", "Bottom Panel"),
         .fingeringArea: ("指法", "Fingering"),
         .goToStart: ("回到开头", "Go to Start"),
@@ -606,13 +617,13 @@ final class LanguageStore: ObservableObject {
         .keySignature: ("调号", "Key"),
         .chordsTab: ("和弦", "Chords"),
         .scaleTab: ("音阶", "Scale"),
-        .master: ("主输出", "Master"),
-        .selectedTrack: ("选中音轨", "Selected Track"),
+        .master: ("输出 Output", "Output"),
+        .selectedTrack: ("选中轨道", "Selected Track"),
         .selectedNote: ("选中音符", "Selected Note"),
         .tuning: ("调弦", "Tuning"),
         .noneLabel: ("无", "None"),
         .loopRange: ("循环范围（小节）", "Loop Range (measures)"),
-        .chordPanelHint: ("点和弦库中的和弦可在当前音轨试听指法；谱面和弦名随移调/变调夹同步变化。",
+        .chordPanelHint: ("点和弦库中的和弦可在当前轨道试听指法；谱面和弦名随移调/变调夹同步变化。",
                           "Tap a chord in the library to preview its fingering on the current track; chord names in the score follow transpose/capo."),
         .scalePanelHint: ("音阶叠加显示在指法区的指板与琴键上；移调与变调夹模拟影响播放与和弦名显示。",
                           "The scale is overlaid on the fretboard and piano in the fingering area; transpose and capo simulation affect playback and chord names."),
@@ -643,7 +654,7 @@ final class LanguageStore: ObservableObject {
         .removeBacking: ("移除伴奏", "Remove Backing"),
         .backingOffset: ("对齐偏移（毫秒）", "Alignment offset (ms)"),
         .backingOffsetHint: ("偏移 = 谱子第一小节在原曲中的时间点；正值表示原曲开头有前奏空白。播放中调整会立即重新对齐。", "Offset = where measure 1 falls in the recording; positive when the recording has an intro before the score starts. Adjusting during playback re-aligns immediately."),
-        .backingVolume: ("原曲音量", "Backing volume"),
+        .backingVolume: ("伴奏推子", "Backing Fader"),
         .backingMute: ("静音原曲", "Mute backing"),
         .synthMute: ("静音合成轨（只跟原曲）", "Mute synth tracks (backing only)"),
         .backingNone: ("尚未导入原曲。支持 mp3 / wav / m4a / aac / flac，拖到窗口也可以。", "No backing track yet. Supports mp3 / wav / m4a / aac / flac; you can also drop the file into the window."),
@@ -681,8 +692,8 @@ final class LanguageStore: ObservableObject {
         .jumpToIssue: ("跳到第一个问题小节", "Jump to First Issue"),
         .exportWav: ("导出 WAV（整曲）", "Export WAV (full mix)"),
         .exportStems: ("导出分轨 Stems（文件夹）", "Export Stems (folder)"),
-        .exportPdfCurrent: ("导出 PDF（当前轨）", "Export PDF (current track)"),
-        .exportPdfAll: ("导出 PDF（全部音轨）", "Export PDF (all tracks)"),
+        .exportPdfCurrent: ("导出 PDF（当前轨道）", "Export PDF (current track)"),
+        .exportPdfAll: ("导出 PDF（全部轨道）", "Export PDF (all tracks)"),
         .exportMusicXml: ("导出 MusicXML", "Export MusicXML"),
         .exportingAudio: ("正在渲染音频…", "Rendering audio…"),
         .exportedWav: ("已导出 WAV", "Exported WAV"),
@@ -706,14 +717,14 @@ final class LanguageStore: ObservableObject {
         .unsavedChangesMessage: ("当前乐谱有未保存的修改。关闭前要保存为 .gp 吗？", "The current score has unsaved changes. Save it as .gp before closing?"),
         .saveAndClose: ("保存并关闭", "Save and Close"),
         .closeWithoutSaving: ("不保存关闭", "Close Without Saving"),
-        .stemsHint: ("每轨一个 WAV，按当前音色/音量/声像渲染，可直接拖进 Logic。", "One WAV per track at current tone/volume/pan, ready to drop into Logic."),
+        .stemsHint: ("每轨一个 WAV，按当前音色/推子/声像渲染，可直接拖进 Logic。", "One WAV per track at current tone/fader/pan, ready to drop into Logic."),
         .feedbackTitle: ("弹奏反馈（跟弹判定）", "Note Feedback (play-along judging)"),
         .feedbackEnable: ("开启跟弹判定", "Enable note feedback"),
         .feedbackHint: ("播放时按当前选中轨判定你弹的音：对了变绿，错了/漏了变红，早/晚有箭头提示。建议戴耳机，并开启下方「静音我这轨」，避免音箱里的合成声被麦克风收进去误判。", "While playing, your input is judged against the selected track: green for correct, red for wrong or missed, arrows for early or late. Headphones recommended; keep Mute my track on so the speakers' synth sound is not picked up and misjudged."),
         .waitMode: ("Wait 模式（弹对再前进）", "Wait mode (advance when correct)"),
         .waitModeHint: ("播放会在每个音符处停住等你弹对（和弦需弹齐），弹对自动继续；按播放键或「跳过」可跳过当前音。", "Playback holds at each note until you play it correctly (all chord tones), then continues automatically. Press play or Skip to skip the current note."),
         .muteMyTrack: ("静音我这轨的合成声", "Mute my track's synth"),
-        .latencyCompensation: ("延迟补偿（毫秒）", "Latency compensation (ms)"),
+        .latencyCompensation: ("监听延迟补偿（毫秒）", "Monitor latency compensation (ms)"),
         .sensitivity: ("检测灵敏度", "Detection sensitivity"),
         .detectedNote: ("检测到", "Detected"),
         .expectedNotes: ("期望音符", "Expected"),
@@ -746,12 +757,12 @@ final class LanguageStore: ObservableObject {
         .tipRedo: ("重做刚撤销的编辑（⇧⌘Z）", "Redo the undone edit (Shift+Cmd+Z)"),
         .tipExport: ("导出：保存 .gp、MIDI、WAV、分轨、PDF 或 MusicXML", "Export: save .gp, MIDI, WAV, stems, PDF or MusicXML"),
         .tipSaveScore: ("保存当前谱子为 .gp 文件（顶栏常驻，不用进导出菜单）", "Save the current score as a .gp file (always in the top bar)"),
-        .tipTrackSelect: ("选择当前音轨：谱面、指法、音色与右侧插件链都跟随选中轨", "Select the current track: score, fingering, tone and the right-hand plugin chain follow it"),
-        .tipTrackList: ("显示 / 隐藏左侧音轨列表", "Show / hide the track list on the left"),
+        .tipTrackSelect: ("选择当前轨道：谱面、指法、音色与右侧检查器的单通道插入链都跟随选中轨道", "Select the current track: score, fingering, tone and the inspector track-channel insert chain follow it"),
+        .tipTrackList: ("显示 / 隐藏左侧轨道列表", "Show / hide the track list on the left"),
         .tipFingering: ("显示 / 隐藏谱面上方的指板 / 键盘指法区", "Show / hide the fretboard / piano fingering area above the score"),
-        .tipBottomPanel: ("显示 / 隐藏底部面板（混音台、音色（音源）、乐器、编辑、和弦、设置）", "Show / hide the bottom panel (mixer, tone/source, instrument, edit, chords, settings)"),
+        .tipBottomPanel: ("显示 / 隐藏底部面板（混音台、音色（音源）、监听、编辑、和弦、设置）", "Show / hide the bottom panel (mixer, tone/source, monitor, edit, chords, settings)"),
         .tipFocusMode: ("专注模式：只留谱面与播放控制，隐藏其它面板", "Focus mode: score and transport only, other panels hidden"),
-        .tipInspector: ("显示 / 隐藏右侧检查器（选中音轨/音符摘要；音色与音源在底部页签）", "Show / hide the inspector on the right (selected track/note summary; tone and source are in the bottom tabs)"),
+        .tipInspector: ("显示 / 隐藏右侧检查器（选中轨道/音符摘要；音色与音源在底部页签）", "Show / hide the inspector on the right (selected track/note summary; tone and source are in the bottom tabs)"),
         .tipGoToStart: ("停止播放并回到谱子开头", "Stop playback and return to the start of the score"),
         .tipPlay: ("从起点播放（空格）；⇧空格从暂停处续播", "Play from the start point (Space); Shift+Space resumes from pause"),
         .tipPause: ("暂停并回到起点（空格）；⇧空格暂停在原地", "Pause and return to the start point (Space); Shift+Space pauses in place"),
@@ -764,11 +775,11 @@ final class LanguageStore: ObservableObject {
         .tipCloseInspector: ("关闭检查器", "Close the inspector"),
         .tipExpandPanel: ("展开底部面板", "Expand the bottom panel"),
         .tipCollapsePanel: ("收起底部面板", "Collapse the bottom panel"),
-        .tipTabMixer: ("混音台：每轨音量、声像、静音 / 独奏与电平", "Mixer: per-track volume, pan, mute / solo and levels"),
+        .tipTabMixer: ("混音台 Mixer：每轨通道条的推子、声像、静音 / 独奏、电平表与插入插件状态", "Mixer: channel-strip fader, pan, mute / solo, meter and insert status per track"),
         .tipTabEdit: ("编辑：改选中音符的品位、弦、时值与技巧", "Edit: change the selected note's fret, string, duration and techniques"),
         .tipTabChords: ("和弦：当前和弦指法图、和弦库试听、音阶叠加与移调/变调夹", "Chords: current chord diagram, chord library preview, scale overlay, transpose and capo"),
         .tipTabScale: ("音阶：把音阶叠加到指板 / 键盘上，含移调与变调夹", "Scale: overlay a scale on the fretboard / piano, with transpose and capo"),
-        .tipTabPractice: ("乐器：速度、循环、速度训练、声卡监听与跟弹判定", "Instrument: speed, loop, speed trainer, interface monitor and note feedback"),
+        .tipTabPractice: ("监听 Monitor：速度、循环、速度训练、声卡监听与跟弹判定", "Monitor: speed, loop, speed trainer, interface monitoring and note feedback"),
         .tipTabSettings: ("设置与说明：语言、外观、快捷键与采样许可", "Settings and help: language, appearance, shortcuts and sample licenses"),
         .tipMute: ("静音这一轨（M）", "Mute this track (M)"),
         .tipSolo: ("独奏这一轨，只听它（S）", "Solo this track — hear only it (S)"),
@@ -777,13 +788,17 @@ final class LanguageStore: ObservableObject {
         .tipExpandFingering: ("展开指法区（指板 / 键盘与当前和弦）", "Expand the fingering area (fretboard / piano and current chord)"),
         .tipCollapseFingering: ("收起指法区，只留当前和弦名", "Collapse the fingering area, keeping only the current chord name"),
         .tipViewAuto: ("按乐器自动选择指板或键盘", "Choose fretboard or piano automatically by instrument"),
-        .tipViewFret: ("临时查看指板（切换音轨后恢复自动）", "Peek at the fretboard (back to automatic on track change)"),
-        .tipViewPiano: ("临时查看键盘（切换音轨后恢复自动）", "Peek at the piano (back to automatic on track change)"),
-        .pluginsTitle: ("插件（Audio Unit）", "Plugins (Audio Unit)"),
-        .pluginMasterChain: ("播放主链效果", "Playback master effects"),
-        .pluginMonitorChain: ("监听链效果（外接乐器）", "Monitor effects (live input)"),
-        .pluginTrackInstrument: ("当前轨 AU 乐器音源", "Track AU instrument"),
-        .pluginAddEffect: ("添加效果…", "Add effect…"),
+        .tipViewFret: ("临时查看指板（切换轨道后恢复自动）", "Peek at the fretboard (back to automatic on track change)"),
+        .tipViewPiano: ("临时查看键盘（切换轨道后恢复自动）", "Peek at the piano (back to automatic on track change)"),
+        .pluginsTitle: ("插件 Plugins · AU", "Plugins · AU"),
+        .pluginTrackChannel: ("单通道 Track Channel", "Track Channel"),
+        .pluginMasterBus: ("输出 Output", "Output"),
+        .pluginMonitorChannel: ("监听通道 Monitor", "Monitor Channel"),
+        .pluginMasterChain: ("音频效果 Audio FX · 预混 Premix", "Audio FX · Premix"),
+        .pluginMonitorChain: ("音频效果 Audio FX · 外接乐器输入", "Audio FX · Live Input"),
+        .pluginTrackInstrument: ("乐器 Instrument（AU）", "Instrument (AU)"),
+        .pluginTrackEffects: ("音频效果 Audio FX（串联）", "Audio FX (Serial)"),
+        .pluginAddEffect: ("添加音频效果…", "Add Audio FX…"),
         .pluginNone: ("（无）", "(none)"),
         .pluginBypass: ("旁通", "Bypass"),
         .pluginOpenUI: ("打开界面", "Open UI"),
@@ -791,8 +806,8 @@ final class LanguageStore: ObservableObject {
         .pluginSaveState: ("保存预设", "Save preset"),
         .pluginLoading: ("加载中…", "Loading…"),
         .pluginInstrumentNone: ("不使用（内嵌采样/合成）", "None (bundled samples / synth)"),
-        .pluginHint: ("扫描本机 Audio Unit 乐器与效果。主链效果作用于整曲播放，监听链作用于外接乐器输入；给音轨指定 AU 乐器后，该轨改由插件发声（MIDI 驱动），预设状态会自动保存并在下次打开时恢复。仅支持 Audio Unit，不支持 VST3。",
-                      "Scans this device for Audio Unit instruments and effects. Master effects process the whole playback, monitor effects process the live input; assigning an AU instrument to a track makes the plugin its sound source (MIDI-driven), and preset state is saved and restored automatically. Audio Unit only; VST3 is not supported."),
+        .pluginHint: ("扫描本机 Audio Unit 乐器与效果。每条轨道都能挂自己的单通道插件链：乐器 Instrument + 串联音频效果 Audio FX（检查器跟随选中轨道，混音台通道条显示各轨插件状态）；无乐器的轨道以采样分轨 Stem 过其插入链，有乐器则乐器替代采样再过插入链。输出 Output插入作用于整曲预混，监听通道插入作用于外接乐器输入；预设状态按歌曲自动保存恢复。仅支持 Audio Unit，不支持 VST3。",
+                      "Scans this device for Audio Unit instruments and effects. Every track can carry its own track-channel chain: Instrument + serial Audio FX (the inspector follows the selected track; mixer channel strips show each track's plugin state). Without an instrument the track's sample stem runs through its inserts; with one, the instrument replaces the samples and then feeds the inserts. Output inserts process the premix, Monitor Channel inserts the live input; preset state is saved per song. Audio Unit only; VST3 is not supported."),
         .pluginGenericParams: ("参数", "Parameters"),
         .pluginScanning: ("正在扫描 Audio Unit…", "Scanning Audio Units…"),
         .pluginUINoViewTitle: ("插件界面未能显示", "Plugin UI could not be shown"),
@@ -803,7 +818,7 @@ final class LanguageStore: ObservableObject {
         .pluginLoadFailedHint: ("若系统拦截了该插件，请到「系统设置 > 隐私与安全性」点「仍要打开 / 允许」后重试；不要降低 Gatekeeper 安全性。",
                                  "If macOS blocked this plugin, allow it in System Settings > Privacy & Security (\"Open Anyway / Allow\") and retry; do not lower Gatekeeper security."),
         .pluginLatency: ("延迟", "Latency"),
-        .pluginCompensation: ("补偿", "Comp"),
+        .pluginCompensation: ("延迟补偿 PDC", "PDC Comp"),
         .tipPluginLatency: ("该通道插件延迟（samples 与 ms，按插件采样率换算）与自动延迟补偿量（+samples）。补偿把各通道对齐到延迟最大的通道；旁通的插件不计入。插件延迟变化时自动更新。",
                             "This channel's plugin latency (samples and ms, converted at the plugin sample rate) and its automatic delay compensation (+samples). Compensation aligns every channel to the highest-latency channel; bypassed plugins are excluded. Updates automatically when plugin latency changes."),
         .tipPluginPDC: ("自动延迟补偿（PDC）：把延迟较小的通道用延迟线延后，与延迟最大的通道对齐。默认开；关掉后各通道按自身插件延迟发声，可能错位。监听链同样参与对齐，补偿较大时监听手感会变迟，可在此关掉。",
@@ -871,7 +886,7 @@ final class LanguageStore: ObservableObject {
         .tipLibraryGroup: ("曲库按艺人分组显示；关闭后为一整列按所选排序排列。", "Group the library by artist; off shows one flat list in the chosen sort order."),
         .libraryTotal: ("曲库共", "Library:"),
         .toneSourceTab: ("音色（音源）", "Tone (Source)"),
-        .tipTabTone: ("音色与音源：当前轨预设/拾音器/效果、内嵌采样或 GP 音色库、AU 插件乐器与效果链，全部在底部面板里调", "Tone and sound source: track preset/pickup/effects, bundled samples or GP soundbank, AU instrument and effect chains — all in the bottom panel"),
+        .tipTabTone: ("音色与音源：通道预设/拾音器/效果、内嵌采样或 GP 音色库；AU 乐器与插入链在右侧检查器单通道区调", "Tone and sound source: channel preset/pickup/effects, bundled samples or GP soundbank; AU Instrument and Audio FX live in the inspector track channel"),
         .toneInBottomHint: ("音色与音源选项在底部「音色（音源）」页签里调。", "Tone and sound-source options live in the Tone (Source) tab at the bottom."),
         .micPermissionHint: ("麦克风/声卡权限只用于练琴监听、调音器与跟弹判定，音频只在本机实时分析，不录音、不上传。", "Microphone / interface access is used only for practice monitoring, the tuner and note feedback. Audio is analyzed on this device in real time; nothing is recorded or uploaded."),
     ]

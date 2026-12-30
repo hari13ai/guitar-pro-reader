@@ -451,6 +451,8 @@ public enum GpifParser {
         var fret: Int?
         var techniques: Technique = []
         var bendSemitones = 0.0
+        var leftFinger: Int?
+        var rightFinger: Int?
 
         if let properties = node.child("Properties") {
             for property in properties.children(named: "Property") {
@@ -489,6 +491,16 @@ public enum GpifParser {
                     techniques.insert(.ghostNote)
                 case "FadeIn":
                     techniques.insert(.fadeIn)
+                case "LeftFingering":
+                    leftFinger = fingerValue(
+                        property.childText("LeftFingering").isEmpty
+                            ? property.text
+                            : property.childText("LeftFingering"))
+                case "RightFingering":
+                    rightFinger = fingerValue(
+                        property.childText("RightFingering").isEmpty
+                            ? property.text
+                            : property.childText("RightFingering"))
                 case "Bended":
                     techniques.insert(.bend)
                 case "BendOriginValue", "BendMiddleValue", "BendDestinationValue":
@@ -543,6 +555,12 @@ public enum GpifParser {
                 techniques.insert(.staccato)
             case "Harmonic":
                 techniques.insert(.harmonic)
+            case "LeftFingering":
+                // <LeftFingering>A</LeftFingering>: a letter, not a
+                // number (see fingerValue).
+                leftFinger = fingerValue(child.text)
+            case "RightFingering":
+                rightFinger = fingerValue(child.text)
             default:
                 break
             }
@@ -554,7 +572,9 @@ public enum GpifParser {
             if let midiText = findProperty(in: node, named: "Midi")?.childText("Number"),
                let pitch = Int(midiText) {
                 return Note(string: 1, fret: 0, techniques: techniques,
-                             explicitPitch: pitch)
+                             explicitPitch: pitch,
+                             leftFinger: leftFinger,
+                             rightFinger: rightFinger)
             }
             // GP6 non-fretted notes carry Tone/Step + Octave/Number
             // (verified against real files: pitch = octave*12 + step).
@@ -568,7 +588,9 @@ public enum GpifParser {
                     let pitch = octave * 12 + tone
                     return Note(string: 1, fret: 0,
                                 techniques: techniques,
-                                explicitPitch: pitch)
+                                explicitPitch: pitch,
+                                leftFinger: leftFinger,
+                                rightFinger: rightFinger)
                 }
             }
             // GP6 drum notes: Element/Variation -> GM drum pitch.
@@ -581,7 +603,9 @@ public enum GpifParser {
                                              variation: variation) {
                     return Note(string: 1, fret: 0,
                                 techniques: techniques,
-                                explicitPitch: pitch)
+                                explicitPitch: pitch,
+                                leftFinger: leftFinger,
+                                rightFinger: rightFinger)
                 }
             }
             return nil
@@ -593,9 +617,28 @@ public enum GpifParser {
             techniques.insert(.deadNote)
         }
         return Note(string: string, fret: fretValue,
-                    techniques: techniques, bendSemitones: bendSemitones)
+                    techniques: techniques, bendSemitones: bendSemitones,
+                    leftFinger: leftFinger, rightFinger: rightFinger)
     }
 
+
+    /// GPIF fingering letter -> model finger (0 thumb ... 4
+    /// little). The letters are the Spanish p-i-m-a system plus
+    /// C for the little finger: P = pulgar (thumb), I = indice
+    /// (index), M = medio (middle), A = anular (ring), C =
+    /// chico (little) -- so A is the ring finger (3), not the
+    /// index. Full words and T (thumb) are accepted defensively.
+    static func fingerValue(_ text: String) -> Int? {
+        switch text.trimmingCharacters(in: .whitespacesAndNewlines)
+            .uppercased() {
+        case "P", "T", "THUMB": return 0
+        case "I", "INDEX": return 1
+        case "M", "MIDDLE": return 2
+        case "A", "RING", "ANULAR": return 3
+        case "C", "LITTLE", "PINKY", "CHICO": return 4
+        default: return nil
+        }
+    }
 
     private static func parseTempoMap(_ root: XMLNode)
         -> [(bar: Int, position: Double, bpm: Double)] {

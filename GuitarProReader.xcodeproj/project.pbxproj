@@ -28,14 +28,12 @@
 		CA00A56D73BA94C349B48F58 /* SampleLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 94D7D931AC4B6ED2861EEE39 /* SampleLibrary.swift */; };
 		CFB44626B215174479B461D3 /* PluginHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = 767059591DFF57E15CE2BE4F /* PluginHost.swift */; };
 		0208D4D150BC6DE86D5A3B4F /* TabCanvasView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9942C1D9ED765512A97B2B6 /* TabCanvasView.swift */; };
-		314F89532A3E632409B326DA /* WebFallbackView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6D242C52BFE40CB216CCD6E /* WebFallbackView.swift */; };
 		C7EED022A334142F27A22E3A /* stb_vorbis.c in Sources */ = {isa = PBXBuildFile; fileRef = 0ECEAB66C59E301F7C0C3EDD /* stb_vorbis.c */; settings = {COMPILER_FLAGS = "-w -O2"; }; };
 		E6AC0899F4C225EBD865B1A0 /* LibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B422538BDC5C20EDBF508940 /* LibraryView.swift */; };
 		18A06B0DAE0867F79B5D90F2 /* ExportService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 31F33611A3FF08A1459D0EC4 /* ExportService.swift */; };
 		A24848CB1789BC2E14264F49 /* BackingTrack.swift in Sources */ = {isa = PBXBuildFile; fileRef = 95BAA9F0E5D9FA2E926F4F99 /* BackingTrack.swift */; };
 		6B8CDE8D02540A14FD8B54A5 /* LibraryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 334107144265ED2DF0A0922B /* LibraryStore.swift */; };
 		E49B2A92C4365657AC49E3D0 /* Exporters.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6C773F36A0345953B9688FD /* Exporters.swift */; };
-		4547B0025F4FBE84A5B881B2 /* GuitarProReader.html in Resources */ = {isa = PBXBuildFile; fileRef = F194AEBAA54EA66E1AEEC377 /* GuitarProReader.html */; };
 		7759525DFFC8E52430020EA7 /* Samples in Resources */ = {isa = PBXBuildFile; fileRef = 1D0210F3C89942EA47E6BA88 /* Samples */; };
 		A6070B9CF28E71610AA267AE /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 59DAA59D477A91E75E0468AF /* Assets.xcassets */; };
 		FE83FDA39BA11605AEFF201F /* PitchTracking.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9524A3626A319F123A0CAAD3 /* PitchTracking.swift */; };
@@ -68,14 +66,12 @@
 		94D7D931AC4B6ED2861EEE39 /* SampleLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SampleLibrary.swift; sourceTree = "<group>"; };
 		767059591DFF57E15CE2BE4F /* PluginHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PluginHost.swift; sourceTree = "<group>"; };
 		E9942C1D9ED765512A97B2B6 /* TabCanvasView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TabCanvasView.swift; sourceTree = "<group>"; };
-		E6D242C52BFE40CB216CCD6E /* WebFallbackView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebFallbackView.swift; sourceTree = "<group>"; };
 		B422538BDC5C20EDBF508940 /* LibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryView.swift; sourceTree = "<group>"; };
 		31F33611A3FF08A1459D0EC4 /* ExportService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExportService.swift; sourceTree = "<group>"; };
 		95BAA9F0E5D9FA2E926F4F99 /* BackingTrack.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackingTrack.swift; sourceTree = "<group>"; };
 		334107144265ED2DF0A0922B /* LibraryStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryStore.swift; sourceTree = "<group>"; };
 		0ECEAB66C59E301F7C0C3EDD /* stb_vorbis.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = stb_vorbis.c; sourceTree = "<group>"; };
 		AD9DF55452B66ED98A7706D4 /* GPBridging.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = GPBridging.h; sourceTree = "<group>"; };
-		F194AEBAA54EA66E1AEEC377 /* GuitarProReader.html */ = {isa = PBXFileReference; lastKnownFileType = text.html; path = GuitarProReader.html; sourceTree = "<group>"; };
 		1D0210F3C89942EA47E6BA88 /* Samples */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Samples; sourceTree = "<group>"; };
 		59DAA59D477A91E75E0468AF /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		770C5B730A8FBE3C009C5372 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
@@ -124,7 +120,6 @@
 				94D7D931AC4B6ED2861EEE39 /* SampleLibrary.swift */,
 				767059591DFF57E15CE2BE4F /* PluginHost.swift */,
 				E9942C1D9ED765512A97B2B6 /* TabCanvasView.swift */,
-				E6D242C52BFE40CB216CCD6E /* WebFallbackView.swift */,
 				B422538BDC5C20EDBF508940 /* LibraryView.swift */,
 				31F33611A3FF08A1459D0EC4 /* ExportService.swift */,
 				95BAA9F0E5D9FA2E926F4F99 /* BackingTrack.swift */,
@@ -160,7 +155,6 @@
 		887A6F90336FF23D95C3914B /* Resources */ = {
 			isa = PBXGroup;
 			children = (
-				F194AEBAA54EA66E1AEEC377 /* GuitarProReader.html */,
 				1D0210F3C89942EA47E6BA88 /* Samples */,
 			);
 			path = Resources;
@@ -267,7 +261,6 @@
 				CA00A56D73BA94C349B48F58 /* SampleLibrary.swift in Sources */,
 				CFB44626B215174479B461D3 /* PluginHost.swift in Sources */,
 				0208D4D150BC6DE86D5A3B4F /* TabCanvasView.swift in Sources */,
-				314F89532A3E632409B326DA /* WebFallbackView.swift in Sources */,
 				C7EED022A334142F27A22E3A /* stb_vorbis.c in Sources */,
 				E6AC0899F4C225EBD865B1A0 /* LibraryView.swift in Sources */,
 				18A06B0DAE0867F79B5D90F2 /* ExportService.swift in Sources */,
@@ -298,7 +291,6 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				4547B0025F4FBE84A5B881B2 /* GuitarProReader.html in Resources */,
 				7759525DFFC8E52430020EA7 /* Samples in Resources */,
 				A6070B9CF28E71610AA267AE /* Assets.xcassets in Resources */,
 			);

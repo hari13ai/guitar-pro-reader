@@ -45,6 +45,17 @@ public struct RenderOptions: Sendable {
     public var endQuarter: Double? = nil
     public var metronome: Bool = false
     public var mutedTracks: Set<Int> = []
+    /// Tracks removed from the premix because they sound through
+    /// their own plugin channel instead (AU instrument, or sample
+    /// stem through per-track AU effects). Unlike mutedTracks this
+    /// also wins over focus/solo: a focused AU-instrument track
+    /// must not double-sound in the premix.
+    public var excludedTracks: Set<Int> = []
+    /// Tracks rendered separately as stems (renderStemWindow) so
+    /// playback can route each through its own AU effect chain.
+    /// Intersected with the user-audible set in RenderSession, so
+    /// a muted/solo-excluded stem stays silent.
+    public var stemTrackIndexes: Set<Int> = []
     public var soloTracks: Set<Int> = []
     /// Focus track: only this track sounds (GP8 Focus), overrides solo.
     public var focusTrack: Int? = nil
@@ -154,6 +165,13 @@ public final class RenderSession: @unchecked Sendable {
     public let plan: RenderPlan
 
     private let audible: [Int]
+    /// Stem tracks actually rendered separately (user-audible
+    /// subset of options.stemTrackIndexes), sorted.
+    public let stemTracks: [Int]
+    /// Master gain for the whole sounding set (premix + stems),
+    /// computed once; stems use the same value so a track keeps
+    /// its premix level when it moves to its own plugin channel.
+    private let masterGain: Float
     private let measureStarts: [Double]
     private let trackGain: [Int: Float]
     private let trackPan: [Int: (Float, Float)]
@@ -180,6 +198,18 @@ public final class RenderSession: @unchecked Sendable {
         self.options = options
         self.plan = Synth.makePlan(score: score, options: options)
         self.audible = Synth.audibleTracks(score: score, options: options)
+        // Stems: requested tracks that the user can actually hear
+        // (focus/solo/mute applied, plugin exclusion ignored —
+        // exclusion is exactly why they render separately).
+        var userOptions = options
+        userOptions.excludedTracks = []
+        let userAudible = Set(Synth.audibleTracks(
+            score: score, options: userOptions))
+        self.stemTracks = options.stemTrackIndexes
+            .intersection(userAudible).sorted()
+        self.masterGain = Float(Mixer.masterGain(
+            score: score, audible: audible + stemTracks)
+            * options.accompanimentGain * 0.9)
         self.measureStarts = score.measureStartQuarters()
         let volumes = score.tracks.map(\.volume).sorted()
         let medianVolume = volumes.isEmpty ? 0.8 : volumes[volumes.count / 2]
@@ -187,7 +217,12 @@ public final class RenderSession: @unchecked Sendable {
         var pans: [Int: (Float, Float)] = [:]
         var tones: [Int: ToneSettings] = [:]
         var offsets: [Int: Int] = [:]
-        for trackIndex in audible {
+        // Gain/pan/tone are needed for stem tracks too, even
+        // though they are excluded from the premix.
+        let renderable = audible + stemTracks.filter {
+            !audible.contains($0)
+        }
+        for trackIndex in renderable {
             let track = score.tracks[trackIndex]
             let tone = options.tones[trackIndex]
                 ?? ToneSettings.default(for: track)
@@ -209,7 +244,7 @@ public final class RenderSession: @unchecked Sendable {
         self.trackTone = tones
         var toneChanges: [Int: [(quarter: Double, tone: ToneSettings)]] = [:]
         let starts = score.measureStartQuarters()
-        for trackIndex in audible where options.tones[trackIndex] == nil {
+        for trackIndex in renderable where options.tones[trackIndex] == nil {
             let track = score.tracks[trackIndex]
             guard !track.isPercussion,
                   !track.programChanges.isEmpty else { continue }
@@ -229,7 +264,7 @@ public final class RenderSession: @unchecked Sendable {
         // the same string/pitch. Without this sustained tracks
         // retriggered every beat (Shine On Drawbar: 1088 ties).
         var tieMap: [Int: [UUID: Double]] = [:]
-        for trackIndex in audible {
+        for trackIndex in renderable {
             let track = score.tracks[trackIndex]
             let voiceCount = track.measures.map(\.voices.count).max() ?? 0
             var perNote: [UUID: Double] = [:]
@@ -370,9 +405,7 @@ public final class RenderSession: @unchecked Sendable {
                 sampleRate: sampleRate)
         }
 
-        let master = Float(Mixer.masterGain(score: score,
-                                            audible: audible)
-            * options.accompanimentGain * 0.9)
+        let master = masterGain
         let keptFrames = frameCount - offsetFrames
         var output = [Float](repeating: 0, count: keptFrames * 2)
         for frame in 0..<keptFrames {
@@ -380,6 +413,48 @@ public final class RenderSession: @unchecked Sendable {
                 * master)
             output[frame * 2 + 1] = tanhf(
                 mix[(offsetFrames + frame) * 2 + 1] * master)
+        }
+        return output
+    }
+
+    /// One stem track's interleaved stereo for the same window
+    /// geometry as renderWindow, so stem player nodes stay
+    /// sample-aligned with the premix player. The track's own
+    /// gain/pan and the shared master gain are applied linearly
+    /// (no premix tanh: the AU effect chain should see the
+    /// track's real level, e.g. an amp sim wants the DI), and
+    /// count-in/metronome stay on the premix only. A track that
+    /// is not an active stem renders silence of the exact window
+    /// length, never a short buffer that would drift the channel.
+    public func renderStemWindow(trackIndex: Int, start: Double,
+                                 duration: Double) -> [Float] {
+        let sampleRate = plan.sampleRate
+        let windowStart = max(0, start)
+        let windowEnd = min(plan.totalSeconds, start + duration)
+        guard windowEnd > windowStart else { return [] }
+        let preroll = windowStart > 0 ? min(1.25, windowStart) : 0
+        let renderStart = windowStart - preroll
+        let frameCount = max(1, Int(((windowEnd - renderStart)
+            * sampleRate).rounded()))
+        let offsetFrames = Int((preroll * sampleRate).rounded())
+        let keptFrames = frameCount - offsetFrames
+        var output = [Float](repeating: 0, count: keptFrames * 2)
+        guard stemTracks.contains(trackIndex),
+              let gain = trackGain[trackIndex],
+              let pan = trackPan[trackIndex] else { return output }
+        let wet = renderTrack(trackIndex: trackIndex,
+                              renderStart: renderStart,
+                              windowEnd: windowEnd,
+                              frameCount: frameCount,
+                              speed: plan.speed)
+        let left = gain * pan.0 * masterGain
+        let right = gain * pan.1 * masterGain
+        for frame in 0..<keptFrames {
+            let sample = wet[offsetFrames + frame]
+            if sample != 0 {
+                output[frame * 2] = sample * left
+                output[frame * 2 + 1] = sample * right
+            }
         }
         return output
     }
@@ -579,9 +654,16 @@ public enum Synth: Sendable {
                                      options: RenderOptions) -> [Int] {
         if let focus = options.focusTrack,
            score.tracks.indices.contains(focus) {
-            return [focus]
+            // Focus wins over user mute, but a plugin-channel
+            // track is excluded from the premix regardless (it
+            // sounds through its own channel).
+            return options.excludedTracks.contains(focus)
+                ? [] : [focus]
         }
         return score.tracks.indices.filter { index in
+            if options.excludedTracks.contains(index) {
+                return false
+            }
             if !options.soloTracks.isEmpty {
                 return options.soloTracks.contains(index)
             }

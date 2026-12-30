@@ -41,7 +41,7 @@ def pdc_compensations(channel_latencies, enabled):
     return [max(0.0, target - lat) for lat in channel_latencies]
 
 
-# Simulated channels: [render/master, monitor, track AU instruments]
+# Simulated channels: [render/master, monitor, per-track\n# plugin channels (instrument + serial effects summed)]
 # in seconds, as AUAudioUnit.latency reports them.
 scenarios = [
     [0.0, 0.0, 0.0],                       # no plugins
@@ -88,25 +88,28 @@ for token in ["static func pdcCompensations(channelLatencies: [Double],",
 
 # --- 3. Delay lines actually inserted in both engines ---
 for token in ["AVAudioUnitDelay()", "renderDelayNode",
-              "instrumentDelayNodes", "node.feedback = 0",
+              "channelDelayNodes", "node.feedback = 0",
               "node.wetDryMix = 100"]:
     check(token in playback, f"PlaybackController missing: {token}")
 for token in ["monitorPDCNode", "AVAudioUnitDelay()",
               "compensationSeconds"]:
     check(token in live, f"LiveAudio missing: {token}")
-check("renderCompensation" in store and "instrumentCompensations" in store,
-      "DocumentStore does not forward PDC compensation")
+check("wiring: wiring" in store
+      and "updatedStemTracks: stemTrackIndexes()" in store,
+      "DocumentStore does not forward plugin wiring/PDC")
 
-# --- 4. Right-inspector plugin chain display + toggle + hover ---
-# (Plugin chain moved out of the mixer strips into the inspector;
-# strips keep only fader/pan/M/S/preset.)
+# --- 4. Right-inspector plugin chain + mixer status + hover ---
+# (Editing lives in the inspector, following the selected track;
+# mixer strips show read-only per-track plugin status.)
 for token in ["pdcLine", "pluginLatency(for: slot)",
               "channelLatency(",
               "channelCompensation(",
               "$plugins.pdcEnabled", "tipPluginLatency", "tipPluginPDC"]:
     check(token in panels, f"Panels missing: {token}")
-check("MixerPluginSlot" not in panels,
-      "mixer strips still carry a plugin slot")
+for token in ["trackPluginStatus(index: index)",
+              "masterPluginStatus", "pluginStatusView",
+              "trackEffectChainView", "addTrackEffect"]:
+    check(token in panels, f"Panels missing per-track UI: {token}")
 for key in ["pluginLatency", "pluginCompensation",
             "tipPluginLatency", "tipPluginPDC"]:
     check(loc.count(f".{key}:") == 1, f"Localization entry missing: {key}")

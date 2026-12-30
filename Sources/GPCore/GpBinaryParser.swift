@@ -641,7 +641,12 @@ public enum GpBinaryParser {
                 note.fret = max(0, rawFret)
             }
             if flags & 0x80 != 0 {
-                try reader.skip(2) // fingering
+                // Left- then right-hand fingering, signed bytes:
+                // -1 = not written, 0 = thumb, 1...4 = index...little.
+                note.leftFinger = Note.validFinger(
+                    try reader.signedByte())
+                note.rightFinger = Note.validFinger(
+                    try reader.signedByte())
             }
             if major >= 5, flags & 0x01 != 0 {
                 try reader.skip(8) // time-independent duration data

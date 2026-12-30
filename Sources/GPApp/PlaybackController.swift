@@ -1,6 +1,85 @@
 import Foundation
 import AVFoundation
 
+/// Coalescing gain ramp for volume faders. A drag fires dozens of
+/// value changes per second; writing each one straight to a node's
+/// `volume` steps the gain audibly (zipper noise) and, when the
+/// value lives in an @Published property, invalidates the whole
+/// view tree per tick — the "drag volume, whole app flickers and
+/// sound stutters" bug. Instead the fader only records a target
+/// here; a short timer walks the applied gain to it over ~24 ms,
+/// retargeting from the current value on every new tick, so a
+/// continuous drag is one smooth glide and touches nothing but
+/// the gain parameter of already-running nodes (no graph rebuild,
+/// no re-render, no publish).
+@MainActor
+final class GainRamp {
+    private let apply: (Float) -> Void
+    private(set) var current: Float
+    private var start: Float
+    private var target: Float
+    private var startTime = Date.distantPast
+    private var duration: TimeInterval = 0.024
+    private var timer: Timer?
+
+    init(initial: Float, apply: @escaping (Float) -> Void) {
+        self.current = initial
+        self.start = initial
+        self.target = initial
+        self.apply = apply
+    }
+
+    deinit { timer?.invalidate() }
+
+    /// Glide to `value` over `duration` (10-30 ms); repeated calls
+    /// during a drag coalesce into the in-flight ramp.
+    func setTarget(_ value: Float, duration: TimeInterval = 0.024) {
+        guard value.isFinite else { return }
+        if timer == nil, abs(value - current) < 0.0005 {
+            current = value
+            target = value
+            apply(value)
+            return
+        }
+        start = current
+        target = value
+        self.duration = max(0.01, min(0.03, duration))
+        startTime = Date()
+        guard timer == nil else { return }
+        let timer = Timer(timeInterval: 0.006, repeats: true) {
+            [weak self] _ in
+            MainActor.assumeIsolated { self?.step() }
+        }
+        // Common modes so the ramp keeps gliding while the user
+        // is tracking the fader (event-tracking run loop mode).
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+    }
+
+    /// Snap immediately (graph build / play start) and cancel any
+    /// in-flight ramp so it cannot fight the new graph.
+    func setImmediate(_ value: Float) {
+        timer?.invalidate()
+        timer = nil
+        current = value
+        start = value
+        target = value
+        apply(value)
+    }
+
+    private func step() {
+        let elapsed = Date().timeIntervalSince(startTime)
+        let fraction = duration > 0
+            ? min(1, elapsed / duration) : 1
+        current = start + (target - start) * Float(fraction)
+        apply(current)
+        if fraction >= 1 {
+            timer?.invalidate()
+            timer = nil
+        }
+    }
+}
+
 /// Streaming playback: renders the score in short windows behind the
 /// playhead (first window 1 s, then 4 s windows kept ~12 s ahead) so
 /// the first sound arrives in well under 300 ms instead of after a
@@ -46,6 +125,13 @@ final class PlaybackController: ObservableObject {
     var isInCountIn: Bool {
         isPlaying && elapsedSeconds() < (plan?.countInSeconds ?? 0)
     }
+    /// Count-in seconds still to run (0 once the music started or
+    /// when stopped). Lets DocumentStore re-sync the backing track
+    /// and AU-instrument schedule after a plugin graph rebuild
+    /// without replaying the count-in from the top.
+    var countInRemainingSeconds: Double {
+        max(0, (plan?.countInSeconds ?? 0) - elapsedSeconds())
+    }
 
     /// Continuous musical position at `date`, interpolated from the
     /// audio clock (startedAt + plan tempo map, loop-wrapped). Pure
@@ -85,13 +171,39 @@ final class PlaybackController: ObservableObject {
     // happens on a detached task).
     private var producerTask: Task<Void, Never>?
     private var nextChunkIndex = 0
+    /// Plan-seconds offset chunk 0 starts at. 0 for a fresh play;
+    /// the snapshot offset when a plugin graph rebuild resumes a
+    /// performance mid-plan (reset to 0 at the next loop wrap, so
+    /// later iterations cover the whole loop again).
+    private var chunkBaseSeconds: Double = 0
+    /// True until the first window of a performance (or of a
+    /// plugin-rebuild resume) is scheduled on the player node.
+    private var awaitingFirstChunk = false
+    /// Snapshot elapsed seconds a plugin-rebuild resume must
+    /// continue from, consumed by the first scheduled window;
+    /// `pendingResumePaused` keeps a paused performance paused.
+    private var pendingResumeElapsed: Double?
+    private var pendingResumePaused = false
     /// Total seconds queued on the player node across loop iterations.
     private var scheduledAbsolute: Double = 0
     private var finishedScheduling = false
     /// Loop windows are cached so iterations after the first are free,
     /// byte-capped: a whole 4-minute song of stereo Float buffers is
     /// ~85 MB, which must not stay resident just because loop is on.
-    private var chunkCache: [Int: AVAudioPCMBuffer] = [:]
+    /// One cached loop window: premix buffer plus one stem
+    /// buffer per plugin-channel track rendered separately.
+    private struct CachedChunk {
+        var premix: AVAudioPCMBuffer
+        var stems: [Int: AVAudioPCMBuffer]
+        var bytes: Int {
+            ([premix] + Array(stems.values)).reduce(0) {
+                $0 + Int($1.frameLength)
+                    * Int($1.format.channelCount)
+                    * MemoryLayout<Float>.size
+            }
+        }
+    }
+    private var chunkCache: [Int: CachedChunk] = [:]
     private var chunkCacheOrder: [Int] = []
     private var chunkCacheBytes = 0
     private static let chunkCacheByteCap = 64 * 1024 * 1024
@@ -102,7 +214,21 @@ final class PlaybackController: ObservableObject {
     /// master gain already includes compensation; this multiplies it
     /// (audit B5: the slider must not be overwritten on play).
     var accompanimentVolume: Float = 0.85 {
-        didSet { player.volume = accompanimentVolume }
+        didSet { volumeRamp.setTarget(accompanimentVolume) }
+    }
+
+    /// Master fader gain, ramped/coalesced (see GainRamp). The
+    /// closure reads the current nodes each step, so a graph
+    /// rebuild mid-drag lands on the new player/mixers.
+    private lazy var volumeRamp = GainRamp(
+        initial: accompanimentVolume) { [weak self] value in
+        guard let self else { return }
+        player.volume = value
+        // Track plugin channels follow the same fader as the
+        // premix (AU instruments previously ignored it).
+        for mixer in channelMixerNodes.values {
+            mixer.volume = value
+        }
     }
 
     private static let firstChunkSeconds = 1.0
@@ -113,21 +239,27 @@ final class PlaybackController: ObservableObject {
         buildGraph()
     }
 
-    /// Hosted Audio Units (PluginHost): master effect chain after
-    /// the player, AU instruments straight into the main mixer.
-    /// Units are re-attached on every graph rebuild; they must be
-    /// detached from the old engine first (a node belongs to one
-    /// engine at a time).
-    private var pluginEffectUnits: [AVAudioUnit] = []
-    private var pluginInstrumentUnits: [AVAudioUnit] = []
-    /// PDC delay lines (PluginHost): one after the master chain on
-    /// the render path, one after each AU instrument. Always in
-    /// the graph (delayTime 0 = transparent) so compensation
-    /// changes retime live instead of rebuilding/stopping playback.
-    private var renderCompensation: Double = 0
-    private var instrumentCompensations: [Double] = []
+    /// Hosted Audio Units (PluginHost): master effect chain
+    /// after the premix player, plus one plugin channel per
+    /// track that has an AU instrument and/or AU effects
+    /// (source -> serial effects -> channel mixer -> PDC delay
+    /// -> main mixer). Tracks with effects but no active
+    /// instrument get a stem player node as their source,
+    /// scheduled in lockstep with the premix player; tracks
+    /// with neither stay in the premix. Units are re-attached
+    /// on every graph rebuild; they must be detached from the
+    /// old engine first (a node belongs to one engine at a time).
+    private var pluginWiring = PlaybackPluginWiring(
+        masterEffects: [], channels: [], renderCompensation: 0)
+    /// PDC delay lines (PluginHost): one after the master chain
+    /// on the render path, one after each track channel.
+    /// Always in the graph (delayTime 0 = transparent) so
+    /// compensation changes retime live instead of
+    /// rebuilding/stopping playback.
     private var renderDelayNode: AVAudioUnitDelay?
-    private var instrumentDelayNodes: [AVAudioUnitDelay] = []
+    private var channelDelayNodes: [Int: AVAudioUnitDelay] = [:]
+    private var channelMixerNodes: [Int: AVAudioMixerNode] = [:]
+    private var stemPlayers: [Int: AVAudioPlayerNode] = [:]
 
     private static func makeDelayNode(seconds: Double)
         -> AVAudioUnitDelay {
@@ -140,47 +272,173 @@ final class PlaybackController: ObservableObject {
         return node
     }
 
-    func setPluginUnits(effects: [AVAudioUnit],
-                        instruments: [AVAudioUnit],
-                        renderCompensation: Double = 0,
-                        instrumentCompensations: [Double] = []) {
-        if effects == pluginEffectUnits,
-           instruments == pluginInstrumentUnits {
-            // Compensation-only change (latency/bypass/PDC toggle):
-            // retime the delay lines in place, playback continues.
-            self.renderCompensation = renderCompensation
-            self.instrumentCompensations = instrumentCompensations
-            renderDelayNode?.delayTime =
-                min(max(0, renderCompensation), 2)
-            for (node, seconds) in zip(instrumentDelayNodes,
-                                       instrumentCompensations) {
-                node.delayTime = min(max(0, seconds), 2)
+    /// - Parameters updatedMutedTracks / updatedExcludedTracks /
+    ///   updatedStemTracks: render routing after the plugin
+    ///   change (DocumentStore recomputes it: a track that
+    ///   gained/lost a plugin channel must leave/enter the
+    ///   premix, and a stem track must start/stop rendering
+    ///   separately). Nil keeps the performance's sets.
+    /// - Returns: true when the graph was rebuilt (units changed),
+    ///   false for a compensation-only retime (bypass/latency/PDC),
+    ///   which never interrupts playback.
+    ///
+    /// A rebuild snapshot-restores the transport: exact playhead
+    /// quarter/measure, elapsed clock (count-in and loop phase
+    /// included), iteration, and playing/paused state all survive,
+    /// so adding/removing a plugin mid-song continues from the
+    /// same spot instead of stopping and leaving the next play
+    /// press to restart from the Logic-style start point (usually
+    /// measure 1). `isPlaying`/`isPaused` are never toggled during
+    /// the rebuild, so follow-scroll does not yank the score view.
+    @discardableResult
+    func setPluginUnits(wiring: PlaybackPluginWiring,
+                        updatedMutedTracks: Set<Int>? = nil,
+                        updatedExcludedTracks: Set<Int>? = nil,
+                        updatedStemTracks: Set<Int>? = nil) -> Bool {
+        if wiring.hasSameUnits(as: pluginWiring) {
+            // Compensation-only change (effect bypass/latency/
+            // PDC toggle): retime the delay lines in place,
+            // playback continues uninterrupted.
+            pluginWiring = wiring
+            renderDelayNode?.delayTime = min(
+                max(0, wiring.renderCompensation), 2)
+            for channel in wiring.channels {
+                channelDelayNodes[channel.trackIndex]?.delayTime =
+                    min(max(0, channel.compensation), 2)
             }
-            return
+            return false
         }
-        stopInternal(resetPosition: false)
+        // Snapshot the transport before the graph comes down. The
+        // exact interpolated quarter, not the coarse published one
+        // (up to 1/15 s stale). `isRendering` with a live session
+        // means play was pressed and the first window is still
+        // rendering: that performance intends to play.
+        let snapshotSession = session
+        let wasPaused = isPaused
+        let wasPlaying = !wasPaused
+            && (isPlaying || (isRendering && snapshotSession != nil))
+        let snapshotQuarter = interpolatedQuarter(at: Date())
+        let snapshotElapsed = elapsedSeconds()
+        let snapshotIteration = iteration
+        let snapshotLastIteration = lastIteration
+        let snapshotLoop = loop
+        let routingChanged = snapshotSession != nil && (
+            (updatedMutedTracks != nil
+                && updatedMutedTracks
+                    != snapshotSession?.options.mutedTracks)
+            || (updatedExcludedTracks != nil
+                && updatedExcludedTracks
+                    != snapshotSession?.options.excludedTracks)
+            || (updatedStemTracks != nil
+                && updatedStemTracks
+                    != snapshotSession?.options.stemTrackIndexes))
+        stopInternal(resetPosition: false, keepTransportState: true,
+                     keepChunkCache: !routingChanged)
         detachPluginUnits()
-        pluginEffectUnits = effects
-        pluginInstrumentUnits = instruments
-        self.renderCompensation = renderCompensation
-        self.instrumentCompensations = instrumentCompensations
+        pluginWiring = wiring
         if engine.isRunning { engine.stop() }
         buildGraph()
+        // Restore the cursor exactly where it was, even when idle
+        // (stopped/finished performances keep their playhead too).
+        currentQuarter = snapshotQuarter
+        updateMeasure()
+        iteration = snapshotIteration
+        lastIteration = snapshotLastIteration
+        guard let snapshotSession, wasPlaying || wasPaused else {
+            // Nothing was playing: transport flags were already
+            // false and stay false; only the graph changed.
+            if isPlaying { isPlaying = false }
+            if isPaused { isPaused = false }
+            return true
+        }
+        // Resume the same performance from the snapshot offset:
+        // same score/options (routing sets updated if a track
+        // gained/lost a plugin channel, which re-renders the
+        // windows; plan timing is routing-independent, so the
+        // clock mapping is unchanged), producer restarted at
+        // the offset within the plan, clock backdated when the
+        // first window lands.
+        var options = snapshotSession.options
+        if routingChanged {
+            if let updatedMutedTracks {
+                options.mutedTracks = updatedMutedTracks
+            }
+            if let updatedExcludedTracks {
+                options.excludedTracks = updatedExcludedTracks
+            }
+            if let updatedStemTracks {
+                options.stemTrackIndexes = updatedStemTracks
+            }
+        }
+        let renderSession = routingChanged
+            ? RenderSession(score: snapshotSession.score,
+                            options: options)
+            : snapshotSession
+        session = renderSession
+        plan = renderSession.plan
+        loop = snapshotLoop
+        generation += 1
+        let currentGeneration = generation
+        let total = renderSession.plan.totalSeconds
+        chunkBaseSeconds = snapshotLoop && total > 0
+            ? snapshotElapsed.truncatingRemainder(dividingBy: total)
+            : min(max(0, snapshotElapsed), total)
+        if !snapshotLoop, chunkBaseSeconds >= total - 0.001 {
+            // Snapshot landed in the final tail instant: the
+            // performance is over, finish it instead of resuming
+            // a producer with nothing left to schedule.
+            isRendering = false
+            if isPlaying { isPlaying = false }
+            if isPaused { isPaused = false }
+            onFinished?()
+            return true
+        }
+        nextChunkIndex = 0
+        scheduledAbsolute = snapshotElapsed
+        finishedScheduling = false
+        // Freeze the clock at the snapshot until the first window
+        // lands: elapsedSeconds()/interpolatedQuarter fall back to
+        // pausedElapsed/currentQuarter while startedAt is nil.
+        pausedElapsed = snapshotElapsed
+        startedAt = nil
+        pendingResumeElapsed = snapshotElapsed
+        pendingResumePaused = wasPaused
+        awaitingFirstChunk = true
+        isRendering = true
+        if wasPlaying { startEngineIfNeeded() }
+        volumeRamp.setImmediate(accompanimentVolume)
+        startProducer(session: renderSession,
+                      generation: currentGeneration)
+        return true
     }
 
     private func detachPluginUnits() {
-        for unit in pluginEffectUnits + pluginInstrumentUnits
-        where unit.engine === engine {
+        let units = pluginWiring.masterEffects
+            + pluginWiring.channels.flatMap { channel in
+                (channel.instrument.map { [$0] } ?? [])
+                    + channel.effects
+            }
+        for unit in units where unit.engine === engine {
             engine.detach(unit)
         }
         if let renderDelayNode, renderDelayNode.engine === engine {
             engine.detach(renderDelayNode)
         }
-        for node in instrumentDelayNodes where node.engine === engine {
+        for node in channelDelayNodes.values
+        where node.engine === engine {
+            engine.detach(node)
+        }
+        for node in channelMixerNodes.values
+        where node.engine === engine {
+            engine.detach(node)
+        }
+        for node in stemPlayers.values where node.engine === engine {
             engine.detach(node)
         }
         renderDelayNode = nil
-        instrumentDelayNodes = []
+        channelDelayNodes = [:]
+        channelMixerNodes = [:]
+        stemPlayers = [:]
     }
 
     private func buildGraph() {
@@ -191,20 +449,21 @@ final class PlaybackController: ObservableObject {
         engine.attach(previewPlayer)
         let format = AVAudioFormat(standardFormatWithSampleRate: 44100,
                                    channels: 2)
-        // player -> [AU master effects...] -> main mixer. AU
-        // connections use a nil format so each unit negotiates its
-        // own channel layout; the engine inserts converters.
+        // Premix player -> [AU master effects...] -> PDC delay
+        // -> main mixer. AU connections use a nil format so each
+        // unit negotiates its own channel layout; the engine
+        // inserts converters.
         var chainTail: AVAudioNode = player
-        for unit in pluginEffectUnits {
+        for unit in pluginWiring.masterEffects {
             engine.attach(unit)
             engine.connect(chainTail, to: unit,
                            format: chainTail === player ? format : nil)
             chainTail = unit
         }
         // PDC delay line on the render path, after the master
-        // chain, aligning the mix with the AU-instrument tracks.
+        // chain, aligning the mix with the track channels.
         let renderDelay = Self.makeDelayNode(
-            seconds: renderCompensation)
+            seconds: pluginWiring.renderCompensation)
         engine.attach(renderDelay)
         engine.connect(chainTail, to: renderDelay,
                        format: chainTail === player ? format : nil)
@@ -213,19 +472,49 @@ final class PlaybackController: ObservableObject {
         renderDelayNode = renderDelay
         engine.connect(previewPlayer, to: engine.mainMixerNode,
                        format: format)
-        instrumentDelayNodes = []
-        for (index, unit) in pluginInstrumentUnits.enumerated() {
-            engine.attach(unit)
+        // Per-track plugin channels: source (AU instrument, or
+        // a stem player rendering that track's samples) ->
+        // [track AU effects serially...] -> channel mixer
+        // (accompaniment fader) -> PDC delay -> main mixer.
+        // Each track's chain is independent; adding effects to
+        // one track never touches another track's path.
+        channelDelayNodes = [:]
+        channelMixerNodes = [:]
+        stemPlayers = [:]
+        for channel in pluginWiring.channels {
+            var tail: AVAudioNode
+            if let instrument = channel.instrument {
+                engine.attach(instrument)
+                tail = instrument
+            } else {
+                let stem = AVAudioPlayerNode()
+                engine.attach(stem)
+                stemPlayers[channel.trackIndex] = stem
+                tail = stem
+            }
+            for unit in channel.effects {
+                engine.attach(unit)
+                engine.connect(tail, to: unit,
+                               format: tail is AVAudioPlayerNode
+                                   ? format : nil)
+                tail = unit
+            }
+            let mixer = AVAudioMixerNode()
+            mixer.volume = accompanimentVolume
+            engine.attach(mixer)
+            engine.connect(tail, to: mixer,
+                           format: tail is AVAudioPlayerNode
+                               ? format : nil)
             let delay = Self.makeDelayNode(
-                seconds: index < instrumentCompensations.count
-                    ? instrumentCompensations[index] : 0)
+                seconds: channel.compensation)
             engine.attach(delay)
-            engine.connect(unit, to: delay, format: nil)
+            engine.connect(mixer, to: delay, format: nil)
             engine.connect(delay, to: engine.mainMixerNode,
                            format: nil)
-            instrumentDelayNodes.append(delay)
+            channelMixerNodes[channel.trackIndex] = mixer
+            channelDelayNodes[channel.trackIndex] = delay
         }
-        player.volume = accompanimentVolume
+        volumeRamp.setImmediate(accompanimentVolume)
     }
 
     /// Full reset for a newly loaded score: stop, drop buffers, rebuild
@@ -260,17 +549,26 @@ final class PlaybackController: ObservableObject {
         let renderSession = RenderSession(score: score, options: options)
         session = renderSession
         plan = renderSession.plan
+        chunkBaseSeconds = 0
         nextChunkIndex = 0
         scheduledAbsolute = 0
         finishedScheduling = false
+        awaitingFirstChunk = true
         clearChunkCache()
         startEngineIfNeeded()
-        player.volume = accompanimentVolume
+        volumeRamp.setImmediate(accompanimentVolume)
+        startProducer(session: renderSession,
+                      generation: currentGeneration)
+    }
 
-        // Producer: render windows ahead of the playhead, schedule
-        // them gaplessly on the player node. The first 1 s window is
-        // rendered at user-initiated priority and starts playback as
-        // soon as it lands; the rest stream in behind it.
+    /// Producer: render windows ahead of the playhead, schedule
+    /// them gaplessly on the player node. The first 1 s window is
+    /// rendered at user-initiated priority and starts playback as
+    /// soon as it lands; the rest stream in behind it. Shared by
+    /// play() and the plugin-rebuild resume (which starts the
+    /// producer at a mid-plan chunkBaseSeconds offset).
+    private func startProducer(session renderSession: RenderSession,
+                               generation currentGeneration: Int) {
         producerTask = Task.detached(priority: .userInitiated) { [weak self] in
             guard let self else { return }
             while !Task.isCancelled {
@@ -298,9 +596,20 @@ final class PlaybackController: ObservableObject {
                                              generation: currentGeneration)
                     continue
                 }
+                // Premix plus one stem per plugin-channel track
+                // without an AU instrument, same window geometry
+                // so every channel stays sample-aligned.
                 let samples = renderSession.renderWindow(
                     start: start, duration: duration)
+                var stems: [Int: [Float]] = [:]
+                for trackIndex in renderSession.stemTracks {
+                    stems[trackIndex] = renderSession
+                        .renderStemWindow(trackIndex: trackIndex,
+                                          start: start,
+                                          duration: duration)
+                }
                 await self.scheduleRendered(samples: samples,
+                                            stems: stems,
                                             index: index,
                                             duration: duration,
                                             generation: currentGeneration)
@@ -318,9 +627,9 @@ final class PlaybackController: ObservableObject {
     }
 
     private func chunkStart(index: Int) -> Double {
-        index == 0 ? 0
+        chunkBaseSeconds + (index == 0 ? 0
             : Self.firstChunkSeconds
-                + Double(index - 1) * Self.chunkSeconds
+                + Double(index - 1) * Self.chunkSeconds)
     }
 
     private func chunkDuration(index: Int, total: Double) -> Double {
@@ -354,48 +663,59 @@ final class PlaybackController: ObservableObject {
 
     private func wrapLoop(generation expected: Int) {
         guard generation == expected else { return }
+        // After a mid-plan resume the first partial iteration ends
+        // here; later iterations cover the whole loop from 0.
+        chunkBaseSeconds = 0
         nextChunkIndex = 0
     }
 
     private func cachedChunk(index: Int, generation expected: Int)
-        -> AVAudioPCMBuffer? {
-        guard generation == expected, loop else { return nil }
+        -> CachedChunk? {
+        // Cache entries are whole-loop windows from plan start;
+        // a mid-plan resume offset must render its partial windows.
+        guard generation == expected, loop, chunkBaseSeconds == 0
+        else { return nil }
         return chunkCache[index]
     }
 
-    private func scheduleRendered(samples: [Float], index: Int,
-                                  duration: Double,
+    private func scheduleRendered(samples: [Float],
+                                  stems: [Int: [Float]],
+                                  index: Int, duration: Double,
                                   generation expected: Int) {
         guard generation == expected, let plan else { return }
         guard let buffer = makeBuffer(samples: samples,
                                       sampleRate: plan.sampleRate)
         else { return }
-        if loop { cacheChunk(buffer, index: index) }
-        scheduleChunk(buffer, index: index, duration: duration,
+        var stemBuffers: [Int: AVAudioPCMBuffer] = [:]
+        for (trackIndex, stemSamples) in stems {
+            if let stemBuffer = makeBuffer(
+                samples: stemSamples, sampleRate: plan.sampleRate) {
+                stemBuffers[trackIndex] = stemBuffer
+            }
+        }
+        let chunk = CachedChunk(premix: buffer, stems: stemBuffers)
+        if loop, chunkBaseSeconds == 0 {
+            cacheChunk(chunk, index: index)
+        }
+        scheduleChunk(chunk, index: index, duration: duration,
                       generation: expected)
     }
 
-    private func cacheChunk(_ buffer: AVAudioPCMBuffer, index: Int) {
-        let bytes = Int(buffer.frameLength)
-            * Int(buffer.format.channelCount) * MemoryLayout<Float>.size
+    private func cacheChunk(_ chunk: CachedChunk, index: Int) {
         if let old = chunkCache[index] {
-            chunkCacheBytes -= Int(old.frameLength)
-                * Int(old.format.channelCount)
-                * MemoryLayout<Float>.size
+            chunkCacheBytes -= old.bytes
             chunkCacheOrder.removeAll { $0 == index }
         }
-        chunkCache[index] = buffer
+        chunkCache[index] = chunk
         chunkCacheOrder.append(index)
-        chunkCacheBytes += bytes
+        chunkCacheBytes += chunk.bytes
         // Evict least-recently-cached windows over the cap (the just
         // inserted window is kept even if it alone exceeds it).
         while chunkCacheBytes > Self.chunkCacheByteCap,
               chunkCacheOrder.count > 1 {
             let victim = chunkCacheOrder.removeFirst()
             if let evicted = chunkCache.removeValue(forKey: victim) {
-                chunkCacheBytes -= Int(evicted.frameLength)
-                    * Int(evicted.format.channelCount)
-                    * MemoryLayout<Float>.size
+                chunkCacheBytes -= evicted.bytes
             }
         }
     }
@@ -406,11 +726,13 @@ final class PlaybackController: ObservableObject {
         chunkCacheBytes = 0
     }
 
-    private func scheduleChunk(_ buffer: AVAudioPCMBuffer, index: Int,
+    private func scheduleChunk(_ chunk: CachedChunk, index: Int,
                                duration: Double,
                                generation expected: Int) {
+        let buffer = chunk.premix
         guard generation == expected, let plan else { return }
-        let isFirst = startedAt == nil
+        let isFirst = awaitingFirstChunk
+        awaitingFirstChunk = false
         let isLast = !loop
             && chunkStart(index: index) + duration >= plan.totalSeconds - 0.001
         if isLast {
@@ -428,17 +750,54 @@ final class PlaybackController: ObservableObject {
         } else {
             player.scheduleBuffer(buffer, at: nil, options: [])
         }
+        // Stem buffers queue on their channel's player node in
+        // the same order/durations as the premix, so channels
+        // cannot drift apart across chunks or loop wraps.
+        for (trackIndex, stemBuffer) in chunk.stems {
+            stemPlayers[trackIndex]?.scheduleBuffer(
+                stemBuffer, at: nil, options: [])
+        }
         scheduledAbsolute += duration
         nextChunkIndex = index + 1
         if isFirst {
             isRendering = false
-            startedAt = Date().addingTimeInterval(0.06)
-            pausedElapsed = 0
-            player.play()
-            isPlaying = true
-            isPaused = false
-            startTimer()
+            if let resumeElapsed = pendingResumeElapsed {
+                // Plugin-rebuild resume: continue the snapshot
+                // clock, so the rebuild gap does not count as
+                // musical time and the playhead never jumps.
+                pendingResumeElapsed = nil
+                pausedElapsed = resumeElapsed
+                if pendingResumePaused {
+                    // Buffers queue on the stopped player node;
+                    // resume() plays them from the snapshot.
+                    pendingResumePaused = false
+                    startedAt = nil
+                    if isPlaying { isPlaying = false }
+                    if !isPaused { isPaused = true }
+                } else {
+                    startedAt = Date().addingTimeInterval(
+                        0.06 - resumeElapsed)
+                    playAllPlayers()
+                    if !isPlaying { isPlaying = true }
+                    if isPaused { isPaused = false }
+                    startTimer()
+                }
+            } else {
+                startedAt = Date().addingTimeInterval(0.06)
+                pausedElapsed = 0
+                playAllPlayers()
+                isPlaying = true
+                isPaused = false
+                startTimer()
+            }
         }
+    }
+
+    /// Premix + every stem channel player together; they were
+    /// scheduled with identical window geometry.
+    private func playAllPlayers() {
+        player.play()
+        for stem in stemPlayers.values { stem.play() }
     }
 
     private func finishPlayback() {
@@ -458,6 +817,15 @@ final class PlaybackController: ObservableObject {
 
     func pause() {
         guard isPlaying else { return }
+        if pendingResumeElapsed != nil {
+            // Paused during a plugin-rebuild gap: the clock is
+            // already frozen at the snapshot; just flip the resume
+            // to land paused instead of playing.
+            pendingResumePaused = true
+            isPlaying = false
+            isPaused = true
+            return
+        }
         pausedElapsed = elapsedSeconds()
         // Land the coarse position exactly where we paused, instead
         // of up to 1/15 s behind the (now frozen) cursor.
@@ -471,6 +839,7 @@ final class PlaybackController: ObservableObject {
             updateMeasure()
         }
         player.pause()
+        for stem in stemPlayers.values { stem.pause() }
         isPlaying = false
         isPaused = true
         timer?.invalidate()
@@ -481,8 +850,18 @@ final class PlaybackController: ObservableObject {
     /// node, so no re-render is needed when settings are unchanged.
     func resume() {
         guard session != nil, isPaused else { return }
+        if pendingResumeElapsed != nil {
+            // Resumed during a plugin-rebuild gap: flip the resume
+            // to land playing; scheduleChunk starts the clock when
+            // the first window lands.
+            pendingResumePaused = false
+            startEngineIfNeeded()
+            isPlaying = true
+            isPaused = false
+            return
+        }
         startEngineIfNeeded()
-        player.play()
+        playAllPlayers()
         startedAt = Date().addingTimeInterval(-pausedElapsed)
         isPlaying = true
         isPaused = false
@@ -518,19 +897,31 @@ final class PlaybackController: ObservableObject {
         // back so playback sound continues on the new device.
         if wasRunning, !engine.isRunning {
             try? engine.start()
-            if isPlaying, !isPaused { player.play() }
+            if isPlaying, !isPaused { playAllPlayers() }
         }
         #endif
     }
 
-    private func stopInternal(resetPosition: Bool) {
+    /// - Parameter keepTransportState: plugin graph rebuild only:
+    ///   leave isPlaying/isPaused untouched so observers (follow
+    ///   scroll) never see a spurious stop; the caller restores or
+    ///   clears them synchronously in the same turn.
+    /// - Parameter keepChunkCache: the cached loop windows are
+    ///   pre-effect audio and stay valid across a graph rebuild
+    ///   unless the render mute set changed.
+    private func stopInternal(resetPosition: Bool,
+                              keepTransportState: Bool = false,
+                              keepChunkCache: Bool = false) {
         generation += 1
         producerTask?.cancel()
         producerTask = nil
         player.stop()
+        for stem in stemPlayers.values { stem.stop() }
         previewPlayer.stop()
-        isPlaying = false
-        isPaused = false
+        if !keepTransportState {
+            isPlaying = false
+            isPaused = false
+        }
         isRendering = false
         timer?.invalidate()
         timer = nil
@@ -540,10 +931,14 @@ final class PlaybackController: ObservableObject {
         lastIteration = 0
         session = nil
         plan = nil
+        chunkBaseSeconds = 0
         nextChunkIndex = 0
         scheduledAbsolute = 0
         finishedScheduling = false
-        clearChunkCache()
+        awaitingFirstChunk = false
+        pendingResumeElapsed = nil
+        pendingResumePaused = false
+        if !keepChunkCache { clearChunkCache() }
         if resetPosition {
             currentQuarter = 0
             currentMeasure = 0

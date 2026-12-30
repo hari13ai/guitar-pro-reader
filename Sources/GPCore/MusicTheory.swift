@@ -990,27 +990,65 @@ public enum ChordLibrary: Sendable {
 
 // MARK: - Fretboard helpers
 
+/// The finger shown for one active note. `finger` is 1 = index
+/// ... 4 = little; 0 means an open string when suggested, or
+/// the thumb when it comes from the score (GP encoding), shown
+/// as "T" so the two never look alike. `isFromScore` separates
+/// fingering written in the file from our suggestion; the UI
+/// draws the two differently (bold vs italic).
+public struct FingerAssignment: Equatable, Sendable {
+    public var finger: Int
+    public var isFromScore: Bool
+    public init(finger: Int, isFromScore: Bool) {
+        self.finger = finger
+        self.isFromScore = isFromScore
+    }
+    public var label: String {
+        isFromScore && finger == 0 ? "T" : "\(finger)"
+    }
+}
+
 public struct ActiveNote: Equatable, Sendable {
     public var string: Int
     public var fret: Int
     public var pitch: Int
     public var isSelected: Bool
-    public init(string: Int, fret: Int, pitch: Int, isSelected: Bool = false) {
+    /// Fingering written in the score (0 thumb ... 4 little).
+    public var leftFinger: Int?
+    public var rightFinger: Int?
+    public var isDead: Bool
+    /// Finger to display: the score's own when written, else a
+    /// position-based suggestion. Nil for dead notes, which get
+    /// no finger label at all.
+    public var fingerAssignment: FingerAssignment?
+    public init(string: Int, fret: Int, pitch: Int, isSelected: Bool = false,
+                leftFinger: Int? = nil, rightFinger: Int? = nil,
+                isDead: Bool = false,
+                fingerAssignment: FingerAssignment? = nil) {
         self.string = string
         self.fret = fret
         self.pitch = pitch
         self.isSelected = isSelected
+        self.leftFinger = leftFinger
+        self.rightFinger = rightFinger
+        self.isDead = isDead
+        self.fingerAssignment = fingerAssignment
     }
 }
 
 public enum Fretboard: Sendable {
+    /// Right-hand finger letter (p-i-m-a-c) for a model finger.
+    public static func rightFingerLabel(_ finger: Int?) -> String? {
+        guard let finger, (0...4).contains(finger) else { return nil }
+        return ["p", "i", "m", "a", "c"][finger]
+    }
+
     public static func activeNotes(track: Track, score: Score,
                                    atQuarter quarter: Double,
                                    measureStarts: [Double]? = nil)
         -> [ActiveNote] {
         if track.isPercussion { return [] }
         let starts = measureStarts ?? score.measureStartQuarters()
-        var result: [ActiveNote] = []
         // Only the measure containing the quarter (plus the previous
         // one, for a beat ringing over an incomplete barline) can
         // contain sounding notes. This used to scan every beat of
@@ -1030,6 +1068,8 @@ public enum Fretboard: Sendable {
         let firstMeasure = max(0, current - 1)
         let lastMeasure = min(track.measures.count - 1, current)
         guard lastMeasure >= firstMeasure else { return [] }
+        var entries: [(onset: Double, measure: Int, note: Note,
+                       pitch: Int)] = []
         for measureIndex in firstMeasure...lastMeasure {
             let measure = track.measures[measureIndex]
             for voice in measure.voices {
@@ -1040,9 +1080,8 @@ public enum Fretboard: Sendable {
                        quarter < cursor + duration - 1e-9, !beat.isRest {
                         for note in beat.notes {
                             if let pitch = track.pitch(for: note) {
-                                result.append(ActiveNote(
-                                    string: note.string, fret: note.fret,
-                                    pitch: pitch))
+                                entries.append((cursor, measureIndex,
+                                                note, pitch))
                             }
                         }
                     }
@@ -1050,22 +1089,187 @@ public enum Fretboard: Sendable {
                 }
             }
         }
-        return result
+        // Finger assignment is per beat onset: notes of one beat
+        // share a hand position, and the position is estimated
+        // from the surrounding beats of the same track.
+        var assignments: [Int: FingerAssignment?] = [:]
+        var groups: [Int: [Int]] = [:]
+        for (index, entry) in entries.enumerated() {
+            groups[Int((entry.onset * 960).rounded()), default: []]
+                .append(index)
+        }
+        for (_, indices) in groups {
+            guard let first = indices.first else { continue }
+            let groupNotes = indices.map { entries[$0].note }
+            let anchor = positionAnchor(
+                track: track, starts: starts,
+                centerOnset: entries[first].onset,
+                centerMeasure: entries[first].measure,
+                groupNotes: groupNotes)
+            let fretted = groupNotes.filter {
+                $0.fret > 0 && !$0.techniques.contains(.deadNote)
+            }
+            let minFret = fretted.map(\.fret).min()
+            let barre = minFret != nil
+                && fretted.filter { $0.fret == minFret }.count >= 3
+            for index in indices {
+                let note = entries[index].note
+                assignments[index] = assignment(
+                    for: note, anchor: anchor, minFret: minFret,
+                    barre: barre)
+            }
+        }
+        return entries.enumerated().map { index, entry in
+            ActiveNote(
+                string: entry.note.string, fret: entry.note.fret,
+                pitch: entry.pitch,
+                leftFinger: entry.note.leftFinger,
+                rightFinger: entry.note.rightFinger,
+                isDead: entry.note.techniques.contains(.deadNote),
+                fingerAssignment: assignments[index] ?? nil)
+        }
     }
 
-    /// Suggested fingers: 0 open, 1 index ... 4 pinky. Barre detection
-    /// when >= 3 strings share the lowest fret.
+    private static func assignment(for note: Note, anchor: Int,
+                                   minFret: Int?, barre: Bool)
+        -> FingerAssignment? {
+        // Dead/muted notes have no fingering to show; the old
+        // `?? 0` fallback labelled them open strings.
+        if note.techniques.contains(.deadNote) { return nil }
+        if let left = note.leftFinger {
+            return FingerAssignment(finger: left, isFromScore: true)
+        }
+        if note.fret == 0 {
+            return FingerAssignment(finger: 0, isFromScore: false)
+        }
+        if barre, note.fret == minFret {
+            return FingerAssignment(finger: 1, isFromScore: false)
+        }
+        return FingerAssignment(
+            finger: max(1, min(4, note.fret - anchor + 1)),
+            isFromScore: false)
+    }
+
+    /// Hand position (the fret the index finger sits on) for a
+    /// beat, estimated from the same track's beats within four
+    /// beats either side. The old rule anchored on the current
+    /// beat alone (`finger = fret - beatMinFret + 1`), so every
+    /// single note was finger 1. Here the position is the
+    /// four-fret span covering the most window notes, nearer
+    /// beats weighted more (1/(1+distance)), ties broken toward
+    /// the current beat's lowest fret. On the user's scores
+    /// (17,698 non-percussion, non-dead notes, no written
+    /// fingering) this moves the 0/1/2/3/4 split from
+    /// 28.4/58.8/4.4/7.1/1.4 to 28.4/33.4/9.9/18.8/9.5.
+    private static func positionAnchor(track: Track, starts: [Double],
+                                       centerOnset: Double,
+                                       centerMeasure: Int,
+                                       groupNotes: [Note]) -> Int {
+        let groupFretted = groupNotes.filter {
+            $0.fret > 0 && !$0.techniques.contains(.deadNote)
+        }
+        guard let currentMin = groupFretted.map(\.fret).min() else {
+            return 1
+        }
+        let events = windowEvents(track: track, starts: starts,
+                                  centerOnset: centerOnset,
+                                  centerMeasure: centerMeasure)
+        guard let center = events.firstIndex(where: {
+            abs($0.onset - centerOnset) < 1e-6
+        }) else { return currentMin }
+        var window: [(fret: Int, weight: Double)] = []
+        for index in max(0, center - 4)...min(events.count - 1, center + 4) {
+            let weight = 1.0 / (1.0 + Double(abs(index - center)))
+            for note in events[index].notes
+            where note.fret > 0
+                && !note.techniques.contains(.deadNote) {
+                window.append((note.fret, weight))
+            }
+        }
+        guard let maxFret = window.map(\.fret).max() else {
+            return currentMin
+        }
+        var bestAnchor = currentMin
+        var bestScore = -Double.infinity
+        for anchor in 1...max(1, maxFret) {
+            var score = -0.01 * Double(abs(anchor - currentMin))
+            for entry in window
+            where entry.fret >= anchor && entry.fret <= anchor + 3 {
+                score += entry.weight
+            }
+            if score > bestScore {
+                bestScore = score
+                bestAnchor = anchor
+            }
+        }
+        return bestAnchor
+    }
+
+    /// Beat onsets of the track around a center onset, voices
+    /// merged by onset (rests included: they occupy a beat of
+    /// the window). The measure range expands until four beats
+    /// either side are covered or the track ends, so playback
+    /// redraws never scan the whole track.
+    private static func windowEvents(track: Track, starts: [Double],
+                                     centerOnset: Double,
+                                     centerMeasure: Int)
+        -> [(onset: Double, notes: [Note])] {
+        var radius = 4
+        while true {
+            let first = max(0, centerMeasure - radius)
+            let last = min(track.measures.count - 1,
+                           centerMeasure + radius)
+            guard last >= first else { return [] }
+            var byKey: [Int: (onset: Double, notes: [Note])] = [:]
+            for measureIndex in first...last {
+                for voice in track.measures[measureIndex].voices {
+                    var cursor = starts[safe: measureIndex] ?? 0
+                    for beat in voice {
+                        let key = Int((cursor * 960).rounded())
+                        if byKey[key] == nil {
+                            byKey[key] = (cursor, [])
+                        }
+                        if !beat.isRest {
+                            byKey[key]?.notes.append(
+                                contentsOf: beat.notes)
+                        }
+                        cursor += beat.quarterNotes
+                    }
+                }
+            }
+            let events = byKey.values.sorted { $0.onset < $1.onset }
+            let coversAll = first == 0
+                && last == track.measures.count - 1
+            if coversAll { return events }
+            if let center = events.firstIndex(where: {
+                abs($0.onset - centerOnset) < 1e-6
+            }), center >= 4, events.count - 1 - center >= 4 {
+                return events
+            }
+            radius *= 2
+        }
+    }
+
+    /// Fingers by string for notes that already carry an
+    /// assignment (from `activeNotes`); notes without one fall
+    /// back to the current-beat rule. Dead notes are omitted.
     public static func suggestedFingers(notes: [ActiveNote]) -> [Int: Int] {
         var result: [Int: Int] = [:]
-        let fretted = notes.filter { $0.fret > 0 }
-        for note in notes where note.fret == 0 { result[note.string] = 0 }
-        guard let minFret = fretted.map(\.fret).min() else { return result }
-        let barre = fretted.filter { $0.fret == minFret }.count >= 3
-        for note in fretted {
-            if barre, note.fret == minFret {
-                result[note.string] = 1
-            } else {
-                result[note.string] = max(1, min(4, note.fret - minFret + 1))
+        let fretted = notes.filter { $0.fret > 0 && !$0.isDead }
+        let minFret = fretted.map(\.fret).min()
+        let barre = minFret != nil
+            && fretted.filter { $0.fret == minFret }.count >= 3
+        for note in notes where !note.isDead {
+            if let assignment = note.fingerAssignment {
+                result[note.string] = assignment.finger
+            } else if let left = note.leftFinger {
+                result[note.string] = left
+            } else if note.fret == 0 {
+                result[note.string] = 0
+            } else if let minFret {
+                result[note.string] = barre && note.fret == minFret
+                    ? 1
+                    : max(1, min(4, note.fret - minFret + 1))
             }
         }
         return result

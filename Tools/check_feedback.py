@@ -64,7 +64,7 @@ wiring = [
     (store, "feedback.sessionWillStart", "sessions not started on play"),
     (store, "pauseForFeedbackWait", "wait-mode pause missing"),
     (store, "feedback.playbackFinished", "settlement on finish missing"),
-    (store, "options.mutedTracks.insert(selectedTrackIndex)",
+    (store, "audible.remove(selectedTrackIndex)",
      "mute-my-track not applied"),
     (controller, "blockingEvent", "wait mode does not block"),
     (controller, "feedbackBestScores", "best score not persisted"),

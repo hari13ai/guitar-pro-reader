@@ -391,6 +391,12 @@ final class LiveAudioController: ObservableObject {
     @Published private(set) var isMonitoring = false
     @Published private(set) var isStarting = false
     @Published private(set) var inputLevel: Double = 0
+    /// Unthrottled input level for the 60 fps meter: updated on
+    /// every analysis batch (~5 ms hops) but deliberately NOT
+    /// @Published, so sampling it from the meter's TimelineView
+    /// does not invalidate the whole panel 60x/s. `inputLevel`
+    /// above stays the coarse published value.
+    private(set) var rawInputLevel: Double = 0
     @Published private(set) var detectedFrequency: Double? = nil
     @Published private(set) var permissionDenied = false
     @Published var inputDevices: [AudioDeviceInfo] = []
@@ -417,9 +423,15 @@ final class LiveAudioController: ObservableObject {
                                       forKey: "livePreset")
         }
     }
-    @Published var inputGain: Double = 1.0 {
+    /// Not @Published (same for guitarVolume below): publishing
+    /// every drag tick invalidated every panel observing the
+    /// live controller and wrote UserDefaults per tick. The
+    /// slider keeps a local mirror; here a tick only retargets
+    /// the gain ramp, and persistence is coalesced.
+    var inputGain: Double = 1.0 {
         didSet {
-            UserDefaults.standard.set(inputGain, forKey: "liveInputGain")
+            applyMix()
+            schedulePersistMix()
         }
     }
     /// 0 = noise gate off (true passthrough, no chopped attacks).
@@ -428,10 +440,10 @@ final class LiveAudioController: ObservableObject {
             UserDefaults.standard.set(gateThreshold, forKey: "liveGate")
         }
     }
-    @Published var guitarVolume: Double = 1.0 {
+    var guitarVolume: Double = 1.0 {
         didSet {
-            UserDefaults.standard.set(guitarVolume,
-                                      forKey: "liveGuitarVolume")
+            applyMix()
+            schedulePersistMix()
         }
     }
     /// Effects default off; raising the slider enables them.
@@ -843,6 +855,7 @@ final class LiveAudioController: ObservableObject {
         gateMixer = nil
         isMonitoring = false
         inputLevel = 0
+        rawInputLevel = 0
         renderLoad = 0
         detectedFrequency = nil
         pitchTracker.reset()
@@ -862,9 +875,33 @@ final class LiveAudioController: ObservableObject {
         buildAndStart()
     }
 
+    /// Monitor gain ramps (see GainRamp): a fader drag only
+    /// retargets these, never rebuilds the graph or publishes.
+    private lazy var inputGainRamp = GainRamp(initial: 1) {
+        [weak self] value in self?.inputMixer?.volume = value
+    }
+    private lazy var gateGainRamp = GainRamp(initial: 0) {
+        [weak self] value in self?.gateMixer?.volume = value
+    }
+    private var persistMixTask: Task<Void, Never>?
+
+    /// Coalesced preference write: one UserDefaults update
+    /// 400 ms after the last drag tick, not one per tick.
+    private func schedulePersistMix() {
+        persistMixTask?.cancel()
+        persistMixTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            guard !Task.isCancelled, let self else { return }
+            UserDefaults.standard.set(inputGain,
+                                      forKey: "liveInputGain")
+            UserDefaults.standard.set(guitarVolume,
+                                      forKey: "liveGuitarVolume")
+        }
+    }
+
     func applyMix() {
-        inputMixer?.volume = Float(inputGain)
-        gateMixer?.volume = Float(guitarVolume * gateOpen)
+        inputGainRamp.setTarget(Float(inputGain))
+        gateGainRamp.setTarget(Float(guitarVolume * gateOpen))
     }
 
     private func buildAndStart() {
@@ -1063,9 +1100,9 @@ final class LiveAudioController: ObservableObject {
         monitorPDCNode = pdcDelay
         engine.connect(output, to: engine.mainMixerNode, format: nil)
 
-        applyMix()
         gateOpen = 1
-        gate.volume = Float(guitarVolume)
+        inputGainRamp.setImmediate(Float(inputGain))
+        gateGainRamp.setImmediate(Float(guitarVolume))
 
         // Analysis tap on the raw input: small buffer so pitch frames
         // arrive every few milliseconds. The tap only copies samples;
@@ -1140,10 +1177,18 @@ final class LiveAudioController: ObservableObject {
                         || frame.rms > self.gateThreshold
                         ? 1.0 : 0.0
                     self.gateOpen += (target - self.gateOpen) * 0.35
-                    self.gateMixer?.volume = Float(
-                        self.guitarVolume * self.gateOpen)
+                    // While the gate is transitioning it owns the
+                    // gain; once settled open, the fader ramp
+                    // owns it (writing here per frame would step
+                    // a volume drag and fight the ramp).
+                    if target < 1 || self.gateOpen < 0.998 {
+                        self.gateMixer?.volume = Float(
+                            self.guitarVolume * self.gateOpen)
+                    }
                     self.onPitchFrame?(frame)
                 }
+                self.rawInputLevel = min(1, (pitchFrames
+                    .map(\.rms).max() ?? 0) * 4)
                 let now = Date()
                 if now.timeIntervalSince(self.lastPublish) > 0.08,
                    let frame = pitchFrames.last {
