@@ -2340,8 +2340,7 @@ struct MixerPanel: View {
             name: track.name.isEmpty ? "\(index + 1)" : track.name,
             selected: index == store.selectedTrackIndex,
             emphasized: false,
-            valueText: "\(Int((store.effectiveTrackVolume(
-                trackIndex: index) * 100).rounded()))%",
+            valueText: volumePercentText(index: index),
             onTap: { store.selectedTrackIndex = index }
         ) {
             presetMenu(index: index, track: track, tone: tone,
@@ -2445,6 +2444,11 @@ struct MixerPanel: View {
             // height as track strips without inventing a master mute.
             Color.clear
         }
+    }
+
+    private func volumePercentText(index: Int) -> String {
+        let percent = Int((store.effectiveTrackVolume(trackIndex: index) * 100).rounded())
+        return "\(percent)%"
     }
 
     /// Read-only plugin status for one track strip: first
