@@ -1,6 +1,27 @@
 import Foundation
 import AVFoundation
 
+/// Lock-protected peak holder for the master meter tap
+/// (written on the audio render thread, read on main).
+private final class MasterPeakBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var peak: Float = 0
+    private var updatedAt = Date.distantPast
+    func update(_ value: Float) {
+        lock.lock()
+        peak = value
+        updatedAt = Date()
+        lock.unlock()
+    }
+    func level() -> Double {
+        lock.lock()
+        defer { lock.unlock() }
+        let age = Date().timeIntervalSince(updatedAt)
+        if age > 0.3 { return 0 }
+        return Double(peak) * exp(-age * 6)
+    }
+}
+
 /// Coalescing gain ramp for volume faders. A drag fires dozens of
 /// value changes per second; writing each one straight to a node's
 /// `volume` steps the gain audibly (zipper noise) and, when the
@@ -105,6 +126,13 @@ final class PlaybackController: ObservableObject {
     /// producer ever falls behind), not for the whole song render.
     @Published private(set) var isRendering = false
     @Published private(set) var currentQuarter: Double = 0
+    /// Last audio-engine failure, for UI state. Playback never
+    /// reports "playing" while the engine failed to start: the
+    /// failure lands here (and in `onEngineFailure`) and the
+    /// transport stops instead of running silently.
+    @Published private(set) var engineError: String? = nil
+    /// Called once per engine failure (DocumentStore toasts it).
+    var onEngineFailure: (@MainActor (String) -> Void)?
     @Published private(set) var currentMeasure: Int = 0
     @Published private(set) var iteration: Int = 0
 
@@ -142,10 +170,13 @@ final class PlaybackController: ObservableObject {
         guard isPlaying, let plan, let startedAt else {
             return currentQuarter
         }
+        // Sample-clock position when available (see
+        // sampleElapsedSeconds), wall clock only as fallback.
         // Cursor follows the sound actually heard: subtract the
         // output device latency (alphaTab does the same), so the
         // playhead does not run ahead of the audio on sound cards.
-        var elapsed = date.timeIntervalSince(startedAt)
+        var elapsed = (sampleElapsedSeconds()
+            ?? date.timeIntervalSince(startedAt))
             - engine.outputNode.presentationLatency
         if loop, plan.totalSeconds > 0 {
             elapsed = elapsed.truncatingRemainder(
@@ -163,6 +194,59 @@ final class PlaybackController: ObservableObject {
     private var loop = false
     private var startedAt: Date?
     private var pausedElapsed: Double = 0
+    /// Plan-seconds offset of player sample time 0 for the
+    /// current performance (0 fresh, snapshot offset on a
+    /// plugin-rebuild resume). The transport clock reads the
+    /// player node's sample time -- the actual render clock --
+    /// instead of guessing when the first buffer started
+    /// sounding (the old startedAt = now + 0.06).
+    private var clockBaseSeconds: Double?
+    /// Master-output peak from a tap on the main mixer (the
+    /// real signal, post-fader), for the master meter.
+    private let masterPeak = MasterPeakBox()
+
+    /// True master output level (signal tap, peak of the last
+    /// rendered buffers), 0...1+.
+    var outputPeakLevel: Double { masterPeak.level() }
+
+    /// Signal-driven per-track level at the playhead, from the
+    /// render session's peak envelope (includes track gain,
+    /// pan and master gain; the accompaniment fader is applied
+    /// by the caller). AU-instrument tracks render outside the
+    /// session, so they fall back to the master tap level.
+    func trackLevel(trackIndex: Int) -> Double {
+        guard isPlaying, let plan, let session else { return 0 }
+        var elapsed = elapsedSeconds()
+        if loop, plan.totalSeconds > 0 {
+            elapsed = elapsed.truncatingRemainder(
+                dividingBy: plan.totalSeconds)
+        }
+        let level = session.trackPeakLevel(
+            trackIndex: trackIndex, atSeconds: elapsed)
+        return level > 0 ? level : outputPeakLevel
+    }
+
+    /// Elapsed plan seconds from the player node's sample
+    /// clock, or nil when it is not running yet / implausible
+    /// (timeline reset), in which case callers use wall time.
+    private func sampleElapsedSeconds() -> Double? {
+        guard let clockBaseSeconds,
+              let nodeTime = player.lastRenderTime,
+              let playerTime = player.playerTime(
+                  forNodeTime: nodeTime),
+              playerTime.sampleTime >= 0,
+              playerTime.sampleRate > 0 else { return nil }
+        let elapsed = clockBaseSeconds
+            + Double(playerTime.sampleTime) / playerTime.sampleRate
+        // Sanity: the sample clock and the wall clock must
+        // roughly agree; a large gap means the player timeline
+        // was reset under us.
+        if let startedAt,
+           abs(elapsed - Date().timeIntervalSince(startedAt)) > 2 {
+            return nil
+        }
+        return elapsed
+    }
     private var timer: Timer?
     private var generation = 0
     private var lastIteration = 0
@@ -405,7 +489,17 @@ final class PlaybackController: ObservableObject {
         pendingResumePaused = wasPaused
         awaitingFirstChunk = true
         isRendering = true
-        if wasPlaying { startEngineIfNeeded() }
+        if wasPlaying, !startEngineIfNeeded() {
+            isRendering = false
+            isPlaying = false
+            isPaused = false
+            pendingResumeElapsed = nil
+            pendingResumePaused = false
+            awaitingFirstChunk = false
+            session = nil
+            plan = nil
+            return true
+        }
         volumeRamp.setImmediate(accompanimentVolume)
         startProducer(session: renderSession,
                       generation: currentGeneration)
@@ -515,6 +609,23 @@ final class PlaybackController: ObservableObject {
             channelDelayNodes[channel.trackIndex] = delay
         }
         volumeRamp.setImmediate(accompanimentVolume)
+        // Master meter tap: peak of the actual output signal.
+        let peakBox = masterPeak
+        engine.mainMixerNode.installTap(
+            onBus: 0, bufferSize: 1024, format: nil) { buffer, _ in
+            guard let channels = buffer.floatChannelData else {
+                return
+            }
+            var peak: Float = 0
+            let frames = Int(buffer.frameLength)
+            for channel in 0..<Int(buffer.format.channelCount) {
+                let samples = channels[channel]
+                for frame in 0..<frames {
+                    peak = max(peak, abs(samples[frame]))
+                }
+            }
+            peakBox.update(peak)
+        }
     }
 
     /// Full reset for a newly loaded score: stop, drop buffers, rebuild
@@ -530,7 +641,7 @@ final class PlaybackController: ObservableObject {
     /// on iOS the audio session is left alone until playback).
     func warmUp() {
         #if os(macOS)
-        startEngineIfNeeded()
+        startEngineIfNeeded(reportFailure: false)
         #endif
     }
 
@@ -555,7 +666,15 @@ final class PlaybackController: ObservableObject {
         finishedScheduling = false
         awaitingFirstChunk = true
         clearChunkCache()
-        startEngineIfNeeded()
+        guard startEngineIfNeeded() else {
+            // Engine failed: do not enter a silent "playing"
+            // state or burn CPU rendering inaudible windows.
+            isRendering = false
+            awaitingFirstChunk = false
+            session = nil
+            plan = nil
+            return
+        }
         volumeRamp.setImmediate(accompanimentVolume)
         startProducer(session: renderSession,
                       generation: currentGeneration)
@@ -569,15 +688,18 @@ final class PlaybackController: ObservableObject {
     /// producer at a mid-plan chunkBaseSeconds offset).
     private func startProducer(session renderSession: RenderSession,
                                generation currentGeneration: Int) {
+        // Weak self throughout: the producer must not keep the
+        // controller (and its engine/graph) alive for the whole
+        // song. Each hop re-acquires it briefly; if it is gone
+        // the loop exits.
         producerTask = Task.detached(priority: .userInitiated) { [weak self] in
-            guard let self else { return }
             while !Task.isCancelled {
-                let state = await self.producerState(
-                    generation: currentGeneration)
-                guard let state else { return }
+                guard let state = await self?.producerState(
+                    generation: currentGeneration) else { return }
                 if state.finished {
                     if state.loop {
-                        await self.wrapLoop(generation: currentGeneration)
+                        await self?.wrapLoop(
+                            generation: currentGeneration)
                         continue
                     }
                     return
@@ -589,11 +711,11 @@ final class PlaybackController: ObservableObject {
                 let start = state.chunkStart
                 let duration = state.chunkDuration
                 let index = state.chunkIndex
-                if let cached = await self.cachedChunk(
+                if let cached = await self?.cachedChunk(
                     index: index, generation: currentGeneration) {
-                    await self.scheduleChunk(cached, index: index,
-                                             duration: duration,
-                                             generation: currentGeneration)
+                    await self?.scheduleChunk(
+                        cached, index: index, duration: duration,
+                        generation: currentGeneration)
                     continue
                 }
                 // Premix plus one stem per plugin-channel track
@@ -608,11 +730,10 @@ final class PlaybackController: ObservableObject {
                                           start: start,
                                           duration: duration)
                 }
-                await self.scheduleRendered(samples: samples,
-                                            stems: stems,
-                                            index: index,
-                                            duration: duration,
-                                            generation: currentGeneration)
+                await self?.scheduleRendered(
+                    samples: samples, stems: stems, index: index,
+                    duration: duration,
+                    generation: currentGeneration)
             }
         }
     }
@@ -683,15 +804,26 @@ final class PlaybackController: ObservableObject {
                                   index: Int, duration: Double,
                                   generation expected: Int) {
         guard generation == expected, let plan else { return }
+        // A nil buffer must not return silently: nextChunkIndex
+        // would never advance and the producer would re-render
+        // this chunk in a busy loop. Fail the transport instead.
+        // A missing stem buffer likewise stops playback rather
+        // than drifting that channel out of alignment.
         guard let buffer = makeBuffer(samples: samples,
                                       sampleRate: plan.sampleRate)
-        else { return }
+        else {
+            failPlayback("audio-buffer-allocation")
+            return
+        }
         var stemBuffers: [Int: AVAudioPCMBuffer] = [:]
         for (trackIndex, stemSamples) in stems {
-            if let stemBuffer = makeBuffer(
-                samples: stemSamples, sampleRate: plan.sampleRate) {
-                stemBuffers[trackIndex] = stemBuffer
+            guard let stemBuffer = makeBuffer(
+                samples: stemSamples, sampleRate: plan.sampleRate)
+            else {
+                failPlayback("audio-buffer-allocation")
+                return
             }
+            stemBuffers[trackIndex] = stemBuffer
         }
         let chunk = CachedChunk(premix: buffer, stems: stemBuffers)
         if loop, chunkBaseSeconds == 0 {
@@ -775,16 +907,28 @@ final class PlaybackController: ObservableObject {
                     if isPlaying { isPlaying = false }
                     if !isPaused { isPaused = true }
                 } else {
+                    guard startEngineIfNeeded() else {
+                        failPlayback(engineError
+                            ?? "audio-engine-start")
+                        return
+                    }
                     startedAt = Date().addingTimeInterval(
                         0.06 - resumeElapsed)
+                    clockBaseSeconds = resumeElapsed
                     playAllPlayers()
                     if !isPlaying { isPlaying = true }
                     if isPaused { isPaused = false }
                     startTimer()
                 }
             } else {
+                guard startEngineIfNeeded() else {
+                    failPlayback(engineError
+                        ?? "audio-engine-start")
+                    return
+                }
                 startedAt = Date().addingTimeInterval(0.06)
                 pausedElapsed = 0
+                clockBaseSeconds = chunkBaseSeconds
                 playAllPlayers()
                 isPlaying = true
                 isPaused = false
@@ -855,12 +999,12 @@ final class PlaybackController: ObservableObject {
             // to land playing; scheduleChunk starts the clock when
             // the first window lands.
             pendingResumePaused = false
-            startEngineIfNeeded()
+            guard startEngineIfNeeded() else { return }
             isPlaying = true
             isPaused = false
             return
         }
-        startEngineIfNeeded()
+        guard startEngineIfNeeded() else { return }
         playAllPlayers()
         startedAt = Date().addingTimeInterval(-pausedElapsed)
         isPlaying = true
@@ -881,8 +1025,14 @@ final class PlaybackController: ObservableObject {
     func preview(audio: RenderedAudio) {
         guard let buffer = makeBuffer(samples: audio.samples,
                                       sampleRate: audio.sampleRate)
-        else { return }
-        startEngineIfNeeded()
+        else {
+            reportEngineFailure("audio-buffer-allocation",
+                                notify: false)
+            return
+        }
+        guard startEngineIfNeeded(reportFailure: false) else {
+            return
+        }
         previewPlayer.stop()
         previewPlayer.scheduleBuffer(buffer, at: nil, options: [])
         previewPlayer.play()
@@ -896,8 +1046,11 @@ final class PlaybackController: ObservableObject {
         // Changing the output device can stop the engine; bring it
         // back so playback sound continues on the new device.
         if wasRunning, !engine.isRunning {
-            try? engine.start()
-            if isPlaying, !isPaused { playAllPlayers() }
+            if startEngineIfNeeded(), isPlaying, !isPaused {
+                playAllPlayers()
+            } else if isPlaying {
+                failPlayback(engineError ?? "audio-engine-start")
+            }
         }
         #endif
     }
@@ -947,7 +1100,10 @@ final class PlaybackController: ObservableObject {
 
     private func makeBuffer(samples: [Float],
                             sampleRate: Double) -> AVAudioPCMBuffer? {
-        guard let format = AVAudioFormat(
+        guard sampleRate.isFinite,
+              (1_000...768_000).contains(sampleRate),
+              samples.count >= 2,
+              let format = AVAudioFormat(
             standardFormatWithSampleRate: sampleRate, channels: 2)
         else { return nil }
         let frames = AVAudioFrameCount(samples.count / 2)
@@ -966,24 +1122,65 @@ final class PlaybackController: ObservableObject {
         return buffer
     }
 
-    func startEngineIfNeeded() {
+    /// Starts the engine, surfacing failure in `engineError`
+    /// (and via `onEngineFailure` unless suppressed, e.g. warm-up
+    /// and previews). Returns whether the engine is running.
+    @discardableResult
+    func startEngineIfNeeded(reportFailure: Bool = true) -> Bool {
         #if os(iOS)
         let session = AVAudioSession.sharedInstance()
-        // Don't downgrade a live-monitor session.
-        if session.category != .playAndRecord {
-            try? session.setCategory(.playback, mode: .default)
+        do {
+            // Don't downgrade a live-monitor session.
+            if session.category != .playAndRecord {
+                try session.setCategory(.playback, mode: .default)
+            }
+            try session.setActive(true)
+        } catch {
+            reportEngineFailure(
+                "audio-session: \(error.localizedDescription)",
+                notify: reportFailure)
+            return false
         }
-        try? session.setActive(true)
         #endif
         if !engine.isRunning {
-            try? engine.start()
+            do {
+                try engine.start()
+            } catch {
+                reportEngineFailure(
+                    "audio-engine-start: "
+                        + error.localizedDescription,
+                    notify: reportFailure)
+                return false
+            }
         }
+        guard engine.isRunning else {
+            reportEngineFailure("audio-engine-not-running",
+                                notify: reportFailure)
+            return false
+        }
+        if engineError != nil { engineError = nil }
+        return true
+    }
+
+    private func reportEngineFailure(_ message: String,
+                                     notify: Bool) {
+        if engineError != message { engineError = message }
+        if notify { onEngineFailure?(message) }
+    }
+
+    /// Stops the transport on an audio failure: never leave the
+    /// UI showing "playing" over silence.
+    private func failPlayback(_ message: String) {
+        reportEngineFailure(message, notify: true)
+        stopInternal(resetPosition: false)
+        onFinished?()
     }
 
     private func elapsedSeconds() -> Double {
         guard let startedAt else { return pausedElapsed }
         if isPaused { return pausedElapsed }
-        return Date().timeIntervalSince(startedAt)
+        return sampleElapsedSeconds()
+            ?? Date().timeIntervalSince(startedAt)
     }
 
     private func startTimer() {
@@ -1005,6 +1202,10 @@ final class PlaybackController: ObservableObject {
 
     private func tick() {
         guard isPlaying, let plan else { return }
+        guard engine.isRunning else {
+            failPlayback("audio-engine-stopped")
+            return
+        }
         var elapsed = elapsedSeconds()
         if loop, plan.totalSeconds > 0 {
             let period = plan.totalSeconds

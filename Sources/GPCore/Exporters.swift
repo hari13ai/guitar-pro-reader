@@ -3,26 +3,55 @@ import Foundation
 // MARK: - WAV writer (16-bit PCM, interleaved stereo)
 
 public enum WavWriter {
-    /// Encodes interleaved stereo Float samples (-1...1) as a
-    /// standard RIFF/WAVE 16-bit PCM file.
-    public static func data(samples: [Float], sampleRate: Double) -> Data {
+    public enum WavError: Error, Equatable, Sendable {
+        /// RIFF size fields are UInt32: past ~4 GiB the header
+        /// would wrap/trap. Refuse before writing anything.
+        case tooLarge(frames: Int64)
+        case invalidSampleRate
+        case cancelled
+    }
+
+    /// Largest frame count whose RIFF chunk size fits UInt32
+    /// (36 header bytes + 4 bytes per stereo 16-bit frame).
+    public static var maxFrames: Int64 {
+        (Int64(UInt32.max) - 36) / 4
+    }
+
+    public static func checkFrameCount(_ frames: Int64) throws {
+        guard frames >= 0, frames <= maxFrames else {
+            throw WavError.tooLarge(frames: frames)
+        }
+    }
+
+    private static func header(frameCount: Int64,
+                               sampleRate: Double) throws -> Data {
+        guard sampleRate.isFinite,
+              (1_000...768_000).contains(sampleRate) else {
+            throw WavError.invalidSampleRate
+        }
+        try checkFrameCount(frameCount)
         let channels = 2
         let bitsPerSample = 16
-        let frameCount = samples.count / channels
-        let byteRate = Int(sampleRate) * channels * bitsPerSample / 8
+        let rate = Int(sampleRate.rounded())
+        let byteRate = rate * channels * bitsPerSample / 8
         let blockAlign = channels * bitsPerSample / 8
-        let dataSize = frameCount * blockAlign
-
+        let dataSize = frameCount * Int64(blockAlign)
         var data = Data()
-        data.reserveCapacity(44 + dataSize)
-        func appendASCII(_ text: String) { data.append(contentsOf: text.utf8) }
+        data.reserveCapacity(44)
+        func appendASCII(_ text: String) {
+            data.append(contentsOf: text.utf8)
+        }
         func appendU32(_ value: UInt32) {
             var little = value.littleEndian
-            withUnsafeBytes(of: &little) { data.append(contentsOf: $0) }
+            withUnsafeBytes(of: &little) {
+                data.append(contentsOf: $0)
+            }
         }
         func appendU16(_ value: UInt16) {
             var little = value.littleEndian
-            withUnsafeBytes(of: &little) { data.append(contentsOf: $0) }
+            withUnsafeBytes(of: &little) {
+                data.append(contentsOf: $0)
+            }
         }
         appendASCII("RIFF")
         appendU32(UInt32(36 + dataSize))
@@ -31,17 +60,99 @@ public enum WavWriter {
         appendU32(16)
         appendU16(1) // PCM
         appendU16(UInt16(channels))
-        appendU32(UInt32(Int(sampleRate)))
+        appendU32(UInt32(rate))
         appendU32(UInt32(byteRate))
         appendU16(UInt16(blockAlign))
         appendU16(UInt16(bitsPerSample))
         appendASCII("data")
         appendU32(UInt32(dataSize))
-        for sample in samples.prefix(frameCount * channels) {
-            let clamped = max(-1, min(1, sample))
-            appendU16(UInt16(bitPattern: Int16(clamped * 32767)))
+        return data
+    }
+
+    /// Converts interleaved stereo Float samples to 16-bit PCM
+    /// bytes. Chunk-sized: callers stream window by window.
+    public static func pcmData(samples: [Float]) -> Data {
+        let frameCount = samples.count / 2
+        var data = Data()
+        data.reserveCapacity(frameCount * 4)
+        for sample in samples.prefix(frameCount * 2) {
+            let clamped = sample.isFinite
+                ? max(-1, min(1, sample)) : 0
+            var little = Int16(clamped * 32767).littleEndian
+            withUnsafeBytes(of: &little) {
+                data.append(contentsOf: $0)
+            }
         }
         return data
+    }
+
+    /// Encodes interleaved stereo Float samples (-1...1) as a
+    /// standard RIFF/WAVE 16-bit PCM file. Whole-buffer legacy
+    /// API: returns empty Data instead of trapping when the
+    /// result would exceed the RIFF size limit; streaming
+    /// callers use `StreamWriter` and get a thrown error.
+    public static func data(samples: [Float],
+                            sampleRate: Double) -> Data {
+        let frameCount = Int64(samples.count / 2)
+        guard let header = try? header(frameCount: frameCount,
+                                       sampleRate: sampleRate)
+        else { return Data() }
+        var data = header
+        data.append(pcmData(samples: samples))
+        return data
+    }
+
+    /// Streaming WAV writer: header placeholder first, PCM
+    /// windows appended as rendered, sizes patched on finish.
+    /// The whole song never resides in memory. On cancel/error
+    /// the caller deletes the partial file (`abort`).
+    public final class StreamWriter {
+        private let handle: FileHandle
+        private let sampleRate: Double
+        public private(set) var framesWritten: Int64 = 0
+        private var finished = false
+
+        public init(url: URL, sampleRate: Double) throws {
+            guard sampleRate.isFinite,
+                  (1_000...768_000).contains(sampleRate) else {
+                throw WavError.invalidSampleRate
+            }
+            self.sampleRate = sampleRate
+            _ = FileManager.default.createFile(
+                atPath: url.path, contents: nil)
+            self.handle = try FileHandle(forWritingTo: url)
+            try handle.write(contentsOf: WavWriter.header(
+                frameCount: 0, sampleRate: sampleRate))
+        }
+
+        public func write(samples: [Float]) throws {
+            guard !finished else { throw WavError.cancelled }
+            let frames = Int64(samples.count / 2)
+            // Check before writing so a partial window never
+            // pushes the file past the RIFF limit.
+            try WavWriter.checkFrameCount(framesWritten + frames)
+            try handle.write(contentsOf: WavWriter.pcmData(
+                samples: samples))
+            framesWritten += frames
+        }
+
+        /// Patches the RIFF/data sizes and closes the file.
+        public func finish() throws {
+            guard !finished else { return }
+            finished = true
+            try handle.seek(toOffset: 0)
+            try handle.write(contentsOf: WavWriter.header(
+                frameCount: framesWritten, sampleRate: sampleRate))
+            try handle.synchronize()
+            try handle.close()
+        }
+
+        /// Closes without patching; caller removes the file.
+        public func abort() {
+            guard !finished else { return }
+            finished = true
+            try? handle.close()
+        }
     }
 }
 
@@ -224,7 +335,7 @@ public enum MusicXMLWriter {
                 previousDenominator = measure.timeSignatureDenominator
             }
             if measureIndex == 0, index == 0 {
-                let bpm = Int(score.tempo.rounded())
+                let bpm = Int(ScoreLimits.bpm(score.tempo).rounded())
                 out += "      <direction placement=\"above\">"
                     + "<direction-type><metronome>"
                     + "<beat-unit>quarter</beat-unit>"
@@ -243,6 +354,36 @@ public enum MusicXMLWriter {
                     + "<repeat direction=\"forward\"/></barline>\n"
             }
             for (voiceIndex, voice) in measure.voices.enumerated() {
+                // Tie origins: a note whose next same-string
+                // note (this measure or the next) is a tie
+                // destination. MusicXML needs <tie type="start"/>
+                // on the origin as well as stop on the
+                // destination; only stop was written before.
+                var tieOrigins: Set<UUID> = []
+                var slideStops: Set<UUID> = []
+                let nextMeasure = track.measures[safe: measureIndex + 1]
+                let sequence = voice
+                    + (nextMeasure?.voices[safe: voiceIndex] ?? [])
+                for (beatIndex, beat) in sequence.enumerated()
+                where beatIndex < voice.count {
+                    for note in beat.notes {
+                        guard beatIndex + 1 < sequence.count
+                        else { continue }
+                        let next = sequence[beatIndex + 1]
+                        if next.notes.contains(where: {
+                            $0.string == note.string
+                                && $0.techniques.contains(.tie)
+                        }) {
+                            tieOrigins.insert(note.id)
+                        }
+                        if note.techniques.contains(.slide),
+                           let target = next.notes.first(where: {
+                               $0.string == note.string
+                           }) {
+                            slideStops.insert(target.id)
+                        }
+                    }
+                }
                 if voiceIndex > 0 {
                     // Rewind to the measure start for the next voice.
                     let total = voiceDuration(of: measure.voices[0])
@@ -251,7 +392,10 @@ public enum MusicXMLWriter {
                 }
                 for beat in voice {
                     out += beatXml(beat: beat, track: track,
-                                   voice: voiceIndex + 1)
+                                   voice: voiceIndex + 1,
+                                   keySignature: measure.keySignature,
+                                   tieOrigins: tieOrigins,
+                                   slideStops: slideStops)
                 }
             }
             if measure.repeatEndCount > 0 {
@@ -275,7 +419,9 @@ public enum MusicXMLWriter {
     }
 
     private static func beatXml(beat: Beat, track: Track,
-                                voice: Int) -> String {
+                                voice: Int, keySignature: Int,
+                                tieOrigins: Set<UUID>,
+                                slideStops: Set<UUID>) -> String {
         var out = ""
         if let chordName = beat.chordName, !chordName.isEmpty,
            let harmony = harmonyXml(name: chordName) {
@@ -289,10 +435,19 @@ public enum MusicXMLWriter {
                 + dotsXml(beat) + timeModificationXml(beat) + "</note>\n"
         } else {
             for (noteIndex, note) in beat.notes.enumerated() {
+                // Grace note before its main note (no duration).
+                if let graceFret = note.graceFret,
+                   let open = track.tuning[safe: note.string - 1] {
+                    out += "      <note><grace/>"
+                        + pitchXml(open + track.capo + graceFret,
+                                   keySignature: keySignature)
+                        + "<voice>\(voice)</voice><type>16th</type>"
+                        + "</note>\n"
+                }
                 out += "      <note>"
                 if noteIndex > 0 { out += "<chord/>" }
                 let pitch = track.pitch(for: note) ?? 60
-                out += pitchXml(pitch)
+                out += pitchXml(pitch, keySignature: keySignature)
                 out += "<duration>\(units)</duration>"
                     + "<voice>\(voice)</voice><type>\(typeName)</type>"
                 out += dotsXml(beat)
@@ -300,7 +455,13 @@ public enum MusicXMLWriter {
                 if note.techniques.contains(.tie) {
                     out += "<tie type=\"stop\"/>"
                 }
-                out += notationsXml(note: note)
+                if tieOrigins.contains(note.id) {
+                    out += "<tie type=\"start\"/>"
+                }
+                out += notationsXml(
+                    note: note,
+                    isTieOrigin: tieOrigins.contains(note.id),
+                    isSlideStop: slideStops.contains(note.id))
                 if note.techniques.contains(.deadNote)
                     || note.techniques.contains(.ghostNote) {
                     out += "<notehead>x</notehead>"
@@ -320,7 +481,8 @@ public enum MusicXMLWriter {
     }
 
     private static func dotsXml(_ beat: Beat) -> String {
-        String(repeating: "<dot/>", count: max(0, beat.dots))
+        String(repeating: "<dot/>",
+               count: ScoreLimits.dots(beat.dots))
     }
 
     private static func timeModificationXml(_ beat: Beat) -> String {
@@ -332,10 +494,16 @@ public enum MusicXMLWriter {
             + "</normal-notes></time-modification>"
     }
 
-    private static func notationsXml(note: Note) -> String {
+    private static func notationsXml(note: Note,
+                                     isTieOrigin: Bool = false,
+                                     isSlideStop: Bool = false)
+        -> String {
         var inner = ""
         if note.techniques.contains(.tie) {
             inner += "<tied type=\"stop\"/>"
+        }
+        if isTieOrigin {
+            inner += "<tied type=\"start\"/>"
         }
         if note.techniques.contains(.hammerOn) {
             inner += "<slur type=\"start\" number=\"1\"/>"
@@ -367,6 +535,9 @@ public enum MusicXMLWriter {
         if note.techniques.contains(.slide) {
             inner += "<glissando type=\"start\" line-type=\"solid\"/>"
         }
+        if isSlideStop {
+            inner += "<glissando type=\"stop\" line-type=\"solid\"/>"
+        }
         if note.techniques.contains(.vibrato) {
             inner += "<ornaments><wavy-line type=\"start\"/></ornaments>"
         }
@@ -383,20 +554,65 @@ public enum MusicXMLWriter {
         return "<notations>\(inner)</notations>"
     }
 
-    private static func pitchXml(_ pitch: Int) -> String {
-        // Sharp spelling; key-signature-aware spelling is a known
-        // approximation noted in the loss report via .tones only
-        // when other losses exist.
-        let steps = ["C", "C", "D", "D", "E", "F", "F", "G", "G", "A",
-                     "A", "B"]
-        let alters = [0, 1, 0, 1, 0, 0, 1, 0, 1, 0, 1, 0]
-        let pitchClass = ((pitch % 12) + 12) % 12
-        let octave = pitch / 12 - 1
-        var out = "<pitch><step>\(steps[pitchClass])</step>"
-        if alters[pitchClass] != 0 {
-            out += "<alter>\(alters[pitchClass])</alter>"
+    /// Key-signature-aware spelling: diatonic pitches take
+    /// their scale letter (Eb in Bb major, E# in F# major, Cb
+    /// in Gb major); chromatic pitches spell with sharps in
+    /// sharp keys and flats in flat keys. The old writer used
+    /// sharps everywhere, so Eb major exported as D#.
+    static func spelling(pitch: Int, keySignature: Int)
+        -> (step: String, alter: Int, octave: Int) {
+        let letters = ["C", "D", "E", "F", "G", "A", "B"]
+        let naturalPc = ["C": 0, "D": 2, "E": 4, "F": 5, "G": 7,
+                         "A": 9, "B": 11]
+        let key = max(-7, min(7, keySignature))
+        // Tonic letter by fifths: -7 Cb ... 0 C ... 7 C#.
+        let tonicLetters = ["C", "G", "D", "A", "E", "B", "F"]
+        let tonicLetter = tonicLetters[((key % 7) + 7) % 7]
+        let tonicPc = ((key * 7) % 12 + 12) % 12
+        let startIndex = letters.firstIndex(of: tonicLetter) ?? 0
+        let majorSteps = [0, 2, 4, 5, 7, 9, 11]
+        var diatonic: [Int: (String, Int)] = [:]
+        for (offset, step) in majorSteps.enumerated() {
+            let letter = letters[(startIndex + offset) % 7]
+            let pc = (tonicPc + step) % 12
+            var alter = pc - (naturalPc[letter] ?? 0)
+            if alter > 6 { alter -= 12 }
+            if alter < -6 { alter += 12 }
+            diatonic[pc] = (letter, alter)
         }
-        out += "<octave>\(octave)</octave></pitch>"
+        let pitchClass = ((pitch % 12) + 12) % 12
+        let step: String
+        let alter: Int
+        if let found = diatonic[pitchClass] {
+            step = found.0
+            alter = found.1
+        } else if key < 0 {
+            let flatSteps = ["C", "D", "D", "E", "E", "F", "G",
+                             "G", "A", "A", "B", "B"]
+            let flatAlters = [0, -1, 0, -1, 0, 0, -1, 0, -1, 0,
+                              -1, 0]
+            step = flatSteps[pitchClass]
+            alter = flatAlters[pitchClass]
+        } else {
+            let sharpSteps = ["C", "C", "D", "D", "E", "F", "F",
+                              "G", "G", "A", "A", "B"]
+            let sharpAlters = [0, 1, 0, 1, 0, 0, 1, 0, 1, 0, 1, 0]
+            step = sharpSteps[pitchClass]
+            alter = sharpAlters[pitchClass]
+        }
+        let octave = (pitch - alter - (naturalPc[step] ?? 0)) / 12 - 1
+        return (step, alter, octave)
+    }
+
+    private static func pitchXml(_ pitch: Int,
+                                 keySignature: Int) -> String {
+        let spelled = spelling(pitch: pitch,
+                               keySignature: keySignature)
+        var out = "<pitch><step>\(spelled.step)</step>"
+        if spelled.alter != 0 {
+            out += "<alter>\(spelled.alter)</alter>"
+        }
+        out += "<octave>\(spelled.octave)</octave></pitch>"
         return out
     }
 

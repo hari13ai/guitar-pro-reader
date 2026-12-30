@@ -17,7 +17,7 @@ checks = {
                         "...30:", "Theme.judgeRed"]),
     "in-tune glow": "shadow(color: inTune" in panels,
     "flat sharp indicators": "♭" in panels and "♯" in panels,
-    "big note": "size: 68" in panels,
+    "big note": "noteSize: CGFloat = 68" in panels and "size: noteSize" in panels,
     "needle smoothing": "spring(response: 0.28" in panels,
     "string chips": "stringChips" in panels,
     "tip localized": ".tipTuner:" in loc,

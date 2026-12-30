@@ -47,9 +47,11 @@ public enum ScoreIO {
     // MARK: MIDI export
 
     public static func midiData(for score: Score, transpose: Int = 0,
-                                capoSimulation: Int = 0) -> Data {
+                                capoSimulation: Int = 0,
+                                expandRepeats: Bool = false) -> Data {
         MidiWriter.data(for: score, transpose: transpose,
-                        capoSimulation: capoSimulation)
+                        capoSimulation: capoSimulation,
+                        expandRepeats: expandRepeats)
     }
 }
 
@@ -253,10 +255,26 @@ enum GpifWriter {
             element += "<Property name=\"Vibrato\"><Enable/></Property>"
         }
         if note.techniques.contains(.harmonic) {
-            element += "<Property name=\"HarmonicType\"><Enable/></Property>"
+            let kind = note.harmonicType ?? .natural
+            element += "<Property name=\"HarmonicType\">"
+                + "<HarmonicType>\(kind.rawValue.capitalized)"
+                + "</HarmonicType></Property>"
         }
         if note.techniques.contains(.slide) {
-            element += "<Property name=\"Slide\"><Enable/></Property>"
+            // Flags bitmask matching the reader: 1 shift,
+            // 2 legato, 4 out-down, 8 out-up, 16 in-from-below,
+            // 32 in-from-above.
+            let flags: Int
+            switch note.slideType {
+            case .shift: flags = 1
+            case .legato, nil: flags = 2
+            case .outDown: flags = 4
+            case .outUp: flags = 8
+            case .intoFromBelow: flags = 16
+            case .intoFromAbove: flags = 32
+            }
+            element += "<Property name=\"Slide\"><Flags>\(flags)"
+                + "</Flags></Property>"
         }
         if note.techniques.contains(.hammerOn) {
             element += "<Property name=\"HopoOrigin\"><Enable/></Property>"
@@ -279,11 +297,18 @@ enum GpifWriter {
             element += "<Tie><Destination/></Tie>"
         }
         if note.techniques.contains(.bend) {
-            let value = Int((note.bendSemitones * 50).rounded())
-            element += "<Bend><OriginOffset>0</OriginOffset><OriginValue>0</OriginValue>"
-                + "<MiddleOffset>50</MiddleOffset><MiddleValue>\(value)</MiddleValue>"
+            let peak = Int((note.bendSemitones * 50).rounded())
+            let origin = Int(((note.bendOriginSemitones ?? 0) * 50)
+                .rounded())
+            let destination = Int(
+                ((note.bendDestinationSemitones
+                    ?? note.bendSemitones) * 50).rounded())
+            element += "<Bend><OriginOffset>0</OriginOffset>"
+                + "<OriginValue>\(origin)</OriginValue>"
+                + "<MiddleOffset>50</MiddleOffset>"
+                + "<MiddleValue>\(peak)</MiddleValue>"
                 + "<DestinationOffset>100</DestinationOffset>"
-                + "<DestinationValue>\(value)</DestinationValue></Bend>"
+                + "<DestinationValue>\(destination)</DestinationValue></Bend>"
         }
         if note.techniques.contains(.accentuated) { element += "<Accent/>" }
         if note.techniques.contains(.heavyAccent) {
@@ -296,16 +321,7 @@ enum GpifWriter {
     }
 
     private static func dynamicName(_ velocity: Int) -> String {
-        switch velocity {
-        case ..<34: return "PPP"
-        case ..<46: return "PP"
-        case ..<59: return "P"
-        case ..<73: return "MP"
-        case ..<88: return "MF"
-        case ..<103: return "F"
-        case ..<116: return "FF"
-        default: return "FFF"
-        }
+        Dynamics.name(velocity: velocity)
     }
 
     private static func automationXml(score: Score) -> String {
@@ -346,13 +362,45 @@ enum GpifWriter {
 enum MidiWriter {
     private static let ticksPerQuarter = 480
 
+    /// One performance segment: score quarters [start, end)
+    /// placed at `expandedStart` on the export timeline.
+    private struct Segment {
+        var scoreStart: Double
+        var scoreEnd: Double
+        var expandedStart: Double
+    }
+
     static func data(for score: Score, transpose: Int,
-                     capoSimulation: Int) -> Data {
-        var tracksData: [Data] = [conductorTrack(score: score)]
+                     capoSimulation: Int,
+                     expandRepeats: Bool = false) -> Data {
+        let segments = makeSegments(score: score,
+                                    expandRepeats: expandRepeats)
+        // Channel allocation: melodic tracks get distinct
+        // channels (skipping 9); past 15 melodic tracks the
+        // channel set repeats on the next MIDI port (meta
+        // 0x21), so no two tracks ever collide on one port.
+        let melodicChannels = (0..<16).filter { $0 != 9 }
+        var melodicIndex = 0
+        var assignments: [(channel: Int, port: Int)] = []
+        for track in score.tracks {
+            if track.isPercussion {
+                assignments.append((9, 0))
+            } else {
+                assignments.append((
+                    melodicChannels[melodicIndex % melodicChannels.count],
+                    melodicIndex / melodicChannels.count))
+                melodicIndex += 1
+            }
+        }
+        var tracksData: [Data] = [conductorTrack(score: score,
+                                                 segments: segments)]
         for (index, track) in score.tracks.enumerated() {
             tracksData.append(noteTrack(
-                score: score, track: track, index: index,
-                transpose: transpose, capoSimulation: capoSimulation))
+                score: score, track: track,
+                channel: assignments[index].channel,
+                port: assignments[index].port,
+                transpose: transpose, capoSimulation: capoSimulation,
+                segments: segments))
         }
         var out = Data()
         out.append(contentsOf: [UInt8]("MThd".utf8))
@@ -368,31 +416,83 @@ enum MidiWriter {
         return out
     }
 
+    private static func makeSegments(score: Score,
+                                     expandRepeats: Bool) -> [Segment] {
+        if expandRepeats,
+           let expanded = RepeatExpander.segments(score: score) {
+            var segments: [Segment] = []
+            var cursor = 0.0
+            for segment in expanded {
+                segments.append(Segment(
+                    scoreStart: segment.scoreStart,
+                    scoreEnd: segment.scoreEnd,
+                    expandedStart: cursor))
+                cursor += segment.scoreEnd - segment.scoreStart
+            }
+            if !segments.isEmpty { return segments }
+        }
+        return [Segment(scoreStart: 0,
+                        scoreEnd: score.totalQuarters,
+                        expandedStart: 0)]
+    }
+
+    /// Every expanded-timeline position a score quarter sounds
+    /// at (once per repeat pass covering it).
+    private static func expandedPositions(
+        of quarter: Double, segments: [Segment]) -> [Double] {
+        segments.compactMap { segment in
+            quarter >= segment.scoreStart - 1e-9
+                && quarter < segment.scoreEnd - 1e-9
+                ? segment.expandedStart + (quarter - segment.scoreStart)
+                : nil
+        }
+    }
+
     private static func tick(_ quarter: Double) -> Int {
         Int((quarter * Double(ticksPerQuarter)).rounded())
     }
 
-    private static func conductorTrack(score: Score) -> Data {
+    private static func conductorTrack(score: Score,
+                                       segments: [Segment]) -> Data {
         var events: [(tick: Int, bytes: [UInt8])] = []
         for point in score.effectiveTempoMap {
             let microseconds = Int(60_000_000 / max(1, point.bpm))
-            events.append((tick(point.quarter),
-                           [0xFF, 0x51, 0x03,
-                            UInt8((microseconds >> 16) & 0xFF),
-                            UInt8((microseconds >> 8) & 0xFF),
-                            UInt8(microseconds & 0xFF)]))
+            for position in expandedPositions(of: point.quarter,
+                                              segments: segments) {
+                events.append((tick(position),
+                               [0xFF, 0x51, 0x03,
+                                UInt8((microseconds >> 16) & 0xFF),
+                                UInt8((microseconds >> 8) & 0xFF),
+                                UInt8(microseconds & 0xFF)]))
+            }
         }
         let starts = score.measureStartQuarters()
-        var lastSignature: (Int, Int)?
         if let first = score.tracks.first {
-            for (index, measure) in first.measures.enumerated() {
+            var lastSignature: (Int, Int)?
+            // Walk measures in performance order so a signature
+            // change inside a repeat is emitted on each pass
+            // only when it actually changes.
+            var orderedMeasures: [(measure: Measure, position: Double)] = []
+            for segment in segments {
+                for (index, measure) in first.measures.enumerated() {
+                    let start = starts[safe: index] ?? 0
+                    if start >= segment.scoreStart - 1e-9,
+                       start < segment.scoreEnd - 1e-9 {
+                        orderedMeasures.append((
+                            measure,
+                            segment.expandedStart
+                                + (start - segment.scoreStart)))
+                    }
+                }
+            }
+            for (measure, position) in orderedMeasures {
                 let signature = (measure.timeSignatureNumerator,
                                  measure.timeSignatureDenominator)
                 if lastSignature == nil
                     || lastSignature!.0 != signature.0
                     || lastSignature!.1 != signature.1 {
                     let power = Int(log2(Double(max(1, signature.1))))
-                    events.append((tick(starts[safe: index] ?? 0),
+                    events.append((tick(position),
                                    [0xFF, 0x58, 0x04,
                                     UInt8(clamping: signature.0),
                                     UInt8(max(0, power)), 24, 8]))
@@ -400,8 +500,9 @@ enum MidiWriter {
                 }
                 if let section = measure.sectionName {
                     let bytes = [UInt8](section.utf8)
-                    events.append((tick(starts[safe: index] ?? 0),
-                                   [0xFF, 0x06, UInt8(min(127, bytes.count))]
+                    events.append((tick(position),
+                                   [0xFF, 0x06,
+                                    UInt8(min(127, bytes.count))]
                                     + Array(bytes.prefix(127))))
                 }
             }
@@ -409,15 +510,31 @@ enum MidiWriter {
         return serialize(events: events)
     }
 
-    private static func noteTrack(score: Score, track: Track, index: Int,
+    /// One note to place on the timeline (already expanded for
+    /// grace/tremolo/trill; ties flagged for merging).
+    private struct RawNote {
+        var startQuarter: Double
+        var endQuarter: Double
+        var pitch: Int
+        var velocity: Int
+        var isTieDestination: Bool
+        var bendCurve: [(quarter: Double, semitones: Double)] = []
+        var fadeIn: Bool = false
+        var expression: Double? = nil
+    }
+
+    private static func noteTrack(score: Score, track: Track,
+                                  channel: Int, port: Int,
                                   transpose: Int,
-                                  capoSimulation: Int) -> Data {
-        let channel = track.isPercussion
-            ? 9 : (index % 16 == 9 ? 10 : index % 16)
+                                  capoSimulation: Int,
+                                  segments: [Segment]) -> Data {
         var events: [(tick: Int, bytes: [UInt8])] = []
         let nameBytes = [UInt8](track.name.utf8)
         events.append((0, [0xFF, 0x03, UInt8(min(127, nameBytes.count))]
             + Array(nameBytes.prefix(127))))
+        if port > 0 {
+            events.append((0, [0xFF, 0x21, 0x01, UInt8(clamping: port)]))
+        }
         if !track.isPercussion {
             if track.midiBank > 0 {
                 events.append((0, [UInt8(0xB0 | channel), 0,
@@ -431,77 +548,316 @@ enum MidiWriter {
             for change in track.programChanges {
                 let quarter = (starts[safe: change.measure]
                     ?? Double(change.measure * 4)) + change.quarterOffset
-                if change.bank != track.midiBank, change.bank > 0 {
-                    events.append((tick(quarter),
-                                   [UInt8(0xB0 | channel), 0,
-                                    UInt8(clamping: change.bank / 128)]))
-                    events.append((tick(quarter),
-                                   [UInt8(0xB0 | channel), 32,
-                                    UInt8(clamping: change.bank % 128)]))
+                for position in expandedPositions(of: quarter,
+                                                  segments: segments) {
+                    if change.bank != track.midiBank, change.bank > 0 {
+                        events.append((tick(position),
+                                       [UInt8(0xB0 | channel), 0,
+                                        UInt8(clamping: change.bank / 128)]))
+                        events.append((tick(position),
+                                       [UInt8(0xB0 | channel), 32,
+                                        UInt8(clamping: change.bank % 128)]))
+                    }
+                    events.append((tick(position),
+                                   [UInt8(0xC0 | channel),
+                                    UInt8(clamping: change.program)]))
                 }
-                events.append((tick(quarter),
-                               [UInt8(0xC0 | channel),
-                                UInt8(clamping: change.program)]))
             }
             events.append((0, [UInt8(0xB0 | channel), 7,
                                UInt8(min(127, max(0, Int(track.volume * 127))))]))
             events.append((0, [UInt8(0xB0 | channel), 10,
                                UInt8(min(127, max(0,
                                    Int((track.pan + 1) / 2 * 127))))]))
+            // Pitch-bend range +-12 semitones (RPN 0), so bend
+            // and slide curves below mean what they say.
+            events.append((0, [UInt8(0xB0 | channel), 101, 0]))
+            events.append((0, [UInt8(0xB0 | channel), 100, 0]))
+            events.append((0, [UInt8(0xB0 | channel), 6, 12]))
+            events.append((0, [UInt8(0xB0 | channel), 38, 0]))
+            events.append((0, [UInt8(0xB0 | channel), 101, 127]))
+            events.append((0, [UInt8(0xB0 | channel), 100, 127]))
         }
         let pitchOffset = track.isPercussion
-            ? 0 : transpose + (track.tuning.count >= 4 ? capoSimulation : 0)
+            ? 0 : transpose + (track.fretted ? capoSimulation : 0)
         let measureStarts = score.measureStartQuarters()
-        var active: [Int: (startTick: Int, velocity: Int)] = [:]
-        var pendingEnds: [Int: Int] = [:]
 
-        func closeNote(pitch: Int, endTick: Int) {
-            guard let started = active.removeValue(forKey: pitch) else { return }
-            events.append((started.startTick,
-                           [UInt8(0x90 | channel), UInt8(clamping: pitch),
-                            UInt8(clamping: started.velocity)]))
-            events.append((max(endTick, started.startTick + 1),
-                           [UInt8(0x80 | channel), UInt8(clamping: pitch), 0]))
+        // Hairpin gain per beat (same ramp as playback).
+        var hairpinGain: [UUID: Double] = [:]
+        let voiceCount = track.measures.map(\.voices.count).max() ?? 0
+        for voiceIndex in 0..<voiceCount {
+            var beats: [Beat] = []
+            for measure in track.measures
+            where voiceIndex < measure.voices.count {
+                beats.append(contentsOf: measure.voices[voiceIndex])
+            }
+            var runStart = 0
+            while runStart < beats.count {
+                guard let kind = beats[runStart].hairpin else {
+                    runStart += 1
+                    continue
+                }
+                var runEnd = runStart
+                while runEnd + 1 < beats.count,
+                      beats[runEnd + 1].hairpin == kind {
+                    runEnd += 1
+                }
+                let span = max(1, runEnd - runStart)
+                for index in runStart...runEnd {
+                    let phase = Double(index - runStart) / Double(span)
+                    hairpinGain[beats[index].id] = kind == .crescendo
+                        ? 0.6 + 0.52 * phase : 1.12 - 0.52 * phase
+                }
+                runStart = runEnd + 1
+            }
         }
 
-        for (measureIndex, measure) in track.measures.enumerated() {
-            let measureStart = measureStarts[safe: measureIndex]
-                ?? Double(measureIndex * 4)
-            for voice in measure.voices {
-                var cursor = measureStart
-                for beat in voice {
-                    let startTick = tick(cursor)
-                    let endTick = tick(cursor + beat.quarterNotes)
-                    if !beat.isRest {
-                        for note in beat.notes
-                        where !note.techniques.contains(.deadNote) {
-                            guard let basePitch = track.pitch(for: note)
-                            else { continue }
-                            let pitch = basePitch + pitchOffset
-                            guard pitch >= 0, pitch <= 127 else { continue }
-                            if note.techniques.contains(.tie),
-                               active[pitch] != nil {
-                                pendingEnds[pitch] = endTick
-                                continue
-                            }
-                            closeNote(pitch: pitch, endTick: startTick)
-                            active[pitch] = (startTick,
-                                             min(127, max(1, note.velocity)))
-                            pendingEnds[pitch] = endTick
-                        }
-                    }
+        // Collect raw notes per voice (slide targets need the
+        // voice sequence).
+        var raw: [RawNote] = []
+        for voiceIndex in 0..<voiceCount {
+            var flatBeats: [(beat: Beat, start: Double)] = []
+            for (measureIndex, measure) in track.measures.enumerated()
+            where voiceIndex < measure.voices.count {
+                var cursor = measureStarts[safe: measureIndex] ?? 0
+                for beat in measure.voices[voiceIndex] {
+                    flatBeats.append((beat, cursor))
                     cursor += beat.quarterNotes
                 }
             }
-            let measureEndTick = tick(measureStart + measure.quarterNotes)
-            for (pitch, endTick) in pendingEnds
-            where endTick <= measureEndTick {
-                closeNote(pitch: pitch, endTick: endTick)
-                pendingEnds.removeValue(forKey: pitch)
+            for (beatIndex, entry) in flatBeats.enumerated() {
+                let beat = entry.beat
+                let beatStart = entry.start
+                if beat.isRest || beat.notes.isEmpty { continue }
+                let bpm = score.tempo(atQuarter: beatStart)
+                let secondsPerQuarter = 60 / max(20, bpm)
+                let ordered = beat.notes.sorted { $0.string > $1.string }
+                for (noteIndex, note) in ordered.enumerated() {
+                    if note.techniques.contains(.deadNote) { continue }
+                    guard let basePitch = track.soundingPitch(for: note)
+                    else { continue }
+                    let pitch = basePitch + pitchOffset
+                    guard pitch >= 0, pitch <= 127 else { continue }
+                    // Strum delay matches playback: 11 ms per
+                    // string, fretted chords only, written
+                    // direction honored.
+                    let strumIndex = beat.strumDirection == -1
+                        ? ordered.count - 1 - noteIndex : noteIndex
+                    let strumQuarters = ordered.count > 1 && track.fretted
+                        ? Double(strumIndex) * 0.011 / secondsPerQuarter
+                        : 0
+                    let start = beatStart + strumQuarters
+                    let end = beatStart + beat.quarterNotes
+                    let gain = hairpinGain[beat.id] ?? 1
+                    let velocity = min(127, max(1, Int(
+                        (Double(note.velocity) * gain).rounded())))
+                    // Slide target: next note on the same string.
+                    var slideDelta: Double?
+                    if note.techniques.contains(.slide),
+                       let written = track.pitch(for: note) {
+                        for next in flatBeats[(beatIndex + 1)...] {
+                            if let target = next.beat.notes.first(
+                                where: {
+                                    $0.string == note.string
+                                        && !$0.techniques
+                                            .contains(.deadNote)
+                                }),
+                               let targetPitch = track.pitch(
+                                   for: target) {
+                                slideDelta = Double(
+                                    targetPitch - written)
+                                break
+                            }
+                            if !next.beat.notes.isEmpty { break }
+                        }
+                    }
+                    func bendCurve(
+                        from curveStart: Double,
+                        to curveEnd: Double
+                    ) -> [(quarter: Double, semitones: Double)] {
+                        guard note.techniques.contains(.bend)
+                                || note.techniques.contains(.slide)
+                        else { return [] }
+                        return [0.0, 0.3, 0.6, 1.0].map { progress in
+                            var semitones = 0.0
+                            if note.techniques.contains(.bend) {
+                                semitones += note.bendSemitones(
+                                    atProgress: progress)
+                            }
+                            if note.techniques.contains(.slide) {
+                                semitones += note.slideSemitones(
+                                    atProgress: progress,
+                                    targetDelta: slideDelta)
+                            }
+                            return (curveStart
+                                        + (curveEnd - curveStart)
+                                            * progress,
+                                    semitones)
+                        }
+                    }
+                    // Grace note just before the beat.
+                    if let graceFret = note.graceFret, track.fretted,
+                       let open = track.tuning[safe: note.string - 1] {
+                        let gracePitch = open + track.capo + graceFret
+                            + pitchOffset
+                        if (0...127).contains(gracePitch) {
+                            let graceQuarters = min(
+                                0.12, max(0.05,
+                                          beat.quarterNotes
+                                              * secondsPerQuarter * 0.3))
+                                / secondsPerQuarter
+                            raw.append(RawNote(
+                                startQuarter: start - graceQuarters,
+                                endQuarter: start,
+                                pitch: gracePitch,
+                                velocity: note.graceVelocity
+                                    ?? max(1, velocity - 12),
+                                isTieDestination: false))
+                        }
+                    }
+                    if note.techniques.contains(.tremoloPicking),
+                       !track.isPercussion {
+                        let period = note.tremoloPeriodQuarters ?? 0.25
+                        let repeats = max(1, min(32, Int(
+                            (beat.quarterNotes / max(0.03, period))
+                                .rounded())))
+                        let step = beat.quarterNotes / Double(repeats)
+                        for repeatIndex in 0..<repeats {
+                            raw.append(RawNote(
+                                startQuarter: start
+                                    + Double(repeatIndex) * step,
+                                endQuarter: start
+                                    + Double(repeatIndex + 1) * step,
+                                pitch: pitch, velocity: velocity,
+                                isTieDestination: false))
+                        }
+                    } else if note.techniques.contains(.trill),
+                              !track.isPercussion,
+                              let trillFret = note.trillFret {
+                        let period = note.trillPeriodQuarters ?? 0.125
+                        let segmentsCount = max(2, min(64, Int(
+                            (beat.quarterNotes / max(0.03, period))
+                                .rounded())))
+                        let step = beat.quarterNotes
+                            / Double(segmentsCount)
+                        let trillPitch = pitch + (trillFret - note.fret)
+                        for segment in 0..<segmentsCount {
+                            let segmentPitch = segment % 2 == 0
+                                ? pitch : trillPitch
+                            guard (0...127).contains(segmentPitch)
+                            else { continue }
+                            raw.append(RawNote(
+                                startQuarter: start
+                                    + Double(segment) * step,
+                                endQuarter: start
+                                    + Double(segment + 1) * step,
+                                pitch: segmentPitch,
+                                velocity: velocity,
+                                isTieDestination: false))
+                        }
+                    } else {
+                        raw.append(RawNote(
+                            startQuarter: start,
+                            endQuarter: end,
+                            pitch: pitch, velocity: velocity,
+                            isTieDestination: note.techniques
+                                .contains(.tie),
+                            bendCurve: bendCurve(from: start, to: end),
+                            fadeIn: note.techniques.contains(.fadeIn),
+                            expression: hairpinGain[beat.id].map {
+                                min(1, $0 / 1.12)
+                            }))
+                    }
+                }
             }
         }
-        for (pitch, endTick) in pendingEnds {
-            closeNote(pitch: pitch, endTick: endTick)
+
+        // Place raw notes on the expanded timeline in performance
+        // order. Ties merge into the active note of the same
+        // pitch wherever they fall -- across barlines and repeat
+        // passes alike; a note is closed at its own end tick,
+        // never truncated at a measure boundary.
+        var placed: [RawNote] = []
+        for segment in segments {
+            for note in raw
+            where note.startQuarter >= segment.scoreStart - 1e-9
+                && note.startQuarter < segment.scoreEnd - 1e-9 {
+                var copy = note
+                let shift = segment.expandedStart - segment.scoreStart
+                copy.startQuarter += shift
+                copy.endQuarter += shift
+                copy.bendCurve = note.bendCurve.map {
+                    ($0.quarter + shift, $0.semitones)
+                }
+                placed.append(copy)
+            }
+        }
+        placed.sort {
+            ($0.startQuarter, $0.pitch) < ($1.startQuarter, $1.pitch)
+        }
+
+        var active: [Int: (startTick: Int, velocity: Int,
+                           endTick: Int)] = [:]
+        func closeNote(pitch: Int, endTick: Int) {
+            guard let started = active.removeValue(forKey: pitch)
+            else { return }
+            events.append((started.startTick,
+                           [UInt8(0x90 | channel),
+                            UInt8(clamping: pitch),
+                            UInt8(clamping: started.velocity)]))
+            events.append((max(endTick, started.startTick + 1),
+                           [UInt8(0x80 | channel),
+                            UInt8(clamping: pitch), 0]))
+        }
+        func bendEvent(tick bendTick: Int, semitones: Double) {
+            let value = min(16383, max(0, Int(
+                8192 + semitones / 12 * 8192)))
+            events.append((bendTick,
+                           [UInt8(0xE0 | channel),
+                            UInt8(value & 0x7F),
+                            UInt8((value >> 7) & 0x7F)]))
+        }
+        for note in placed {
+            let startTick = tick(note.startQuarter)
+            let endTick = tick(note.endQuarter)
+            if note.isTieDestination, active[note.pitch] != nil {
+                active[note.pitch]?.endTick = max(
+                    active[note.pitch]?.endTick ?? endTick, endTick)
+                continue
+            }
+            if let existing = active[note.pitch] {
+                closeNote(pitch: note.pitch,
+                          endTick: min(existing.endTick, startTick))
+            }
+            active[note.pitch] = (startTick, note.velocity, endTick)
+            for point in note.bendCurve {
+                bendEvent(tick: tick(point.quarter),
+                          semitones: point.semitones)
+            }
+            if !note.bendCurve.isEmpty {
+                bendEvent(tick: endTick, semitones: 0)
+            }
+            if note.fadeIn {
+                // Expression swell across the note, then restore.
+                for step in 0...4 {
+                    let phase = Double(step) / 4
+                    let value = Int(15 + 112 * pow(phase, 1.2))
+                    events.append((
+                        startTick + Int(Double(endTick - startTick)
+                                        * phase),
+                        [UInt8(0xB0 | channel), 11,
+                         UInt8(clamping: value)]))
+                }
+                events.append((endTick,
+                               [UInt8(0xB0 | channel), 11, 127]))
+            } else if let expression = note.expression {
+                events.append((startTick,
+                               [UInt8(0xB0 | channel), 11,
+                                UInt8(clamping: Int(
+                                    expression * 127))]))
+            }
+        }
+        for (pitch, started) in active {
+            closeNote(pitch: pitch, endTick: started.endTick)
         }
         return serialize(events: events)
     }

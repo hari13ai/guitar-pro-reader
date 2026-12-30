@@ -48,6 +48,12 @@ struct TabCanvasView: View {
     @ObservedObject var store: DocumentStore
     @ObservedObject private var playback: PlaybackController
     @EnvironmentObject private var language: LanguageStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Follow/selection scrolling jumps instead of animating
+    /// when Reduce Motion is on.
+    private func scrollAnimation(_ duration: Double) -> Animation? {
+        reduceMotion ? nil : .easeInOut(duration: duration)
+    }
     /// Measure where the current drag-select started.
     @State private var dragStartMeasure: Int? = nil
     /// Scroll content offset (quantized; drives visible-range culling).
@@ -111,6 +117,7 @@ struct TabCanvasView: View {
                     .background(Theme.background)
                     .contentShape(Rectangle())
                     .hoverTip(language.t(.tipScoreCanvas))
+                    .focusable()
                     // Single tap: select beat + preview, fired
                     // immediately (audit B12: one tap handler).
                     .onTapGesture { location in
@@ -168,7 +175,7 @@ struct TabCanvasView: View {
                     }
                 } else {
                     Text(language.t(.noTrack))
-                        .foregroundColor(Theme.secondaryText)
+                        .foregroundStyle(Theme.secondaryText)
                         .frame(maxWidth: .infinity, minHeight: 200)
                 }
             }
@@ -218,7 +225,7 @@ struct TabCanvasView: View {
                 // previous measure while the tile is pre-positioned
                 // at the target (blank/misaligned score).
                 DispatchQueue.main.async {
-                    withAnimation(.easeInOut(duration: 0.45)) {
+                    withAnimation(scrollAnimation(0.45)) {
                         proxy.scrollTo("cursorAnchor", anchor: .center)
                     }
                 }
@@ -248,7 +255,7 @@ struct TabCanvasView: View {
                 estimateScrollOffset(toMeasure: playback.currentMeasure,
                                      layout: layout)
                 DispatchQueue.main.async {
-                    withAnimation(.easeInOut(duration: 0.35)) {
+                    withAnimation(scrollAnimation(0.35)) {
                         proxy.scrollTo("cursorAnchor", anchor: .center)
                     }
                 }
@@ -279,7 +286,7 @@ struct TabCanvasView: View {
                 // Next runloop: the anchor offset must move to the
                 // target measure before scrollTo reads it.
                 DispatchQueue.main.async {
-                    withAnimation(.easeInOut(duration: 0.35)) {
+                    withAnimation(scrollAnimation(0.35)) {
                         proxy.scrollTo("cursorAnchor", anchor: .center)
                     }
                 }
@@ -661,7 +668,7 @@ struct ScoreCanvasView: View, Equatable {
                                           preferFlats: flat)
                 context.draw(
                     Text(name).font(.system(size: 11, design: .monospaced))
-                        .foregroundColor(Theme.secondaryText),
+                        .foregroundStyle(Theme.secondaryText),
                     at: CGPoint(x: layout.leftMargin - 36,
                                 y: system.y + layout.staffTopPadding
                                     + CGFloat(index)
@@ -690,7 +697,7 @@ struct ScoreCanvasView: View, Equatable {
                     ? "F" : "G"
                 context.draw(
                     Text(clef).font(.system(size: 20, weight: .bold, design: .serif))
-                        .foregroundColor(Theme.secondaryText),
+                        .foregroundStyle(Theme.secondaryText),
                     at: CGPoint(x: layout.leftMargin - 16,
                                 y: staffTop + 14), anchor: .center)
             }
@@ -713,7 +720,7 @@ struct ScoreCanvasView: View, Equatable {
                     context.draw(
                         Text(letter)
                             .font(.system(size: 11, weight: .bold))
-                            .foregroundColor(Theme.secondaryText),
+                            .foregroundStyle(Theme.secondaryText),
                         at: CGPoint(
                             x: layout.leftMargin - 16,
                             y: tabTop + tabHeight
@@ -833,7 +840,7 @@ struct ScoreCanvasView: View, Equatable {
                 context.draw(
                     Text("×\(measure.repeatEndCount)")
                         .font(.system(size: 10, weight: .bold))
-                        .foregroundColor(Theme.accent),
+                        .foregroundStyle(Theme.accent),
                     at: CGPoint(x: placement.x + placement.width - 14,
                                 y: tabTop - 8), anchor: .trailing)
             }
@@ -843,7 +850,7 @@ struct ScoreCanvasView: View, Equatable {
                 }.map(String.init).joined(separator: ",") + "."
                 context.draw(
                     Text(label).font(.system(size: 10, weight: .bold))
-                        .foregroundColor(Theme.accent),
+                        .foregroundStyle(Theme.accent),
                     at: CGPoint(x: placement.x + 10, y: tabTop - 8),
                     anchor: .leading)
                 var bracket = Path()
@@ -864,7 +871,7 @@ struct ScoreCanvasView: View, Equatable {
                     ? String(section.prefix(maxChars)) + "…" : section
                 context.draw(
                     Text(label).font(.system(size: 12, weight: .bold))
-                        .foregroundColor(Theme.accent),
+                        .foregroundStyle(Theme.accent),
                     at: CGPoint(x: placement.x + 36,
                                 y: systemY + 12),
                     anchor: .leading)
@@ -872,7 +879,7 @@ struct ScoreCanvasView: View, Equatable {
             context.draw(
                 Text("\(measureIndex + 1)")
                     .font(.system(size: 10, design: .monospaced))
-                    .foregroundColor(Theme.measureNumber),
+                    .foregroundStyle(Theme.measureNumber),
                 at: CGPoint(x: placement.x + 2, y: systemY + 12),
                 anchor: .leading)
 
@@ -892,7 +899,7 @@ struct ScoreCanvasView: View, Equatable {
                     Text(signature)
                         .font(.system(size: 11 * min(2.5, max(0.5, layout.stringSpacing / 15)), weight: .bold,
                                       design: .serif))
-                        .foregroundColor(Theme.secondaryText),
+                        .foregroundStyle(Theme.secondaryText),
                     at: CGPoint(x: placement.x
                                     + (measure.repeatStart ? 18 : 6) * min(2.5, max(0.5, layout.stringSpacing / 15)),
                                 y: tabTop + CGFloat(stringCount - 1)
@@ -928,7 +935,7 @@ struct ScoreCanvasView: View, Equatable {
                         context.draw(
                             Text(transposed)
                                 .font(.system(size: 13, weight: .semibold))
-                                .foregroundColor(Theme.chord),
+                                .foregroundStyle(Theme.chord),
                             at: CGPoint(x: x,
                                         y: systemY + 30
                                             - CGFloat(level) * 15),
@@ -1006,7 +1013,7 @@ struct ScoreCanvasView: View, Equatable {
                               width: max(18, position.width),
                               height: CGFloat(stringCount - 1)
                                   * layout.stringSpacing + 12)
-            context.stroke(Path(roundedRect: rect, cornerRadius: 4),
+            context.stroke(Path(roundedRect: rect, cornerRadius: Theme.controlRadius),
                            with: .color(Theme.selection), lineWidth: 1.5)
         }
 
@@ -1059,9 +1066,9 @@ struct ScoreCanvasView: View, Equatable {
                 width: max(18, slotWidth),
                 height: CGFloat(track.stringCount - 1)
                     * layout.stringSpacing + 12)
-            context.fill(Path(roundedRect: rect, cornerRadius: 4),
+            context.fill(Path(roundedRect: rect, cornerRadius: Theme.controlRadius),
                          with: .color(Theme.playGreen.opacity(0.16)))
-            context.stroke(Path(roundedRect: rect, cornerRadius: 4),
+            context.stroke(Path(roundedRect: rect, cornerRadius: Theme.controlRadius),
                            with: .color(Theme.playGreen.opacity(0.75)),
                            lineWidth: 1.5)
         }
@@ -1074,7 +1081,7 @@ struct ScoreCanvasView: View, Equatable {
                 ? String(text.prefix(maxChars)) + "…" : text
             context.draw(
                 Text(label).font(.system(size: 11))
-                    .foregroundColor(Theme.lyric.opacity(alpha)),
+                    .foregroundStyle(Theme.lyric.opacity(alpha)),
                 at: CGPoint(x: x, y: tabTop
                     + CGFloat(track.stringCount - 1) * layout.stringSpacing + 28),
                 anchor: .leading)
@@ -1170,7 +1177,7 @@ struct ScoreCanvasView: View, Equatable {
                     .font(.system(size: fretSize,
                                   weight: noteBold ? .bold : .regular,
                                   design: .monospaced))
-                    .foregroundColor(noteColor.opacity(alpha)),
+                    .foregroundStyle(noteColor.opacity(alpha)),
                 at: CGPoint(x: x + width / 2, y: y),
                 anchor: .center)
             if inputs.showTechniques {
@@ -1189,7 +1196,7 @@ struct ScoreCanvasView: View, Equatable {
             context.draw(
                 Text(timing == .early ? "←" : "→")
                     .font(.system(size: 13, weight: .bold))
-                    .foregroundColor(Theme.judgeAmber),
+                    .foregroundStyle(Theme.judgeAmber),
                 at: CGPoint(x: x + 8, y: tabTop - 15), anchor: .center)
         }
 
@@ -1220,7 +1227,7 @@ struct ScoreCanvasView: View, Equatable {
                 context.draw(
                     Text("\(beat.tupletNotes)")
                         .font(.system(size: 10, weight: .bold))
-                        .foregroundColor(Theme.secondaryText),
+                        .foregroundStyle(Theme.secondaryText),
                     at: CGPoint(x: x + 6, y: tabTop - 10), anchor: .center)
             }
         }
@@ -1289,7 +1296,7 @@ struct ScoreCanvasView: View, Equatable {
         context.draw(
             Text(labels.joined(separator: " · "))
                 .font(.system(size: 10, weight: .semibold))
-                .foregroundColor(Theme.secondaryText.opacity(alpha)),
+                .foregroundStyle(Theme.secondaryText.opacity(alpha)),
             at: CGPoint(x: labelX, y: tabTop - 14),
             anchor: .leading)
     }
@@ -1327,7 +1334,7 @@ struct ScoreCanvasView: View, Equatable {
             context.draw(
                 Text(articulations)
                     .font(.system(size: 11, weight: .bold))
-                    .foregroundColor(Theme.noteText.opacity(alpha)),
+                    .foregroundStyle(Theme.noteText.opacity(alpha)),
                 at: CGPoint(x: laneX, y: markY), anchor: laneAnchor)
             laneX += occupiedAbove ? 12 : 14
         }
@@ -1378,7 +1385,7 @@ struct ScoreCanvasView: View, Equatable {
             context.draw(
                 Text(amountText)
                     .font(.system(size: 9.5, design: .monospaced))
-                    .foregroundColor(Theme.accent.opacity(alpha)),
+                    .foregroundStyle(Theme.accent.opacity(alpha)),
                 at: CGPoint(x: arrowX + 6, y: y - 9),
                 anchor: .leading)
         }
@@ -1426,7 +1433,7 @@ struct ScoreCanvasView: View, Equatable {
                         Text(isPull ? "p" : "h")
                             .font(.system(size: 11, design: .serif)
                                 .italic())
-                            .foregroundColor(
+                            .foregroundStyle(
                                 Theme.secondaryText.opacity(alpha)),
                         at: CGPoint(x: (startX + endX) / 2,
                                     y: y - 8 - arcHeight),
@@ -1453,7 +1460,7 @@ struct ScoreCanvasView: View, Equatable {
                 Text(fallback)
                     .font(.system(size: 11, weight: .semibold,
                                   design: .serif).italic())
-                    .foregroundColor(Theme.accent.opacity(alpha)),
+                    .foregroundStyle(Theme.accent.opacity(alpha)),
                 at: CGPoint(x: fallbackX, y: markY),
                 anchor: fallbackX == centerX ? .center : .leading)
         }
@@ -1532,37 +1539,47 @@ struct ScoreCanvasView: View, Equatable {
                                 staffTop: CGFloat, flat: Bool,
                                 alpha: Double,
                                 judgeColor: Color? = nil) {
-        let isBass = (track.tuning.max() ?? 64) < 50
+        // Bass clef for bass instruments; the tuning test only
+        // applies to fretted tracks (a piano track carries the
+        // default guitar tuning and must not read as bass).
+        let isBass = (32...39).contains(track.midiProgram)
+            || (track.fretted && (track.tuning.max() ?? 64) < 50)
         // Reference: treble bottom line E4 (64), bass top line A3 (57).
-        // Diatonic steps from C: C0 D1 E2 F3 G4 A5 B6.
-        let stepOfPitchClassSharp = [0, 0, 1, 1, 2, 3, 3, 4, 4, 5, 5, 6]
-        let stepOfPitchClassFlat = [0, 1, 1, 2, 2, 3, 4, 4, 5, 5, 6, 6]
-        let table = flat ? stepOfPitchClassFlat : stepOfPitchClassSharp
+        // Diatonic position comes from the key-aware spelling,
+        // so Eb sits on the E line and E# in F# major too.
+        let keySignature = keySignature
         func diatonic(_ pitch: Int) -> Int {
-            let octave = pitch / 12 - 1
-            return octave * 7 + table[((pitch % 12) + 12) % 12]
+            let spelled = PitchName.spelling(
+                pitch: pitch, keySignature: keySignature)
+            let stepIndex = ["C", "D", "E", "F", "G", "A", "B"]
+                .firstIndex(of: spelled.step) ?? 0
+            return spelled.octave * 7 + stepIndex
         }
         let reference = isBass ? diatonic(57) : diatonic(64)
         let referenceY = isBass ? staffTop : staffTop + 28
-        let keySignature = keySignature
-        let sharpOrder = [6, 1, 8, 3, 10, 5, 0] // F C G D A E B pitch classes
-        let flatOrder = [10, 3, 8, 1, 6, 11, 4]
-        func inKeySignature(_ pitch: Int) -> Bool {
-            let pitchClass = ((pitch % 12) + 12) % 12
-            if keySignature > 0 {
-                return sharpOrder.prefix(keySignature).contains(pitchClass)
+        // Letters the key signature alters (for natural signs).
+        let sharpLetters = ["F", "C", "G", "D", "A", "E", "B"]
+        let flatLetters = ["B", "E", "A", "D", "G", "C", "F"]
+        func keyAlter(forStep step: String) -> Int {
+            if keySignature > 0,
+               sharpLetters.prefix(keySignature).contains(step) {
+                return 1
             }
-            if keySignature < 0 {
-                return flatOrder.prefix(-keySignature).contains(pitchClass)
+            if keySignature < 0,
+               flatLetters.prefix(-keySignature).contains(step) {
+                return -1
             }
-            return false
+            return 0
         }
 
         for note in beat.notes where !note.techniques.contains(.deadNote) {
-            guard let openPitch = track.tuning[safe: note.string - 1]
-            else { continue }
-            let pitch = openPitch + track.capo + note.fret
-                + inputs.transpose + inputs.capoSimulation
+            // Written pitch: explicitPitch for piano/drum/voice
+            // staves (the old code derived every such note from
+            // string/fret and drew them all as E4); capo
+            // simulation applies to fretted tracks only.
+            guard let written = track.pitch(for: note) else { continue }
+            let pitch = written + inputs.transpose
+                + (track.fretted ? inputs.capoSimulation : 0)
             let steps = diatonic(pitch) - reference
             let y = referenceY - CGFloat(steps) * 3.5
             // Ledger lines
@@ -1584,12 +1601,17 @@ struct ScoreCanvasView: View, Equatable {
                                lineWidth: 0.8)
                 ledgerY += 7
             }
-            let pitchClass = ((pitch % 12) + 12) % 12
-            let isAccidental = [1, 3, 6, 8, 10].contains(pitchClass)
-            if isAccidental, !inKeySignature(pitch) {
+            let spelled = PitchName.spelling(
+                pitch: pitch, keySignature: keySignature)
+            let accidental: String? = spelled.alter
+                != keyAlter(forStep: spelled.step)
+                ? (spelled.alter > 0 ? "♯"
+                   : spelled.alter < 0 ? "♭" : "♮")
+                : nil
+            if let accidental {
                 context.draw(
-                    Text(flat ? "♭" : "♯").font(.system(size: 12))
-                        .foregroundColor(Theme.noteText.opacity(alpha)),
+                    Text(accidental).font(.system(size: 12))
+                        .foregroundStyle(Theme.noteText.opacity(alpha)),
                     at: CGPoint(x: x - 9, y: y), anchor: .center)
             }
             let filled = beat.duration != .whole && beat.duration != .half
@@ -1658,10 +1680,10 @@ struct CursorOverlayView: View {
                     $0.measureIndex == measureIndex
                 }),
                let system = layout.system(forMeasure: measureIndex) {
-                RoundedRectangle(cornerRadius: 4)
+                RoundedRectangle(cornerRadius: Theme.controlRadius)
                     .fill(Theme.playGreen.opacity(0.14))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 4)
+                        RoundedRectangle(cornerRadius: Theme.controlRadius)
                             .stroke(Theme.playGreen.opacity(0.7),
                                     lineWidth: 1.5))
                     .frame(width: placement.width,
@@ -1958,13 +1980,49 @@ enum Theme {
     // no extra dividers (no double borders).
     static let panelRadius: CGFloat = 6
     static let controlRadius: CGFloat = 4
+    static let smallRadius: CGFloat = 3
+    static let microRadius: CGFloat = 2
+    static let overlayRadius: CGFloat = 8
     static let panelPadding: CGFloat = 10
     static let panelSpacing: CGFloat = 10
     static let stripPaddingH: CGFloat = 12
     static let stripPaddingV: CGFloat = 6
     static let inset = controlBar
     static let text = Color(red: 0.91, green: 0.91, blue: 0.91)
-    static let secondaryText = Color(red: 0.60, green: 0.60, blue: 0.60)
+    // 0.68 gray: 5.1:1 on panelAlt (lightest chrome), 6.2:1 on
+    // panel — clears WCAG AA 4.5:1 everywhere it is used.
+    // Never stack .opacity on it for text; use disabledText.
+    static let secondaryText = Color(red: 0.68, green: 0.68, blue: 0.68)
+    /// Solid dim gray for disabled glyphs (opacity stacking on
+    /// secondaryText fell to ~3:1); still clearly dimmer than
+    /// secondaryText while staying legible.
+    static let disabledText = Color(red: 0.50, green: 0.50, blue: 0.50)
+    /// Text/icon color ON the saturated accents (orange, green,
+    /// amber, mute red): black is 6.4-10:1 there, white was
+    /// 2.1-2.4:1. Every filled-accent control uses this.
+    static let onAccent = Color.black
+    /// Logic-convention M/S fills, defined once (were hardcoded
+    /// in both the track list and the mixer, slightly apart).
+    static let muteRed = Color(red: 0.92, green: 0.38, blue: 0.34)
+    static let soloAmber = Color(red: 0.85, green: 0.62, blue: 0.18)
+    static let warningAmber = Color(red: 0.85, green: 0.62, blue: 0.25)
+    static let dirtyYellow = Color(red: 0.92, green: 0.78, blue: 0.25)
+    static let tooltipBackground = Color(red: 0.07, green: 0.07,
+                                         blue: 0.07)
+    static let tooltipBorder = Color.white.opacity(0.32)
+    static let peakLine = Color.white.opacity(0.9)
+    static let faderFill = Color(red: 0.52, green: 0.52, blue: 0.52)
+    static let tunerOrange = Color(red: 0.92, green: 0.48, blue: 0.20)
+    static let pianoWhiteKey = Color(red: 0.88, green: 0.88, blue: 0.86)
+    static let pianoBlackKey = Color.black
+    // Semantic type hierarchy (one token per role instead of
+    // caption everywhere); all follow the interface font scale.
+    static let panelTitle = Font.subheadline.bold()
+    static let sectionHeader = Font.caption.bold()
+    static let controlLabel = Font.callout
+    static let controlLabelSmall = Font.caption
+    static let metadata = Font.caption2
+    static let hint = Font.footnote
     // The only two accents
     static let playGreen = Color(red: 0.20, green: 0.78, blue: 0.35)
     static let accentOrange = Color(red: 1.0, green: 0.55, blue: 0.10)  // orange accent on gray
@@ -1973,19 +2031,19 @@ enum Theme {
     // LCD display
     static let lcdBackground = Color(red: 0.055, green: 0.065, blue: 0.055)
     static let lcdText = Color(red: 0.84, green: 0.90, blue: 0.82)
-    static let lcdLabel = Color(red: 0.45, green: 0.52, blue: 0.45)
+    static let lcdLabel = Color(red: 0.58, green: 0.66, blue: 0.58) // 7.5:1 on lcdBackground
     // Score canvas
     static let chord = Color(red: 0.82, green: 0.76, blue: 0.62)
     static let noteText = Color(red: 0.93, green: 0.93, blue: 0.91)
-    static let tabLine = Color(red: 0.34, green: 0.34, blue: 0.34)
-    static let staffLine = Color(red: 0.29, green: 0.29, blue: 0.29)
+    static let tabLine = Color(red: 0.52, green: 0.52, blue: 0.52) // 4.5:1 on background
+    static let staffLine = Color(red: 0.44, green: 0.44, blue: 0.44) // 3.4:1 on background
     static let barLine = Color(red: 0.52, green: 0.52, blue: 0.52)
-    static let measureNumber = Color(red: 0.46, green: 0.46, blue: 0.46)
+    static let measureNumber = Color(red: 0.68, green: 0.68, blue: 0.68) // = secondaryText, 7.0:1
     static let cursor = playGreen
     static let loopShade = accentOrange.opacity(0.12)
     static let rhythm = Color(red: 0.68, green: 0.68, blue: 0.68)
     // Note-feedback verdicts
-    static let judgeRed = Color(red: 0.88, green: 0.32, blue: 0.30)
+    static let judgeRed = Color(red: 1.0, green: 0.50, blue: 0.46) // >=4.5:1 on panel/panelAlt
     static let judgeAmber = Color(red: 0.90, green: 0.66, blue: 0.25)
     static let lyric = Color(red: 0.78, green: 0.73, blue: 0.60)
 

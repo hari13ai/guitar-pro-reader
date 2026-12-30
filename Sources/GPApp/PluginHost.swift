@@ -195,7 +195,17 @@ final class PluginHost: ObservableObject {
     private var loadedOutOfProcess: [UUID: Bool] = [:]
     /// Slots whose UI should open as soon as (re)instantiation lands.
     private var pendingUIOpen: Set<UUID> = []
-    private var latencyTimer: Timer?
+    /// Per-slot instantiation generation: every instantiate /
+    /// remove / song switch bumps it, and async AU callbacks
+    /// only land when their generation is still current. Two
+    /// rapid replacements of the same slot (or remove + re-add
+    /// of a persisted slot id) can no longer install the stale
+    /// unit over the new one.
+    private var instantiationGenerations: [UUID: Int] = [:]
+    // nonisolated(unsafe): deinit must invalidate them; Timer
+    // invalidation is thread-safe and these are only assigned
+    // on the main actor.
+    private nonisolated(unsafe) var latencyTimer: Timer?
     private var lastLatencySnapshot: [UUID: Double] = [:]
     private var currentSongHash: String?
     #if os(macOS)
@@ -227,7 +237,35 @@ final class PluginHost: ObservableObject {
         latencyTimer = timer
     }
 
+    deinit {
+        latencyTimer?.invalidate()
+        schedulerTimer?.invalidate()
+    }
+
+    private func nextInstantiationGeneration(slotID: UUID) -> Int {
+        let generation = (instantiationGenerations[slotID] ?? 0) + 1
+        instantiationGenerations[slotID] = generation
+        return generation
+    }
+
+    private func isCurrentInstantiation(slotID: UUID,
+                                        generation: Int) -> Bool {
+        instantiationGenerations[slotID] == generation
+    }
+
+    /// Invalidates any in-flight instantiation for a slot being
+    /// removed or swapped out by a song change.
+    private func invalidateInstantiation(slotID: UUID) {
+        _ = nextInstantiationGeneration(slotID: slotID)
+    }
+
     private func checkLatencyChanges() {
+        guard !units.isEmpty else {
+            if !lastLatencySnapshot.isEmpty {
+                lastLatencySnapshot = [:]
+            }
+            return
+        }
         var snapshot: [UUID: Double] = [:]
         for (id, unit) in units {
             snapshot[id] = unit.auAudioUnit.latency
@@ -526,6 +564,7 @@ final class PluginHost: ObservableObject {
     }
 
     func removeSlot(_ slot: PluginSlot, kind: PluginChainKind) {
+        invalidateInstantiation(slotID: slot.id)
         saveState(slot: slot, kind: kind)
         allNotesOff(slotID: slot.id)
         closePluginWindow(slotID: slot.id)
@@ -560,6 +599,7 @@ final class PluginHost: ObservableObject {
     func setSong(hash: String?) {
         guard hash != currentSongHash else { return }
         for slot in trackSlots {
+            invalidateInstantiation(slotID: slot.id)
             saveState(slot: slot, kind: .track)
             allNotesOff(slotID: slot.id)
             closePluginWindow(slotID: slot.id)
@@ -568,6 +608,7 @@ final class PluginHost: ObservableObject {
             pendingUIOpen.remove(slot.id)
         }
         for slot in trackEffectSlots {
+            invalidateInstantiation(slotID: slot.id)
             saveState(slot: slot, kind: .trackEffect)
             closePluginWindow(slotID: slot.id)
             units[slot.id] = nil
@@ -598,9 +639,11 @@ final class PluginHost: ObservableObject {
     private func instantiate(slot: PluginSlot, kind: PluginChainKind,
                              forceInProcess: Bool = false) {
         let description = slot.descriptor.componentDescription
+        let generation = nextInstantiationGeneration(slotID: slot.id)
         if forceInProcess {
             instantiateInProcess(slot: slot, kind: kind,
-                                 description: description)
+                                 description: description,
+                                 generation: generation)
             return
         }
         // Out-of-process first (sandbox-safe for third-party AUs;
@@ -611,14 +654,18 @@ final class PluginHost: ObservableObject {
             with: description, options: [.loadOutOfProcess]
         ) { [weak self] unit, _ in
             Task { @MainActor [weak self] in
-                guard let self else { return }
+                guard let self,
+                      self.isCurrentInstantiation(
+                        slotID: slot.id, generation: generation)
+                else { return }
                 if let unit {
                     self.loadedOutOfProcess[slot.id] = true
                     self.finishInstantiate(unit, slot: slot, kind: kind)
                 } else {
                     self.instantiateInProcess(
                         slot: slot, kind: kind,
-                        description: description)
+                        description: description,
+                        generation: generation)
                 }
             }
         }
@@ -626,12 +673,16 @@ final class PluginHost: ObservableObject {
 
     private func instantiateInProcess(
         slot: PluginSlot, kind: PluginChainKind,
-        description: AudioComponentDescription) {
+        description: AudioComponentDescription,
+        generation: Int) {
         AVAudioUnit.instantiate(
             with: description, options: [.loadInProcess]
         ) { [weak self] unit, error in
             Task { @MainActor [weak self] in
-                guard let self else { return }
+                guard let self,
+                      self.isCurrentInstantiation(
+                        slotID: slot.id, generation: generation)
+                else { return }
                 if let unit {
                     self.loadedOutOfProcess[slot.id] = false
                     self.finishInstantiate(unit, slot: slot, kind: kind)
@@ -653,8 +704,12 @@ final class PluginHost: ObservableObject {
     private func finishInstantiate(_ unit: AVAudioUnit,
                                    slot: PluginSlot,
                                    kind: PluginChainKind) {
-        // Slot may have been removed while loading.
-        guard slots(kind: kind).contains(where: { $0.id == slot.id })
+        // Slot may have been removed/replaced while loading;
+        // generation checks in the callbacks are the primary
+        // guard, this keeps finishInstantiate safe on its own.
+        guard let current = slots(kind: kind)
+            .first(where: { $0.id == slot.id }),
+              current.descriptor.id == slot.descriptor.id
         else { return }
         units[slot.id] = unit
         restoreState(slot: slot, kind: kind)
@@ -738,17 +793,24 @@ final class PluginHost: ObservableObject {
     // MARK: Latency + PDC (plugin delay compensation)
     //
     // Channels: the render mix (through the master effect
-    // chain), each per-track plugin channel (AU instrument
+    // chain) and each per-track plugin channel (AU instrument
     // and/or serial track effects, straight to the mixer,
-    // bypassing the master chain), and the monitor chain. A
-    // channel's latency is the sum of its loaded, non-bypassed
-    // units' AUAudioUnit.latency (seconds) — for a track, its
-    // instrument (when active) plus every effect in its chain.
-    // PDC delays every channel by (max channel latency - own
-    // latency) with AVAudioUnitDelay lines in the
-    // playback/monitor engines, so all channels sound aligned
-    // at the maximum. Tracks with no plugin channel are part
-    // of the render mix and inherit its compensation.
+    // bypassing the master chain). A channel's latency is the
+    // sum of its loaded, non-bypassed units' AUAudioUnit.latency
+    // (seconds) — for a track, its instrument (when active)
+    // plus every effect in its chain. PDC delays every
+    // playback channel by (max channel latency - own latency)
+    // with AVAudioUnitDelay lines in the playback engine, so
+    // all playback channels sound aligned at the maximum.
+    // Tracks with no plugin channel are part of the render mix
+    // and inherit its compensation.
+    //
+    // The live monitor chain is deliberately NOT a PDC
+    // channel: delaying the player's own guitar to match the
+    // slowest playback plugin (or dragging the accompaniment
+    // to the monitor chain's latency) is exactly what DAWs
+    // avoid -- input monitoring stays at minimum latency and
+    // only playback channels align among themselves.
 
     /// Pure alignment math, mirrored by
     /// Tools/check_plugin_latency.py: compensation per channel so
@@ -797,19 +859,20 @@ final class PluginHost: ObservableObject {
             trackLatency[index] = latency
         }
         let trackIndexes = trackLatency.keys.sorted()
-        let channels = [master, monitor]
+        let channels = [master]
             + trackIndexes.map { trackLatency[$0] ?? 0 }
         let comps = Self.pdcCompensations(channelLatencies: channels,
                                           enabled: pdcEnabled)
         var trackCompensation: [Int: Double] = [:]
         for (offset, index) in trackIndexes.enumerated() {
-            trackCompensation[index] = comps[2 + offset]
+            trackCompensation[index] = comps[1 + offset]
         }
         return PDCPlan(
             target: channels.max() ?? 0,
             masterLatency: master, monitorLatency: monitor,
             masterCompensation: comps[0],
-            monitorCompensation: comps[1],
+            // Monitor compensation is always zero (see above).
+            monitorCompensation: 0,
             trackLatency: trackLatency,
             trackCompensation: trackCompensation)
     }
@@ -1334,12 +1397,22 @@ final class PluginHost: ObservableObject {
         var slotID: UUID
     }
 
+    private struct ScheduledControl {
+        var time: Double
+        var bendSemitones: Double?
+        var expression: UInt8?
+        var channel: UInt8
+        var slotID: UUID
+    }
+
     private var schedule: [ScheduledNote] = []
+    private var controlSchedule: [ScheduledControl] = []
+    private var controlFiredIndex = 0
     private var scheduleLoopPeriod: Double? = nil
     private var scheduleCountIn: Double = 0
     private var elapsedProvider: (() -> Double)? = nil
     private var isPlayingProvider: (() -> Bool)? = nil
-    private var schedulerTimer: Timer? = nil
+    private nonisolated(unsafe) var schedulerTimer: Timer? = nil
     private var firedIndex = 0
     private var lastLoopIteration = 0
     private var activeNotes: [String: ScheduledNote] = [:]
@@ -1362,6 +1435,9 @@ final class PluginHost: ObservableObject {
         let startSeconds = score.seconds(atQuarter: startQuarter,
                                          speed: speed)
         var notes: [ScheduledNote] = []
+        var controls: [ScheduledControl] = []
+        let measureStarts = score.measureStartQuarters()
+        var melodicChannel = 0
         for slot in assignments {
             guard let trackIndex = slot.trackIndex,
                   score.tracks.indices.contains(trackIndex),
@@ -1372,43 +1448,262 @@ final class PluginHost: ObservableObject {
             let track = score.tracks[trackIndex]
             let offset = track.isPercussion ? 0
                 : transpose
-                    + (track.tuning.count >= 4 ? capoSimulation : 0)
-            let channel: UInt8 = track.isPercussion
-                ? 9 : UInt8(trackIndex % 15 == 9
-                            ? 15 : trackIndex % 15)
-            var cursor = 0.0
-            for measure in track.measures {
-                let measureStart = cursor
-                cursor += measure.quarterNotes
-                if cursor <= startQuarter
-                    || measureStart >= endQuarter { continue }
-                for voice in measure.voices {
-                    var beatQuarter = measureStart
-                    for beat in voice {
-                        let beatEnd = beatQuarter + beat.quarterNotes
-                        defer { beatQuarter = beatEnd }
-                        guard beatQuarter >= startQuarter - 0.001,
-                              beatQuarter < endQuarter,
-                              !beat.isRest else { continue }
-                        for note in beat.notes
-                        where !note.techniques.contains(.tie)
-                            && !note.techniques.contains(.deadNote) {
-                            guard let base = track.pitch(for: note)
-                            else { continue }
-                            let pitch = base + offset
-                            guard (0...127).contains(pitch) else {
-                                continue
-                            }
+                    + (track.fretted ? capoSimulation : 0)
+            let channel: UInt8
+            if track.isPercussion {
+                channel = 9
+            } else {
+                channel = UInt8(melodicChannel == 9
+                                ? 15 : melodicChannel)
+                melodicChannel += 1
+                if melodicChannel == 9 { melodicChannel = 10 }
+                if melodicChannel > 15 { melodicChannel = 0 }
+            }
+            // Bend range +-12 semitones on this channel.
+            if !track.isPercussion,
+               let instrument = midiInstrument(slotID: slot.id) {
+                instrument.sendController(101, withValue: 0,
+                                          onChannel: channel)
+                instrument.sendController(100, withValue: 0,
+                                          onChannel: channel)
+                instrument.sendController(6, withValue: 12,
+                                          onChannel: channel)
+                instrument.sendController(38, withValue: 0,
+                                          onChannel: channel)
+                instrument.sendController(101, withValue: 127,
+                                          onChannel: channel)
+                instrument.sendController(100, withValue: 127,
+                                          onChannel: channel)
+            }
+            func seconds(_ quarter: Double) -> Double {
+                score.seconds(atQuarter: quarter, speed: speed)
+                    - startSeconds
+            }
+            let voiceCount = track.measures.map(\.voices.count)
+                .max() ?? 0
+            for voiceIndex in 0..<voiceCount {
+                var flatBeats: [(beat: Beat, start: Double)] = []
+                for (measureIndex, measure)
+                    in track.measures.enumerated()
+                where voiceIndex < measure.voices.count {
+                    var cursor = measureStarts[safe: measureIndex] ?? 0
+                    for beat in measure.voices[voiceIndex] {
+                        flatBeats.append((beat, cursor))
+                        cursor += beat.quarterNotes
+                    }
+                }
+                var hairpinGain: [UUID: Double] = [:]
+                var runStart = 0
+                let beatsOnly = flatBeats.map(\.beat)
+                while runStart < beatsOnly.count {
+                    guard let kind = beatsOnly[runStart].hairpin
+                    else {
+                        runStart += 1
+                        continue
+                    }
+                    var runEnd = runStart
+                    while runEnd + 1 < beatsOnly.count,
+                          beatsOnly[runEnd + 1].hairpin == kind {
+                        runEnd += 1
+                    }
+                    let span = max(1, runEnd - runStart)
+                    for index in runStart...runEnd {
+                        let phase = Double(index - runStart)
+                            / Double(span)
+                        hairpinGain[beatsOnly[index].id] =
+                            kind == .crescendo
+                            ? 0.6 + 0.52 * phase
+                            : 1.12 - 0.52 * phase
+                    }
+                    runStart = runEnd + 1
+                }
+                // Tie merging: pitch -> index in `notes` of the
+                // sounding origin, extended by each destination
+                // across barlines (the old schedule truncated
+                // every AU note at its first beat's end).
+                var tieOrigin: [Int: Int] = [:]
+                for (beatIndex, entry) in flatBeats.enumerated() {
+                    let beat = entry.beat
+                    let beatQuarter = entry.start
+                    let beatEnd = beatQuarter + beat.quarterNotes
+                    if beat.isRest || beat.notes.isEmpty { continue }
+                    if beatEnd <= startQuarter
+                        || beatQuarter >= endQuarter { continue }
+                    let ordered = beat.notes.sorted {
+                        $0.string > $1.string
+                    }
+                    for (noteIndex, note) in ordered.enumerated()
+                    where !note.techniques.contains(.deadNote) {
+                        guard let base = track.soundingPitch(for: note)
+                        else { continue }
+                        let pitch = base + offset
+                        guard (0...127).contains(pitch) else {
+                            continue
+                        }
+                        let end = seconds(min(beatEnd, endQuarter))
+                        if note.techniques.contains(.tie),
+                           let originIndex = tieOrigin[pitch],
+                           notes.indices.contains(originIndex) {
+                            notes[originIndex].end = max(
+                                notes[originIndex].end, end)
+                            continue
+                        }
+                        let strumIndex = beat.strumDirection == -1
+                            ? ordered.count - 1 - noteIndex
+                            : noteIndex
+                        let strum = ordered.count > 1 && track.fretted
+                            ? Double(strumIndex) * 0.011 : 0
+                        let start = max(0, seconds(beatQuarter))
+                            + strum
+                        let gain = hairpinGain[beat.id] ?? 1
+                        let velocity = UInt8(min(127, max(1, Int(
+                            (Double(note.velocity) * gain)
+                                .rounded()))))
+                        func appendNote(pitch: Int, start: Double,
+                                        end: Double,
+                                        velocity: UInt8) {
+                            guard (0...127).contains(pitch),
+                                  end > start else { return }
                             notes.append(ScheduledNote(
-                                start: score.seconds(
-                                    atQuarter: beatQuarter, speed: speed)
-                                    - startSeconds,
-                                end: score.seconds(
-                                    atQuarter: min(beatEnd, endQuarter),
-                                    speed: speed) - startSeconds,
+                                start: start, end: end,
                                 pitch: UInt8(pitch),
-                                velocity: UInt8(
-                                    max(1, min(127, note.velocity))),
+                                velocity: velocity,
+                                channel: channel, slotID: slot.id))
+                        }
+                        if let graceFret = note.graceFret,
+                           track.fretted,
+                           let open = track.tuning[safe:
+                               note.string - 1] {
+                            let graceSeconds = min(
+                                0.12, max(0.05,
+                                          (end - start) * 0.3))
+                            appendNote(
+                                pitch: open + track.capo + graceFret
+                                    + offset,
+                                start: start - graceSeconds,
+                                end: start,
+                                velocity: UInt8(min(127, max(1,
+                                    note.graceVelocity
+                                        ?? Int(velocity) - 12))))
+                        }
+                        if note.techniques.contains(.tremoloPicking),
+                           !track.isPercussion {
+                            let period = note.tremoloPeriodQuarters
+                                ?? 0.25
+                            let repeats = max(1, min(32, Int(
+                                (beat.quarterNotes
+                                    / max(0.03, period)).rounded())))
+                            let step = (end - start)
+                                / Double(repeats)
+                            for repeatIndex in 0..<repeats {
+                                appendNote(
+                                    pitch: pitch,
+                                    start: start
+                                        + Double(repeatIndex) * step,
+                                    end: start
+                                        + Double(repeatIndex + 1)
+                                            * step,
+                                    velocity: velocity)
+                            }
+                            continue
+                        }
+                        if note.techniques.contains(.trill),
+                           !track.isPercussion,
+                           let trillFret = note.trillFret {
+                            let period = note.trillPeriodQuarters
+                                ?? 0.125
+                            let segments = max(2, min(64, Int(
+                                (beat.quarterNotes
+                                    / max(0.03, period)).rounded())))
+                            let step = (end - start)
+                                / Double(segments)
+                            for segment in 0..<segments {
+                                appendNote(
+                                    pitch: segment % 2 == 0
+                                        ? pitch
+                                        : pitch
+                                            + (trillFret - note.fret),
+                                    start: start
+                                        + Double(segment) * step,
+                                    end: start
+                                        + Double(segment + 1) * step,
+                                    velocity: velocity)
+                            }
+                            continue
+                        }
+                        appendNote(pitch: pitch, start: start,
+                                   end: end, velocity: velocity)
+                        tieOrigin[pitch] = notes.count - 1
+                        if note.techniques.contains(.bend)
+                            || note.techniques.contains(.slide) {
+                            var slideDelta: Double?
+                            if let written = track.pitch(for: note) {
+                                for next in flatBeats[
+                                    (beatIndex + 1)...] {
+                                    if let target = next.beat.notes
+                                        .first(where: {
+                                            $0.string == note.string
+                                                && !$0.techniques
+                                                    .contains(
+                                                        .deadNote)
+                                        }),
+                                       let targetPitch = track.pitch(
+                                           for: target) {
+                                        slideDelta = Double(
+                                            targetPitch - written)
+                                        break
+                                    }
+                                    if !next.beat.notes.isEmpty {
+                                        break
+                                    }
+                                }
+                            }
+                            for progress in [0.0, 0.3, 0.6, 1.0] {
+                                var semitones = 0.0
+                                if note.techniques.contains(.bend) {
+                                    semitones += note.bendSemitones(
+                                        atProgress: progress)
+                                }
+                                if note.techniques.contains(.slide) {
+                                    semitones += note.slideSemitones(
+                                        atProgress: progress,
+                                        targetDelta: slideDelta)
+                                }
+                                controls.append(ScheduledControl(
+                                    time: start
+                                        + (end - start) * progress,
+                                    bendSemitones: semitones,
+                                    expression: nil,
+                                    channel: channel,
+                                    slotID: slot.id))
+                            }
+                            controls.append(ScheduledControl(
+                                time: end, bendSemitones: 0,
+                                expression: nil, channel: channel,
+                                slotID: slot.id))
+                        }
+                        if note.techniques.contains(.fadeIn) {
+                            for step in 0...4 {
+                                let phase = Double(step) / 4
+                                controls.append(ScheduledControl(
+                                    time: start
+                                        + (end - start) * phase,
+                                    bendSemitones: nil,
+                                    expression: UInt8(min(127, max(
+                                        0, Int(15 + 112
+                                            * pow(phase, 1.2))))),
+                                    channel: channel,
+                                    slotID: slot.id))
+                            }
+                            controls.append(ScheduledControl(
+                                time: end, bendSemitones: nil,
+                                expression: 127, channel: channel,
+                                slotID: slot.id))
+                        } else if let gainValue = hairpinGain[beat.id] {
+                            controls.append(ScheduledControl(
+                                time: start, bendSemitones: nil,
+                                expression: UInt8(min(127, max(0,
+                                    Int(gainValue / 1.12 * 127)))),
                                 channel: channel, slotID: slot.id))
                         }
                     }
@@ -1416,6 +1711,8 @@ final class PluginHost: ObservableObject {
             }
         }
         schedule = notes.sorted { $0.start < $1.start }
+        controlSchedule = controls.sorted { $0.time < $1.time }
+        controlFiredIndex = 0
         scheduleCountIn = countInSeconds
         scheduleLoopPeriod = loop
             ? max(0.01, score.seconds(atQuarter: endQuarter,
@@ -1445,6 +1742,7 @@ final class PluginHost: ObservableObject {
                 lastLoopIteration = iteration
                 allNotesOff()
                 firedIndex = 0
+                controlFiredIndex = 0
             }
             local = local.truncatingRemainder(dividingBy: period)
         }
@@ -1462,6 +1760,23 @@ final class PluginHost: ObservableObject {
                 startNote(note)
             }
         }
+        while controlFiredIndex < controlSchedule.count,
+              controlSchedule[controlFiredIndex].time <= local + 0.01 {
+            let control = controlSchedule[controlFiredIndex]
+            controlFiredIndex += 1
+            guard let instrument = midiInstrument(
+                slotID: control.slotID) else { continue }
+            if let semitones = control.bendSemitones {
+                let value = min(16383, max(0, Int(
+                    8192 + semitones / 12 * 8192)))
+                instrument.sendPitchBend(UInt16(value),
+                                         onChannel: control.channel)
+            }
+            if let expression = control.expression {
+                instrument.sendController(11, withValue: expression,
+                                          onChannel: control.channel)
+            }
+        }
         while firedIndex < schedule.count,
               schedule[firedIndex].start <= local + 0.01 {
             let note = schedule[firedIndex]
@@ -1469,6 +1784,14 @@ final class PluginHost: ObservableObject {
             if note.end > local {
                 startNote(note)
             }
+        }
+        // Non-looping schedule exhausted: stop the 20 ms timer
+        // instead of firing it for the rest of the session.
+        if scheduleLoopPeriod == nil,
+           firedIndex >= schedule.count,
+           controlFiredIndex >= controlSchedule.count,
+           activeNotes.isEmpty {
+            stopInstrumentSchedule()
         }
     }
 
@@ -1499,6 +1822,8 @@ final class PluginHost: ObservableObject {
         schedulerTimer = nil
         allNotesOff()
         schedule = []
+        controlSchedule = []
+        controlFiredIndex = 0
         elapsedProvider = nil
         isPlayingProvider = nil
         firedIndex = 0

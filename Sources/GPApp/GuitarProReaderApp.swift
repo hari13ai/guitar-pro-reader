@@ -251,6 +251,10 @@ struct GuitarProReaderApp: App {
                 }
                 #endif
                 .preferredColorScheme(.dark)
+                // Global orange tint: every system control
+                // (Slider/Toggle/segmented Picker/Menu/Progress)
+                // inherits this instead of the system blue accent.
+                .tint(Theme.accentOrange)
                 .onOpenURL { url in
                     let scoped = url.startAccessingSecurityScopedResource()
                     defer {
@@ -295,6 +299,46 @@ struct GuitarProReaderApp: App {
                 Button(store.language.t(.redo)) { store.redo() }
                     .keyboardShortcut("z", modifiers: [.command, .shift])
                     .disabled(!store.canRedo)
+            }
+            // Playback / score-edit commands were keyboard-only
+            // and undiscoverable. Shortcuts are shown in the
+            // titles instead of registered as menu key
+            // equivalents: Space / L / arrows / Cmd+C/V/X must
+            // stay with text fields while editing text (the
+            // key monitor already guards that), and a menu
+            // equivalent would steal them.
+            CommandMenu(store.language.t(.menuPlayback)) {
+                Button(store.language.t(.play) + "/"
+                       + store.language.t(.pause) + " (Space)") {
+                    store.togglePlay()
+                }
+                .disabled(!store.canPlayOrExport)
+                Button(store.language.t(.previousMeasure)
+                       + " (←)") { store.jumpMeasure(by: -1) }
+                Button(store.language.t(.nextMeasure)
+                       + " (→)") { store.jumpMeasure(by: 1) }
+                Button(store.language.t(.loop) + " (L)") {
+                    store.loopEnabled.toggle()
+                }
+                Button(store.language.t(.focusMode)
+                       + " (⇧⌘F)") { store.focusMode.toggle() }
+            }
+            CommandMenu(store.language.t(.menuEditScore)) {
+                Button(store.language.t(.copySelection)
+                       + " (⌘C)") { store.copySelection() }
+                Button(store.language.t(.cutSelection)
+                       + " (⌘X)") { store.cutSelection() }
+                Button(store.language.t(.pasteSelection)
+                       + " (⌘V)") { store.pasteSelection() }
+                Button(store.language.t(.duplicateMeasure)
+                       + " (⌘D)") {
+                    store.duplicateSelectedMeasure()
+                }
+                Button(store.language.t(.quantize) + " (Q)") {
+                    store.quantizeSelection(grid: .eighth)
+                }
+                Button(store.language.t(.deleteNote)
+                       + " (⌫)") { store.deleteSelectedNote() }
             }
         }
     }

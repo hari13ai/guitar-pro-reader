@@ -59,6 +59,16 @@ public struct GPInstrumentSet: Equatable, Identifiable, Sendable {
 }
 
 public enum GPBankLoader: Sendable {
+    /// Caps for untrusted bank files. A single Ogg wave is a few
+    /// hundred KB; 64 MiB is generous and keeps every downstream
+    /// Int32 conversion (stb_vorbis length) far from trapping.
+    public static let maxWaveBytes = 64 * 1024 * 1024
+    public static let maxSamplesXmlBytes = 32 * 1024 * 1024
+    public static let maxTocBytes = 32 * 1024 * 1024
+    public static let maxEntryCount = 200_000
+    public static let maxSampleCount = 100_000
+    public static let maxSetJsonBytes = 1024 * 1024
+
     /// Parses the AMARCHIVE header + TOC + Samples.xml of one bank file.
     public static func loadBank(url: URL) throws -> GPBank {
         let handle = try FileHandle(forReadingFrom: url)
@@ -87,9 +97,16 @@ public enum GPBankLoader: Sendable {
         let count = Int(u32(header, 13))
         let tocBytes = Int(u32(header, 17))
         let headerSize = Int(u32(header, 21))
-        guard count > 0, count < 1_000_000, tocBytes > 0,
+        guard count > 0, count <= maxEntryCount, tocBytes > 0,
+              tocBytes <= maxTocBytes,
               headerSize >= 25, headerSize < 1_000_000 else {
             throw ScoreError.corrupted("gpbank-header")
+        }
+        // Every TOC entry must point inside the actual file.
+        let fileSize = (try? handle.seekToEnd()) ?? 0
+        guard fileSize > 0,
+              UInt64(headerSize) + UInt64(tocBytes) <= fileSize else {
+            throw ScoreError.corrupted("gpbank-truncated")
         }
         let toc = try read(at: UInt64(headerSize), count: tocBytes)
         var entries: [String: GPBankEntry] = [:]
@@ -104,22 +121,38 @@ public enum GPBankLoader: Sendable {
             cursor += 12
             var end = cursor
             while end < toc.count, toc[end] != 0 { end += 1 }
-            let name = String(bytes: toc[cursor..<end], encoding: .utf8) ?? ""
+            guard end - cursor <= 4096 else {
+                throw ScoreError.corrupted("gpbank-entry-name")
+            }
+            let name = String(bytes: toc[cursor..<end],
+                              encoding: .utf8) ?? ""
             cursor = end + 1
-            if !name.isEmpty {
+            guard offset <= fileSize,
+                  UInt64(size) <= fileSize - offset else {
+                throw ScoreError.corrupted(
+                    "gpbank-entry-range \(name)")
+            }
+            if !name.isEmpty, entries[name] == nil {
                 entries[name] = GPBankEntry(offset: offset, size: size)
             }
         }
         guard let xmlEntry = entries["Samples.xml"] else {
             throw ScoreError.corrupted("gpbank-no-samples-xml")
         }
-        let xmlData = try read(at: xmlEntry.offset, count: Int(xmlEntry.size))
+        guard xmlEntry.size <= UInt32(maxSamplesXmlBytes) else {
+            throw ScoreError.corrupted("gpbank-samples-xml-too-large")
+        }
+        let xmlData = try read(at: xmlEntry.offset,
+                               count: Int(xmlEntry.size))
         return try parseSamplesXml(xmlData, entries: entries, fileURL: url)
     }
 
     static func parseSamplesXml(_ data: Data,
                                 entries: [String: GPBankEntry],
                                 fileURL: URL) throws -> GPBank {
+        guard data.count <= maxSamplesXmlBytes else {
+            throw ScoreError.corrupted("gpbank-samples-xml-too-large")
+        }
         let root = try XMLTree.parse(data)
         var samples: [GPBankSample] = []
         func walk(_ node: XMLNode, classes: [String]) {
@@ -129,19 +162,30 @@ public enum GPBankLoader: Sendable {
                     walk(child, classes: classes
                         + [child.attributes["class"] ?? ""])
                 case "Samples":
-                    for sampleNode in child.children where sampleNode.name == "Sample" {
+                    for sampleNode in child.children
+                    where sampleNode.name == "Sample" {
+                        guard samples.count < maxSampleCount else {
+                            return
+                        }
                         let waves = sampleNode.children
                             .filter { $0.name == "Wave" }
+                            .prefix(64)
                             .map { wave in
                                 GPBankWave(
                                     pickup: wave.attributes["pickup"] ?? "",
                                     file: wave.attributes["file"] ?? "",
-                                    gainDb: Double(wave.attributes["gain"] ?? "") ?? 0,
-                                    repitch: Double(wave.attributes["repitch"] ?? "") ?? 0)
+                                    gainDb: min(48, max(-96,
+                                        ScoreLimits.finite(
+                                            Double(wave.attributes["gain"] ?? "") ?? 0))),
+                                    repitch: min(24, max(-24,
+                                        ScoreLimits.finite(
+                                            Double(wave.attributes["repitch"] ?? "") ?? 0))))
                             }
                         samples.append(GPBankSample(
-                            midi: Int(sampleNode.attributes["midi"] ?? "") ?? 0,
-                            string: Int(sampleNode.attributes["string"] ?? "") ?? 0,
+                            midi: min(127, max(0,
+                                Int(sampleNode.attributes["midi"] ?? "") ?? 0)),
+                            string: min(ScoreLimits.maxStrings, max(0,
+                                Int(sampleNode.attributes["string"] ?? "") ?? 0)),
                             dynamic: sampleNode.attributes["dynamic"] ?? "",
                             option: sampleNode.attributes["option"] ?? "",
                             classes: classes.filter { !$0.isEmpty },
@@ -160,21 +204,35 @@ public enum GPBankLoader: Sendable {
             type: root.attributes["type"] ?? "",
             tuning: (root.attributes["tuning"] ?? "")
                 .split(whereSeparator: { $0 == " " || $0 == "\n" })
-                .compactMap { Int($0) },
+                .prefix(ScoreLimits.maxStrings)
+                .compactMap { Int($0) }
+                .map { min(127, max(0, $0)) },
             samples: samples,
             entries: entries,
             fileURL: fileURL)
     }
 
     /// Reads one wave file's raw bytes (Ogg Vorbis) from the bank.
-    public static func waveData(bank: GPBank, fileName: String) -> Data? {
-        guard let entry = bank.entries[fileName] else { return nil }
+    public static func waveData(bank: GPBank,
+                                fileName: String) -> Data? {
+        guard let entry = bank.entries[fileName],
+              entry.size > 0,
+              entry.size <= UInt32(maxWaveBytes) else { return nil }
         guard let handle = try? FileHandle(forReadingFrom: bank.fileURL)
         else { return nil }
         defer { try? handle.close() }
         do {
+            // Re-validate against the file as it exists now (it
+            // may have been replaced since the TOC was parsed).
+            let fileSize = try handle.seekToEnd()
+            guard entry.offset <= fileSize,
+                  UInt64(entry.size) <= fileSize - entry.offset
+            else { return nil }
             try handle.seek(toOffset: entry.offset)
-            return try handle.read(upToCount: Int(entry.size))
+            guard let data = try handle.read(
+                upToCount: Int(entry.size)),
+                  data.count == Int(entry.size) else { return nil }
+            return data
         } catch {
             return nil
         }
@@ -182,7 +240,11 @@ public enum GPBankLoader: Sendable {
 
     /// Parses one instrument-set JSON file.
     public static func loadSet(url: URL) -> GPInstrumentSet? {
-        guard let data = try? Data(contentsOf: url),
+        let fileSize = (try? url.resourceValues(
+            forKeys: [.fileSizeKey]))?.fileSize ?? Int.max
+        guard fileSize <= maxSetJsonBytes,
+              let data = try? Data(contentsOf: url),
+              data.count <= maxSetJsonBytes,
               let object = try? JSONSerialization.jsonObject(with: data),
               let dict = object as? [String: Any],
               let id = dict["id"] as? String else { return nil }

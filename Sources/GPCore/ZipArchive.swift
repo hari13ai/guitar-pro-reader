@@ -13,78 +13,187 @@ public enum ZipArchive: Sendable {
         public let data: Data
     }
 
+    /// Hard caps for untrusted archives (score files are untrusted
+    /// input): a ZIP bomb must fail fast instead of freezing/OOMing
+    /// the app. 256 MiB matches the GPX container cap.
+    public static let maxTotalUncompressedBytes = 256 * 1024 * 1024
+    public static let maxEntryCount = 4096
+
+    /// Reads a `.gp` ZIP archive. Only `score.gpif` is decompressed
+    /// (the one entry the score parser consumes); other entries
+    /// (audio attachments, thumbnails, ...) are header-validated
+    /// but never inflated, so a huge or hostile sibling entry
+    /// cannot exhaust memory. Archives without a score.gpif have
+    /// every entry decompressed under the same total cap (generic
+    /// round-trip use). Decompressed entries are CRC32-verified
+    /// and their actual size must match the central directory.
     public static func entries(in data: Data) throws -> [Entry] {
         let bytes = [UInt8](data)
-        guard bytes.count >= 22 else { throw ScoreError.corrupted("zip-too-short") }
+        guard bytes.count >= 22 else {
+            throw ScoreError.corrupted("zip-too-short")
+        }
 
-        // Find End Of Central Directory record (scan backwards, allowing comment).
+        // Find End Of Central Directory record (scan backwards,
+        // allowing a comment whose length must match exactly).
         var eocd = -1
         let scanStart = max(0, bytes.count - 22 - 65536)
         var i = bytes.count - 22
         while i >= scanStart {
-            if bytes[i] == 0x50, bytes[i + 1] == 0x4B, bytes[i + 2] == 0x05, bytes[i + 3] == 0x06 {
+            if bytes[i] == 0x50, bytes[i + 1] == 0x4B,
+               bytes[i + 2] == 0x05, bytes[i + 3] == 0x06,
+               i + 22 + (Int(bytes[i + 20])
+                   | (Int(bytes[i + 21]) << 8)) == bytes.count {
                 eocd = i
                 break
             }
             i -= 1
         }
-        guard eocd >= 0 else { throw ScoreError.corrupted("zip-no-directory") }
+        guard eocd >= 0 else {
+            throw ScoreError.corrupted("zip-no-directory")
+        }
 
         func u16(_ offset: Int) -> Int {
             Int(bytes[offset]) | (Int(bytes[offset + 1]) << 8)
         }
         func u32(_ offset: Int) -> Int {
             Int(bytes[offset]) | (Int(bytes[offset + 1]) << 8)
-                | (Int(bytes[offset + 2]) << 16) | (Int(bytes[offset + 3]) << 24)
+                | (Int(bytes[offset + 2]) << 16)
+                | (Int(bytes[offset + 3]) << 24)
         }
 
+        // Multi-disk archives are not valid .gp files.
+        guard u16(eocd + 4) == 0, u16(eocd + 6) == 0 else {
+            throw ScoreError.unsupported("zip-multidisk")
+        }
         let count = u16(eocd + 10)
+        guard count <= maxEntryCount else {
+            throw ScoreError.corrupted("zip-too-many-entries \(count)")
+        }
+        let centralSize = u32(eocd + 12)
         var cursor = u32(eocd + 16)
-        var result: [Entry] = []
+        guard cursor <= eocd, centralSize <= eocd - cursor else {
+            throw ScoreError.corrupted("zip-directory-range")
+        }
 
+        // First pass: parse central-directory headers only, so we
+        // know whether a score.gpif exists before inflating any.
+        struct Header {
+            var name: String
+            var method: Int
+            var crc: UInt32
+            var compressedSize: Int
+            var uncompressedSize: Int
+            var localOffset: Int
+        }
+        var headers: [Header] = []
+        headers.reserveCapacity(count)
         for _ in 0..<count {
-            guard cursor + 46 <= bytes.count,
+            guard cursor + 46 <= eocd,
                   bytes[cursor] == 0x50, bytes[cursor + 1] == 0x4B,
-                  bytes[cursor + 2] == 0x01, bytes[cursor + 3] == 0x02 else {
+                  bytes[cursor + 2] == 0x01,
+                  bytes[cursor + 3] == 0x02 else {
                 throw ScoreError.corrupted("zip-entry")
             }
-            let method = u16(cursor + 10)
-            let compressedSize = u32(cursor + 20)
             let nameLength = u16(cursor + 28)
             let extraLength = u16(cursor + 30)
             let commentLength = u16(cursor + 32)
-            let localOffset = u32(cursor + 42)
             let nameStart = cursor + 46
-            guard nameStart + nameLength <= bytes.count else {
+            guard nameLength <= 4096,
+                  nameStart + nameLength + extraLength
+                      + commentLength <= eocd else {
                 throw ScoreError.corrupted("zip-name")
             }
-            let name = String(bytes: bytes[nameStart..<(nameStart + nameLength)],
-                              encoding: .utf8) ?? ""
-            cursor = nameStart + nameLength + extraLength + commentLength
+            let name = String(
+                bytes: bytes[nameStart..<(nameStart + nameLength)],
+                encoding: .utf8) ?? ""
+            // 0xFFFFFFFF sizes/offsets mean ZIP64, which .gp files
+            // never use; refuse rather than misread them.
+            let compressedSize = u32(cursor + 20)
+            let uncompressedSize = u32(cursor + 24)
+            let localOffset = u32(cursor + 42)
+            guard compressedSize != 0xFFFF_FFFF,
+                  uncompressedSize != 0xFFFF_FFFF,
+                  localOffset != 0xFFFF_FFFF else {
+                throw ScoreError.unsupported("zip64 \(name)")
+            }
+            headers.append(Header(
+                name: name, method: u16(cursor + 10),
+                crc: UInt32(u32(cursor + 16)),
+                compressedSize: compressedSize,
+                uncompressedSize: uncompressedSize,
+                localOffset: localOffset))
+            cursor = nameStart + nameLength + extraLength
+                + commentLength
+        }
 
-            // Local header: fixed 30 bytes + name + extra, then the payload.
+        let hasScore = headers.contains {
+            $0.name == "Content/score.gpif"
+                || $0.name.hasSuffix("score.gpif")
+        }
+        var result: [Entry] = []
+        var totalUncompressed = 0
+        for header in headers {
+            let isScore = header.name == "Content/score.gpif"
+                || header.name.hasSuffix("score.gpif")
+            if hasScore, !isScore { continue }
+            // Declared size is checked before inflating; the
+            // inflater enforces the same cap while decoding, so a
+            // lying header cannot bypass it either.
+            guard header.uncompressedSize
+                    <= maxTotalUncompressedBytes - totalUncompressed
+            else {
+                throw ScoreError.corrupted(
+                    "zip-too-large \(header.name)")
+            }
+            let localOffset = header.localOffset
             guard localOffset + 30 <= bytes.count,
-                  bytes[localOffset] == 0x50, bytes[localOffset + 1] == 0x4B,
-                  bytes[localOffset + 2] == 0x03, bytes[localOffset + 3] == 0x04 else {
-                throw ScoreError.corrupted("zip-local \(name)")
+                  bytes[localOffset] == 0x50,
+                  bytes[localOffset + 1] == 0x4B,
+                  bytes[localOffset + 2] == 0x03,
+                  bytes[localOffset + 3] == 0x04 else {
+                throw ScoreError.corrupted(
+                    "zip-local \(header.name)")
             }
             let localNameLength = u16(localOffset + 26)
             let localExtraLength = u16(localOffset + 28)
-            let payloadStart = localOffset + 30 + localNameLength + localExtraLength
-            guard payloadStart + compressedSize <= bytes.count else {
-                throw ScoreError.corrupted("zip-data \(name)")
+            let payloadStart = localOffset + 30 + localNameLength
+                + localExtraLength
+            guard payloadStart <= bytes.count,
+                  header.compressedSize
+                      <= bytes.count - payloadStart else {
+                throw ScoreError.corrupted(
+                    "zip-data \(header.name)")
             }
-            let payload = Array(bytes[payloadStart..<(payloadStart + compressedSize)])
+            let payload = Array(bytes[payloadStart
+                ..<(payloadStart + header.compressedSize)])
+            let remainingCap = maxTotalUncompressedBytes
+                - totalUncompressed
             let content: [UInt8]
-            switch method {
+            switch header.method {
             case 0:
+                guard payload.count <= remainingCap else {
+                    throw ScoreError.corrupted(
+                        "zip-too-large \(header.name)")
+                }
                 content = payload
             case 8:
-                content = try Inflate.decompress(payload)
+                content = try Inflate.decompress(
+                    payload, maxOutputBytes: remainingCap)
             default:
-                throw ScoreError.unsupported("zip-method \(method) \(name)")
+                throw ScoreError.unsupported(
+                    "zip-method \(header.method) \(header.name)")
             }
-            result.append(Entry(name: name, data: Data(content)))
+            guard content.count == header.uncompressedSize else {
+                throw ScoreError.corrupted(
+                    "zip-size-mismatch \(header.name)")
+            }
+            guard CRC32.checksum(content) == header.crc else {
+                throw ScoreError.corrupted(
+                    "zip-crc \(header.name)")
+            }
+            totalUncompressed += content.count
+            result.append(Entry(name: header.name,
+                                data: Data(content)))
         }
         return result
     }
@@ -134,11 +243,11 @@ public enum ZipArchive: Sendable {
             appendU16(20, to: &central)
             appendU16(20, to: &central)
             appendU16(0x0800, to: &central)
-            appendU16(0, to: &central)
+            appendU16(method, to: &central)
             appendU16(0, to: &central)
             appendU16(0x21, to: &central)
             appendU32(Int(crc), to: &central)
-            appendU32(entry.data.count, to: &central)
+            appendU32(payload.count, to: &central)
             appendU32(entry.data.count, to: &central)
             appendU16(nameBytes.count, to: &central)
             appendU16(0, to: &central)       // extra
@@ -219,7 +328,20 @@ enum Inflate {
         /// Symbols sorted by (length, symbol).
         let symbols: [Int]
 
-        init(lengths: [Int]) {
+        init(lengths: [Int]) throws {
+            // Reject oversubscribed code-length sets: without this
+            // the symbol table build below writes out of bounds on
+            // a crafted stream.
+            var kraft = 0
+            for length in lengths where length > 0 {
+                guard length <= 15 else {
+                    throw ScoreError.corrupted("deflate-codelen")
+                }
+                kraft += 1 << (15 - length)
+            }
+            guard kraft <= (1 << 15) else {
+                throw ScoreError.corrupted("deflate-oversubscribed")
+            }
             var counts = [Int](repeating: 0, count: 16)
             for length in lengths where length > 0 {
                 counts[length] += 1
@@ -246,7 +368,11 @@ enum Inflate {
                 code |= try reader.bits(1)
                 let count = counts[length]
                 if code - first < count {
-                    return symbols[index + (code - first)]
+                    let symbolIndex = index + (code - first)
+                    guard symbols.indices.contains(symbolIndex) else {
+                        throw ScoreError.corrupted("deflate-huffman")
+                    }
+                    return symbols[symbolIndex]
                 }
                 index += count
                 first = (first + count) << 1
@@ -266,10 +392,19 @@ enum Inflate {
     private static let distanceExtra = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6,
                                         7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13]
 
-    static func decompress(_ bytes: [UInt8]) throws -> [UInt8] {
+    /// Decompresses with a hard output cap: exceeding
+    /// `maxOutputBytes` throws instead of allocating (ZIP bomb).
+    static func decompress(_ bytes: [UInt8],
+                           maxOutputBytes: Int) throws -> [UInt8] {
         var reader = BitReader(bytes: bytes)
         var output: [UInt8] = []
-        output.reserveCapacity(bytes.count * 3)
+        output.reserveCapacity(min(maxOutputBytes,
+                                   max(1024, bytes.count * 3)))
+        func checkCap(_ additional: Int) throws {
+            guard additional <= maxOutputBytes - output.count else {
+                throw ScoreError.corrupted("deflate-too-large")
+            }
+        }
 
         var isFinal = false
         while !isFinal {
@@ -279,7 +414,11 @@ enum Inflate {
             case 0:
                 reader.alignToByte()
                 let length = try reader.bits(16)
-                _ = try reader.bits(16) // one's complement of length
+                let complement = try reader.bits(16)
+                guard complement == (length ^ 0xFFFF) else {
+                    throw ScoreError.corrupted("deflate-stored-nlen")
+                }
+                try checkCap(length)
                 for _ in 0..<length {
                     output.append(UInt8(try reader.bits(8)))
                 }
@@ -290,8 +429,8 @@ enum Inflate {
                     var literalLengths = [Int](repeating: 8, count: 288)
                     for i in 144...255 { literalLengths[i] = 9 }
                     for i in 256...279 { literalLengths[i] = 7 }
-                    literal = Huffman(lengths: literalLengths)
-                    distance = Huffman(lengths: [Int](repeating: 5, count: 30))
+                    literal = try Huffman(lengths: literalLengths)
+                    distance = try Huffman(lengths: [Int](repeating: 5, count: 30))
                 } else {
                     let literalCount = try reader.bits(5) + 257
                     let distanceCount = try reader.bits(5) + 1
@@ -301,7 +440,7 @@ enum Inflate {
                     for i in 0..<codeLengthCount {
                         codeLengths[order[i]] = try reader.bits(3)
                     }
-                    let codeHuffman = Huffman(lengths: codeLengths)
+                    let codeHuffman = try Huffman(lengths: codeLengths)
                     var lengths: [Int] = []
                     lengths.reserveCapacity(literalCount + distanceCount)
                     while lengths.count < literalCount + distanceCount {
@@ -314,12 +453,30 @@ enum Inflate {
                                 throw ScoreError.corrupted("deflate-repeat")
                             }
                             let repeatCount = try reader.bits(2) + 3
+                            guard lengths.count + repeatCount
+                                    <= literalCount + distanceCount
+                            else {
+                                throw ScoreError.corrupted(
+                                    "deflate-codelen-count")
+                            }
                             lengths.append(contentsOf: repeatElement(previous, count: repeatCount))
                         case 17:
                             let repeatCount = try reader.bits(3) + 3
+                            guard lengths.count + repeatCount
+                                    <= literalCount + distanceCount
+                            else {
+                                throw ScoreError.corrupted(
+                                    "deflate-codelen-count")
+                            }
                             lengths.append(contentsOf: repeatElement(0, count: repeatCount))
                         case 18:
                             let repeatCount = try reader.bits(7) + 11
+                            guard lengths.count + repeatCount
+                                    <= literalCount + distanceCount
+                            else {
+                                throw ScoreError.corrupted(
+                                    "deflate-codelen-count")
+                            }
                             lengths.append(contentsOf: repeatElement(0, count: repeatCount))
                         default:
                             throw ScoreError.corrupted("deflate-codelen")
@@ -328,13 +485,14 @@ enum Inflate {
                     guard lengths.count == literalCount + distanceCount else {
                         throw ScoreError.corrupted("deflate-codelen-count")
                     }
-                    literal = Huffman(lengths: Array(lengths[..<literalCount]))
-                    distance = Huffman(lengths: Array(lengths[literalCount...]))
+                    literal = try Huffman(lengths: Array(lengths[..<literalCount]))
+                    distance = try Huffman(lengths: Array(lengths[literalCount...]))
                 }
 
                 while true {
                     let symbol = try literal.decode(reader: &reader)
                     if symbol < 256 {
+                        try checkCap(1)
                         output.append(UInt8(symbol))
                     } else if symbol == 256 {
                         break
@@ -358,6 +516,7 @@ enum Inflate {
                         guard dist <= output.count else {
                             throw ScoreError.corrupted("deflate-backref")
                         }
+                        try checkCap(length)
                         var source = output.count - dist
                         for _ in 0..<length {
                             output.append(output[source])

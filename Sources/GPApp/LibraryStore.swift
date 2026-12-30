@@ -70,6 +70,10 @@ enum LibrarySortOrder: String, CaseIterable, Sendable {
 /// and whole folders (recursive).
 @MainActor
 final class LibraryStore: ObservableObject {
+    /// Last persistence failure (index/state/folder write, corrupt
+    /// index, missing score file). DocumentStore surfaces it;
+    /// writes never silently report success anymore.
+    @Published private(set) var persistenceError: String? = nil
     @Published private(set) var entries: [LibraryEntry] = []
     @Published private(set) var folders: [LibraryFolder] = []
     @Published var sortOrder: LibrarySortOrder = .title {
@@ -143,10 +147,61 @@ final class LibraryStore: ObservableObject {
         }
     }
 
-    private func ensureDirectories() {
+    @discardableResult
+    private func ensureDirectories() -> Bool {
         for url in [rootURL, scoresURL, backingURL] {
-            try? FileManager.default.createDirectory(
-                at: url, withIntermediateDirectories: true)
+            do {
+                try FileManager.default.createDirectory(
+                    at: url, withIntermediateDirectories: true)
+            } catch {
+                persistenceError = "library-directory: "
+                    + error.localizedDescription
+                return false
+            }
+        }
+        return true
+    }
+
+    private func reportPersistence(_ message: String) {
+        if persistenceError != message {
+            persistenceError = message
+        }
+    }
+
+    /// Loads a JSON file; a present-but-undecodable file is moved
+    /// aside (never silently overwritten by the next save) and
+    /// reported, instead of looking like an empty library.
+    private func loadJSON<T: Decodable>(_ type: T.Type,
+                                        from url: URL,
+                                        label: String) -> T? {
+        guard FileManager.default.fileExists(atPath: url.path)
+        else { return nil }
+        do {
+            let data = try Data(contentsOf: url)
+            return try JSONDecoder().decode(type, from: data)
+        } catch {
+            let backup = url.appendingPathExtension(
+                "corrupt-\(Int(Date().timeIntervalSince1970))")
+            try? FileManager.default.moveItem(at: url, to: backup)
+            reportPersistence(
+                "library-\(label)-corrupt: "
+                    + error.localizedDescription)
+            return nil
+        }
+    }
+
+    @discardableResult
+    private func saveJSON<T: Encodable>(_ value: T, to url: URL,
+                                        label: String) -> Bool {
+        guard ensureDirectories() else { return false }
+        do {
+            let data = try JSONEncoder().encode(value)
+            try data.write(to: url, options: .atomic)
+            return true
+        } catch {
+            reportPersistence("library-\(label)-save: "
+                + error.localizedDescription)
+            return false
         }
     }
 
@@ -160,31 +215,39 @@ final class LibraryStore: ObservableObject {
     // MARK: Index / state persistence
 
     private func loadIndex() {
-        guard let data = try? Data(contentsOf: indexURL),
-              let decoded = try? JSONDecoder().decode(
-                [LibraryEntry].self, from: data) else { return }
-        entries = decoded
+        guard let decoded = loadJSON([LibraryEntry].self,
+                                     from: indexURL,
+                                     label: "index") else { return }
+        // Index entries whose score file is gone are dropped and
+        // reported, not left as tappable dead entries.
+        let present = decoded.filter {
+            FileManager.default.fileExists(
+                atPath: storedURL(for: $0).path)
+        }
+        entries = present
+        if present.count != decoded.count {
+            reportPersistence(
+                "library-missing-files: "
+                    + "\(decoded.count - present.count)")
+            saveIndex()
+        }
     }
 
-    private func saveIndex() {
-        ensureDirectories()
-        if let data = try? JSONEncoder().encode(entries) {
-            try? data.write(to: indexURL, options: .atomic)
-        }
+    @discardableResult
+    private func saveIndex() -> Bool {
+        saveJSON(entries, to: indexURL, label: "index")
     }
 
     private func loadStates() {
-        guard let data = try? Data(contentsOf: statesURL),
-              let decoded = try? JSONDecoder().decode(
-                [String: SongState].self, from: data) else { return }
+        guard let decoded = loadJSON([String: SongState].self,
+                                     from: statesURL,
+                                     label: "states") else { return }
         states = decoded
     }
 
-    private func saveStates() {
-        ensureDirectories()
-        if let data = try? JSONEncoder().encode(states) {
-            try? data.write(to: statesURL, options: .atomic)
-        }
+    @discardableResult
+    private func saveStates() -> Bool {
+        saveJSON(states, to: statesURL, label: "states")
     }
 
     func state(forHash hash: String) -> SongState? {
@@ -205,6 +268,11 @@ final class LibraryStore: ObservableObject {
     @discardableResult
     func register(data: Data, filename: String,
                   score: Score? = nil) -> String? {
+        guard data.count
+                <= ZipArchive.maxTotalUncompressedBytes else {
+            reportPersistence("library-file-too-large: \(filename)")
+            return nil
+        }
         let parsed: Score
         if let score {
             parsed = score
@@ -215,15 +283,23 @@ final class LibraryStore: ObservableObject {
             return nil
         }
         let hash = Self.contentHash(of: data)
-        ensureDirectories()
+        guard ensureDirectories() else { return nil }
         let ext = (filename as NSString).pathExtension.lowercased()
         let storedName = hash + (ext.isEmpty ? ".gp" : "." + ext)
         let destination = scoresURL.appendingPathComponent(storedName)
         if !FileManager.default.fileExists(atPath: destination.path) {
-            try? data.write(to: destination, options: .atomic)
+            do {
+                try data.write(to: destination, options: .atomic)
+            } catch {
+                // No file, no index entry, no success report.
+                reportPersistence("library-score-save: "
+                    + error.localizedDescription)
+                return nil
+            }
         }
         let title = parsed.title.isEmpty
             ? (filename as NSString).deletingPathExtension : parsed.title
+        let previousEntries = entries
         if let index = entries.firstIndex(where: { $0.id == hash }) {
             entries[index].title = title
             entries[index].artist = parsed.artist
@@ -241,7 +317,10 @@ final class LibraryStore: ObservableObject {
                 trackCount: parsed.tracks.count,
                 importedAt: Date(), lastOpenedAt: nil, favorite: false))
         }
-        saveIndex()
+        guard saveIndex() else {
+            entries = previousEntries
+            return nil
+        }
         return hash
     }
 
@@ -291,8 +370,11 @@ final class LibraryStore: ObservableObject {
         var imported = 0
         var skipped = 0
         func handle(_ url: URL) {
+            let fileSize = (try? url.resourceValues(
+                forKeys: [.fileSizeKey]))?.fileSize ?? Int.max
             guard scoreExtensions.contains(
                 url.pathExtension.lowercased()),
+                  fileSize <= ZipArchive.maxTotalUncompressedBytes,
                   let data = try? Data(contentsOf: url),
                   let parsed = try? ScoreIO.parse(
                     data: data, filename: url.lastPathComponent)
@@ -305,7 +387,14 @@ final class LibraryStore: ObservableObject {
             let destination = scoresDirectoryURL.appendingPathComponent(
                 hash + "." + ext)
             if !FileManager.default.fileExists(atPath: destination.path) {
-                try? data.write(to: destination, options: .atomic)
+                do {
+                    try data.write(to: destination, options: .atomic)
+                } catch {
+                    // Copy failed: not imported, no index entry
+                    // pointing at a missing file.
+                    skipped += 1
+                    return
+                }
             }
             let title = parsed.title.isEmpty
                 ? url.deletingPathExtension().lastPathComponent
@@ -347,8 +436,15 @@ final class LibraryStore: ObservableObject {
 
     /// Merges detached-import entries, preserving favorite/recent
     /// flags of songs already in the library.
-    func mergeImported(_ imported: [LibraryEntry]) {
+    @discardableResult
+    func mergeImported(_ imported: [LibraryEntry]) -> Int {
+        var dropped = 0
         for entry in imported {
+            guard FileManager.default.fileExists(
+                atPath: storedURL(for: entry).path) else {
+                dropped += 1
+                continue
+            }
             if let index = entries.firstIndex(where: { $0.id == entry.id }) {
                 let favorite = entries[index].favorite
                 let lastOpened = entries[index].lastOpenedAt
@@ -361,7 +457,11 @@ final class LibraryStore: ObservableObject {
                 entries.append(entry)
             }
         }
+        if dropped > 0 {
+            reportPersistence("library-missing-files: \(dropped)")
+        }
         saveIndex()
+        return dropped
     }
 
     private func importFile(_ url: URL) -> Bool {
@@ -403,7 +503,13 @@ final class LibraryStore: ObservableObject {
 
     func remove(hash: String) {
         if let entry = entry(forHash: hash) {
-            try? FileManager.default.removeItem(at: storedURL(for: entry))
+            do {
+                try FileManager.default.removeItem(
+                    at: storedURL(for: entry))
+            } catch {
+                reportPersistence("library-remove: "
+                    + error.localizedDescription)
+            }
         }
         entries.removeAll { $0.id == hash }
         states[hash] = nil
@@ -414,17 +520,15 @@ final class LibraryStore: ObservableObject {
     // MARK: Folders
 
     private func loadFolders() {
-        guard let data = try? Data(contentsOf: foldersURL),
-              let decoded = try? JSONDecoder().decode(
-                [LibraryFolder].self, from: data) else { return }
+        guard let decoded = loadJSON([LibraryFolder].self,
+                                     from: foldersURL,
+                                     label: "folders") else { return }
         folders = decoded
     }
 
-    private func saveFolders() {
-        ensureDirectories()
-        if let data = try? JSONEncoder().encode(folders) {
-            try? data.write(to: foldersURL, options: .atomic)
-        }
+    @discardableResult
+    private func saveFolders() -> Bool {
+        saveJSON(folders, to: foldersURL, label: "folders")
     }
 
     @discardableResult
@@ -557,6 +661,8 @@ final class LibraryStore: ObservableObject {
             try data.write(to: destination, options: .atomic)
             return destination
         } catch {
+            reportPersistence("library-backing-save: "
+                + error.localizedDescription)
             return nil
         }
     }

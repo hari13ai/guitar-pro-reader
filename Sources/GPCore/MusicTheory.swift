@@ -18,6 +18,62 @@ public enum PitchName: Sendable {
             + "\(pitch / 12 - 1)"
     }
 
+    /// Key-signature-aware spelling: diatonic pitches take
+    /// their scale letter (Eb in Bb major, E# in F# major, Cb
+    /// in Gb major); chromatic pitches spell with sharps in
+    /// sharp keys, flats in flat keys.
+    public static func spelling(pitch: Int, keySignature: Int)
+        -> (step: String, alter: Int, octave: Int) {
+        let letters = ["C", "D", "E", "F", "G", "A", "B"]
+        let naturalPc = ["C": 0, "D": 2, "E": 4, "F": 5, "G": 7,
+                         "A": 9, "B": 11]
+        let key = max(-7, min(7, keySignature))
+        let tonicLetters = ["C", "G", "D", "A", "E", "B", "F"]
+        let tonicLetter = tonicLetters[((key % 7) + 7) % 7]
+        let tonicPc = ((key * 7) % 12 + 12) % 12
+        let startIndex = letters.firstIndex(of: tonicLetter) ?? 0
+        var diatonic: [Int: (String, Int)] = [:]
+        for (offset, step) in [0, 2, 4, 5, 7, 9, 11].enumerated() {
+            let letter = letters[(startIndex + offset) % 7]
+            let pc = (tonicPc + step) % 12
+            var alter = pc - (naturalPc[letter] ?? 0)
+            if alter > 6 { alter -= 12 }
+            if alter < -6 { alter += 12 }
+            diatonic[pc] = (letter, alter)
+        }
+        let pitchClass = ((pitch % 12) + 12) % 12
+        let step: String
+        let alter: Int
+        if let found = diatonic[pitchClass] {
+            step = found.0
+            alter = found.1
+        } else if key < 0 {
+            let steps = ["C", "D", "D", "E", "E", "F", "G", "G",
+                         "A", "A", "B", "B"]
+            let alters = [0, -1, 0, -1, 0, 0, -1, 0, -1, 0, -1, 0]
+            step = steps[pitchClass]
+            alter = alters[pitchClass]
+        } else {
+            let steps = ["C", "C", "D", "D", "E", "F", "F", "G",
+                         "G", "A", "A", "B"]
+            let alters = [0, 1, 0, 1, 0, 0, 1, 0, 1, 0, 1, 0]
+            step = steps[pitchClass]
+            alter = alters[pitchClass]
+        }
+        let octave = (pitch - alter - (naturalPc[step] ?? 0)) / 12 - 1
+        return (step, alter, octave)
+    }
+
+    public static func name(pitch: Int, keySignature: Int) -> String {
+        let spelled = spelling(pitch: pitch,
+                               keySignature: keySignature)
+        let accidental = spelled.alter > 0
+            ? String(repeating: "#", count: spelled.alter)
+            : spelled.alter < 0
+                ? String(repeating: "b", count: -spelled.alter) : ""
+        return spelled.step + accidental + "\(spelled.octave)"
+    }
+
     /// Flat-key scores (key signature < 0, or Eb/Bb/Ab pitch classes
     /// dominating the black keys) spell chords with flats: Bb/Eb/Ab
     /// instead of A#/D#/G# (audit 1.2/1.4, B10).
@@ -1327,20 +1383,26 @@ public enum RepeatExpander: Sendable {
             if guardCount > track.measures.count * 16 + 64 { break }
             let measure = track.measures[index]
             if measure.repeatStart { repeatStart = index }
-            let alternate = measure.alternateEndings
-            if alternate != 0, alternate & (1 << (pass - 1)) == 0 {
+            let alternate = max(0, measure.alternateEndings)
+            // Pass is clamped to the alternate-ending mask width:
+            // 1 << (pass - 1) traps once pass exceeds 63.
+            let passBit = 1 << (min(ScoreLimits.maxRepeatCount,
+                                    max(1, pass)) - 1)
+            if alternate != 0, alternate & passBit == 0 {
                 index += 1
                 continue
             }
             segments.append(RepeatSegment(
                 scoreStart: starts[safe: index] ?? 0,
                 scoreEnd: endQuarter(index)))
-            if measure.repeatEndCount > 0, pass < measure.repeatEndCount {
+            let repeatEndCount = ScoreLimits.repeatCount(
+                measure.repeatEndCount)
+            if repeatEndCount > 0, pass < repeatEndCount {
                 pass += 1
                 index = repeatStart
                 continue
             }
-            if measure.repeatEndCount > 0 {
+            if repeatEndCount > 0 {
                 pass = 1
                 repeatStart = index + 1
             }

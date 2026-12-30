@@ -69,6 +69,15 @@ public struct RenderOptions: Sendable {
     public var tailSeconds: Double = 1.5
     /// Accompaniment volume multiplier (master = compensation * this).
     public var accompanimentGain: Double = 1.0
+    /// Tuning reference (Hz for A4); 440 = concert pitch. Sample
+    /// playback rate and synth frequencies scale by a4/440.
+    public var a4Reference: Double = 440
+    /// Track set the master gain is computed for, when it must
+    /// differ from the sounding set: a stem export renders one
+    /// track but at the level it has in the full mix, so stems
+    /// sum back to the mix balance instead of each being
+    /// normalized as a solo render.
+    public var gainReferenceTracks: [Int]? = nil
     public var sampleProvider: NoteSampleProvider?
 
     public init() {}
@@ -184,6 +193,61 @@ public final class RenderSession: @unchecked Sendable {
     private let trackPitchOffset: [Int: Int]
     /// Tie extension in quarters per origin note id, per track.
     private let tieExtraQuarters: [Int: [UUID: Double]]
+    /// Hairpin gain per beat id (crescendo/decrescendo ramps).
+    private let hairpinGain: [UUID: Double]
+    /// Slide target delta (semitones) per origin note id.
+    private let slideTargetDelta: [UUID: Double]
+    /// Signal-driven per-track peak envelope for the mixer
+    /// meters: track -> 50 ms bucket (plan seconds) -> peak.
+    /// Filled as windows render; the meter reads the bucket at
+    /// the playhead instead of guessing from note velocity.
+    private var peakBuckets: [Int: [Int: Float]] = [:]
+    private let peakLock = NSLock()
+
+    /// Peak level of a track's rendered signal around a plan
+    /// time (seconds, count-in included), 0 when not rendered.
+    public func trackPeakLevel(trackIndex: Int,
+                               atSeconds seconds: Double) -> Double {
+        let bucket = Int(seconds / 0.05)
+        peakLock.lock()
+        defer { peakLock.unlock() }
+        let buckets = peakBuckets[trackIndex] ?? [:]
+        return Double(max(buckets[bucket] ?? 0,
+                          buckets[bucket - 1] ?? 0,
+                          buckets[bucket + 1] ?? 0))
+    }
+
+    private func recordPeaks(trackIndex: Int, wet: [Float],
+                             offsetFrames: Int, windowStart: Double,
+                             gain: Float) {
+        let sampleRate = plan.sampleRate
+        let bucketFrames = max(1, Int(0.05 * sampleRate))
+        var updates: [Int: Float] = [:]
+        var frame = offsetFrames
+        while frame < wet.count {
+            var peak: Float = 0
+            let end = min(wet.count, frame + bucketFrames)
+            for index in frame..<end {
+                peak = max(peak, abs(wet[index]))
+            }
+            if peak > 0 {
+                let seconds = windowStart
+                    + Double(frame - offsetFrames) / sampleRate
+                let bucket = Int(seconds / 0.05)
+                updates[bucket] = max(updates[bucket] ?? 0,
+                                      peak * gain)
+            }
+            frame = end
+        }
+        guard !updates.isEmpty else { return }
+        peakLock.lock()
+        var buckets = peakBuckets[trackIndex] ?? [:]
+        for (bucket, value) in updates {
+            buckets[bucket] = max(buckets[bucket] ?? 0, value)
+        }
+        peakBuckets[trackIndex] = buckets
+        peakLock.unlock()
+    }
     private var voiceCache: [String: [Float]] = [:]
     private var voiceCacheOrder: [String] = []
     private var voiceCacheBytes = 0
@@ -210,7 +274,9 @@ public final class RenderSession: @unchecked Sendable {
             .intersection(userAudible).sorted()
         self.stemTracks = stemTracks
         self.masterGain = Float(Mixer.masterGain(
-            score: score, audible: audibleTracks + stemTracks)
+            score: score,
+            audible: options.gainReferenceTracks
+                ?? audibleTracks + stemTracks)
             * options.accompanimentGain * 0.9)
         self.measureStarts = score.measureStartQuarters()
         let volumes = score.tracks.map(\.volume).sorted()
@@ -237,9 +303,12 @@ public final class RenderSession: @unchecked Sendable {
             pans[trackIndex] = (Float(cos((role.pan + 1) * Double.pi / 4)),
                                 Float(sin((role.pan + 1) * Double.pi / 4)))
             tones[trackIndex] = tone
+            // Capo simulation transposes fretted tracks only; a
+            // piano/vocal track carrying the default tuning must
+            // keep its written pitch.
             offsets[trackIndex] = track.isPercussion ? 0
                 : options.transpose
-                    + (track.tuning.count >= 4 ? options.capoSimulation : 0)
+                    + (track.fretted ? options.capoSimulation : 0)
         }
         self.trackGain = gains
         self.trackPan = pans
@@ -299,6 +368,65 @@ public final class RenderSession: @unchecked Sendable {
             tieMap[trackIndex] = perNote
         }
         self.tieExtraQuarters = tieMap
+        // Hairpin ramps: a run of same-kind hairpin beats gains
+        // from 0.6 to 1.12 (crescendo) or the reverse, so the
+        // wedge is played, not just drawn.
+        var hairpins: [UUID: Double] = [:]
+        var slideDeltas: [UUID: Double] = [:]
+        for trackIndex in renderable {
+            let track = score.tracks[trackIndex]
+            let voiceCount = track.measures.map(\.voices.count).max() ?? 0
+            for voiceIndex in 0..<voiceCount {
+                var beats: [Beat] = []
+                for measure in track.measures
+                where voiceIndex < measure.voices.count {
+                    beats.append(contentsOf: measure.voices[voiceIndex])
+                }
+                var runStart = 0
+                while runStart < beats.count {
+                    guard let kind = beats[runStart].hairpin else {
+                        runStart += 1
+                        continue
+                    }
+                    var runEnd = runStart
+                    while runEnd + 1 < beats.count,
+                          beats[runEnd + 1].hairpin == kind {
+                        runEnd += 1
+                    }
+                    let span = max(1, runEnd - runStart)
+                    for index in runStart...runEnd {
+                        let phase = Double(index - runStart)
+                            / Double(span)
+                        hairpins[beats[index].id] = kind == .crescendo
+                            ? 0.6 + 0.52 * phase
+                            : 1.12 - 0.52 * phase
+                    }
+                    runStart = runEnd + 1
+                }
+                // Slide targets: next note on the same string.
+                for (beatIndex, beat) in beats.enumerated() {
+                    for note in beat.notes
+                    where note.techniques.contains(.slide) {
+                        guard let written = track.pitch(for: note)
+                        else { continue }
+                        for next in beats[(beatIndex + 1)...] {
+                            if let target = next.notes.first(where: {
+                                $0.string == note.string
+                                    && !$0.techniques.contains(.deadNote)
+                            }), let targetPitch = track.pitch(
+                                for: target) {
+                                slideDeltas[note.id] =
+                                    Double(targetPitch - written)
+                                break
+                            }
+                            if !next.notes.isEmpty { break }
+                        }
+                    }
+                }
+            }
+        }
+        self.hairpinGain = hairpins
+        self.slideTargetDelta = slideDeltas
     }
 
     func cachedVoice(key: String, make: () -> [Float]) -> [Float] {
@@ -386,6 +514,10 @@ public final class RenderSession: @unchecked Sendable {
             guard let wet = wets.get(trackIndex),
                   let gain = trackGain[trackIndex],
                   let pan = trackPan[trackIndex] else { continue }
+            recordPeaks(trackIndex: trackIndex, wet: wet,
+                        offsetFrames: offsetFrames,
+                        windowStart: windowStart,
+                        gain: gain * max(pan.0, pan.1) * masterGain)
             let left = gain * pan.0
             let right = gain * pan.1
             if left == 0 && right == 0 { continue }
@@ -411,9 +543,9 @@ public final class RenderSession: @unchecked Sendable {
         let keptFrames = frameCount - offsetFrames
         var output = [Float](repeating: 0, count: keptFrames * 2)
         for frame in 0..<keptFrames {
-            output[frame * 2] = tanhf(mix[(offsetFrames + frame) * 2]
-                * master)
-            output[frame * 2 + 1] = tanhf(
+            output[frame * 2] = Synth.softCeiling(
+                mix[(offsetFrames + frame) * 2] * master)
+            output[frame * 2 + 1] = Synth.softCeiling(
                 mix[(offsetFrames + frame) * 2 + 1] * master)
         }
         return output
@@ -449,13 +581,18 @@ public final class RenderSession: @unchecked Sendable {
                               windowEnd: windowEnd,
                               frameCount: frameCount,
                               speed: plan.speed)
+        recordPeaks(trackIndex: trackIndex, wet: wet,
+                    offsetFrames: offsetFrames,
+                    windowStart: windowStart,
+                    gain: gain * max(pan.0, pan.1) * masterGain)
         let left = gain * pan.0 * masterGain
         let right = gain * pan.1 * masterGain
         for frame in 0..<keptFrames {
             let sample = wet[offsetFrames + frame]
             if sample != 0 {
-                output[frame * 2] = sample * left
-                output[frame * 2 + 1] = sample * right
+                output[frame * 2] = Synth.softCeiling(sample * left)
+                output[frame * 2 + 1] = Synth.softCeiling(
+                    sample * right)
             }
         }
         return output
@@ -525,22 +662,29 @@ public final class RenderSession: @unchecked Sendable {
                                 beatTone = change.tone
                             }
                         }
+                        // Strum order: down = low string first
+                        // (string number descending), up = the
+                        // reverse. Only fretted chords strum; a
+                        // piano chord sounds together.
                         let ordered = beat.notes.sorted {
                             $0.string > $1.string
                         }
+                        let dynamicsGain = hairpinGain[beat.id] ?? 1
                         for (noteIndex, note) in ordered.enumerated() {
                             // Tie destinations do not retrigger; the
                             // origin note's duration is extended below.
                             if note.techniques.contains(.tie) { continue }
-                            guard let basePitch = track.pitch(for: note)
-                            else { continue }
+                            guard let basePitch = track.soundingPitch(
+                                for: note) else { continue }
                             let pitch = min(127, max(0,
                                 basePitch + pitchOffset))
                             if track.isPercussion,
                                !(35...81).contains(pitch) { continue }
-                            let strum = ordered.count > 1
-                                && !track.isPercussion
-                                ? Double(noteIndex) * 0.011 : 0
+                            let strumIndex = beat.strumDirection == -1
+                                ? ordered.count - 1 - noteIndex
+                                : noteIndex
+                            let strum = ordered.count > 1 && track.fretted
+                                ? Double(strumIndex) * 0.011 : 0
                             anyNote = true
                             let extraQuarters = tieExtraQuarters[
                                 trackIndex]?[note.id] ?? 0
@@ -552,22 +696,119 @@ public final class RenderSession: @unchecked Sendable {
                                     - score.seconds(
                                         atQuarter: beatStart)) / speed
                                 : beatSeconds
-                            Synth.renderNote(
-                                track: track, trackIndex: trackIndex,
-                                tone: beatTone, pitch: pitch, note: note,
-                                // Chord gain compensation: full-amp
-                                // stacking made 5-note chord tracks
-                                // (The Wall rhythm) far hotter than
-                                // single-note tracks.
-                                gainScale: track.isPercussion ? 1
-                                    : pow(Double(ordered.count),
-                                          beatTone.kind.isSustained
-                                              ? -0.35 : -0.75),
-                                startSeconds: startSeconds + strum
-                                    - renderStart,
-                                beatSeconds: totalBeatSeconds,
-                                into: &dry, sampleRate: sampleRate,
-                                options: options, session: self)
+                            // Chord gain compensation: full-amp
+                            // stacking made 5-note chord tracks
+                            // (The Wall rhythm) far hotter than
+                            // single-note tracks.
+                            let chordGain = track.isPercussion ? 1.0
+                                : pow(Double(ordered.count),
+                                      beatTone.kind.isSustained
+                                          ? -0.35 : -0.75)
+                            let noteGain = chordGain * dynamicsGain
+                            let noteStart = startSeconds + strum
+                                - renderStart
+                            let fadeInSeconds = note.techniques
+                                .contains(.fadeIn)
+                                ? totalBeatSeconds : 0
+                            func renderOne(pitch: Int,
+                                           start: Double,
+                                           seconds: Double,
+                                           gain: Double,
+                                           note override: Note? = nil) {
+                                Synth.renderNote(
+                                    track: track,
+                                    trackIndex: trackIndex,
+                                    tone: beatTone, pitch: pitch,
+                                    note: override ?? note,
+                                    gainScale: gain,
+                                    startSeconds: start,
+                                    beatSeconds: seconds,
+                                    into: &dry,
+                                    sampleRate: sampleRate,
+                                    options: options, session: self,
+                                    slideDelta: slideTargetDelta[
+                                        note.id],
+                                    fadeInSeconds: fadeInSeconds)
+                            }
+                            // Grace note: short attack just before
+                            // the beat on the same string.
+                            if let graceFret = note.graceFret,
+                               track.fretted,
+                               let open = track.tuning[safe:
+                                   note.string - 1] {
+                                var grace = note
+                                grace.fret = graceFret
+                                grace.techniques.subtract(
+                                    [.harmonic, .bend, .slide, .tie,
+                                     .fadeIn])
+                                grace.graceFret = nil
+                                grace.velocity = note.graceVelocity
+                                    ?? max(1, note.velocity - 12)
+                                let graceSeconds = min(
+                                    0.12, max(0.05,
+                                              beatSeconds * 0.3))
+                                renderOne(
+                                    pitch: min(127, max(0,
+                                        open + track.capo + graceFret
+                                            + pitchOffset)),
+                                    start: noteStart - graceSeconds,
+                                    seconds: graceSeconds,
+                                    gain: noteGain * 0.85,
+                                    note: grace)
+                            }
+                            if note.techniques.contains(.tremoloPicking),
+                               !track.isPercussion {
+                                // Repeated picks across the beat.
+                                let periodQuarters = note
+                                    .tremoloPeriodQuarters ?? 0.25
+                                let repeats = max(1, min(32, Int(
+                                    (beat.quarterNotes
+                                        / max(0.03, periodQuarters))
+                                        .rounded())))
+                                let periodSeconds = totalBeatSeconds
+                                    / Double(repeats)
+                                for repeatIndex in 0..<repeats {
+                                    renderOne(
+                                        pitch: pitch,
+                                        start: noteStart
+                                            + Double(repeatIndex)
+                                                * periodSeconds,
+                                        seconds: periodSeconds * 1.4,
+                                        gain: noteGain
+                                            * pow(0.94,
+                                                  Double(repeatIndex)))
+                                }
+                            } else if note.techniques.contains(.trill),
+                                      !track.isPercussion,
+                                      let trillFret = note.trillFret {
+                                // Alternate written / trill pitch.
+                                let periodQuarters = note
+                                    .trillPeriodQuarters ?? 0.125
+                                let segments = max(2, min(64, Int(
+                                    (beat.quarterNotes
+                                        / max(0.03, periodQuarters))
+                                        .rounded())))
+                                let segmentSeconds = totalBeatSeconds
+                                    / Double(segments)
+                                let trillPitch = min(127, max(0,
+                                    pitch + (trillFret - note.fret)))
+                                for segment in 0..<segments {
+                                    renderOne(
+                                        pitch: segment % 2 == 0
+                                            ? pitch : trillPitch,
+                                        start: noteStart
+                                            + Double(segment)
+                                                * segmentSeconds,
+                                        seconds: segmentSeconds * 1.3,
+                                        gain: noteGain
+                                            * (segment == 0 ? 1 : 0.8))
+                                }
+                            } else {
+                                renderOne(pitch: pitch,
+                                          start: noteStart,
+                                          seconds: totalBeatSeconds,
+                                          gain: noteGain)
+                            }
                         }
                     }
                 }
@@ -581,6 +822,14 @@ public final class RenderSession: @unchecked Sendable {
 // MARK: - Renderer
 
 public enum Synth: Sendable {
+    /// Master soft ceiling with small-signal compensation:
+    /// 0.98 * tanh(x / 0.98) is unity-gain for quiet signal
+    /// (the old bare tanh(x) compressed everything, all the
+    /// time) and only rounds peaks approaching 0 dBFS.
+    public static func softCeiling(_ value: Float) -> Float {
+        0.98 * tanhf(value / 0.98)
+    }
+
     public static func makePlan(score: Score,
                                 options: RenderOptions) -> RenderPlan {
         let speed = max(0.1, options.speed)
@@ -690,7 +939,8 @@ public enum Synth: Sendable {
         let wet = applyEffects(dry, tone: tone, sampleRate: sampleRate)
         var mix = [Float](repeating: 0, count: frameCount * 2)
         for frame in 0..<frameCount {
-            let sample = tanhf(wet[frame] * Float(tone.gain) * 0.9)
+            let sample = softCeiling(
+                wet[frame] * Float(tone.gain) * 0.9)
             mix[frame * 2] = sample
             mix[frame * 2 + 1] = sample
         }
@@ -712,7 +962,9 @@ public enum Synth: Sendable {
         into buffer: inout [Float],
         sampleRate: Double,
         options: RenderOptions,
-        session: RenderSession?) {
+        session: RenderSession?,
+        slideDelta: Double? = nil,
+        fadeInSeconds: Double = 0) {
         // Negative startFrame is allowed: a note that began before the
         // render window still contributes its tail (mixVoice/mixSample
         // offset into the voice).
@@ -747,9 +999,11 @@ public enum Synth: Sendable {
         }
 
         // Sampled path (bundled / GP bank), synth fallback.
+        // Harmonics take this path too: `pitch` already carries
+        // the node offset, so the sample sounds at harmonic
+        // pitch instead of the written pitch.
         if tone.source != .synth,
            !note.techniques.contains(.deadNote),
-           !note.techniques.contains(.harmonic),
            let provider = options.sampleProvider,
            let sample = provider.sample(trackIndex: trackIndex, tone: tone,
                                         pitch: pitch, note: note,
@@ -758,7 +1012,12 @@ public enum Synth: Sendable {
             mixSample(sample, pitch: pitch, note: note, tone: tone,
                       beatSeconds: beatSeconds, at: startFrame,
                       into: &buffer, sampleRate: sampleRate,
-                      gainScale: gainScale)
+                      gainScale: gainScale, slideDelta: slideDelta,
+                      fadeInSeconds: fadeInSeconds,
+                      a4Reference: options.a4Reference)
+            mixAttackBurst(note: note, at: startFrame,
+                           gain: Float(gainScale), into: &buffer,
+                           sampleRate: sampleRate)
             return
         }
 
@@ -766,27 +1025,87 @@ public enum Synth: Sendable {
         let beatBucket = Int(min(4, beatSeconds) * 4)
         let key = "\(tone.kind.rawValue)|\(pitch)|\(velocityBucket)|"
             + "\(note.techniques.rawValue)|\(Int(note.bendSemitones * 2))|"
+            + "\(Int((note.bendOriginSemitones ?? 0) * 2))|"
+            + "\(Int((note.bendDestinationSemitones ?? -1) * 2))|"
+            + "\(note.slideType?.rawValue ?? "-")|"
+            + "\(Int((slideDelta ?? 0) * 2))|"
             + "\(beatBucket)|\(Int(tone.brightness * 20))|"
-            + "\(Int(tone.decay * 20))|\(Int(tone.drive * 20))|\(note.string)"
+            + "\(Int(tone.decay * 20))|\(Int(tone.drive * 20))|"
+            + "\(note.string)|\(Int(options.a4Reference))"
         let makeVoice = {
             Voices.pluck(sampleRate: sampleRate, pitch: pitch, note: note,
                          tone: tone, beatSeconds: beatSeconds,
-                         stringCount: track.stringCount)
+                         stringCount: track.stringCount,
+                         slideDelta: slideDelta,
+                         a4Reference: options.a4Reference)
         }
         let voice = session?.cachedVoice(key: key, make: makeVoice)
             ?? makeVoice()
         mixVoice(voice, at: startFrame, gain: Float(gainScale),
-                 into: &buffer)
+                 fadeInSeconds: fadeInSeconds,
+                 sampleRate: sampleRate, into: &buffer)
+        mixAttackBurst(note: note, at: startFrame,
+                       gain: Float(gainScale), into: &buffer,
+                       sampleRate: sampleRate)
+    }
+
+    /// Slap/pop/tap attack transient over the pitched note:
+    /// slap is a low thump + noise, pop a bright snap, tap a
+    /// short click. Without it those markings played as plain
+    /// fingerstyle notes.
+    private static func mixAttackBurst(note: Note, at startFrame: Int,
+                                       gain: Float,
+                                       into buffer: inout [Float],
+                                       sampleRate: Double) {
+        let kind: Technique? = note.techniques.contains(.slap)
+            ? .slap : note.techniques.contains(.pop) ? .pop
+            : note.techniques.contains(.tap) ? .tap : nil
+        guard let kind else { return }
+        let velocity = Double(note.velocity) / 127
+        let seconds = kind == .slap ? 0.09 : kind == .pop ? 0.06 : 0.04
+        let frames = Int(seconds * sampleRate)
+        var rng = SeededRNG(seed: UInt64(9182 + note.string * 31))
+        var lowpass = 0.0
+        var previous = 0.0
+        for frame in 0..<frames {
+            let dest = startFrame + frame
+            guard dest >= 0, dest < buffer.count else { continue }
+            let time = Double(frame) / sampleRate
+            let noise = rng.nextSigned()
+            lowpass += 0.25 * (noise - lowpass)
+            let value: Double
+            switch kind {
+            case .slap:
+                value = (sin(2 * Double.pi * 92 * time) * 0.8
+                    + lowpass * 0.9) * exp(-time * 55)
+            case .pop:
+                value = (noise - previous) * 0.55 * exp(-time * 80)
+            default:
+                value = (noise - lowpass) * 0.4 * exp(-time * 120)
+            }
+            previous = noise
+            buffer[dest] += Float(value * 0.3 * velocity) * gain
+        }
     }
 
     private static func mixVoice(_ voice: [Float], at startFrame: Int,
-                                 gain: Float, into buffer: inout [Float]) {
+                                 gain: Float,
+                                 fadeInSeconds: Double = 0,
+                                 sampleRate: Double = 44100,
+                                 into buffer: inout [Float]) {
         let skip = max(0, -startFrame)
         let destStart = max(0, startFrame)
         let frames = min(voice.count - skip, buffer.count - destStart)
         guard frames > 0 else { return }
         for index in 0..<frames {
-            buffer[destStart + index] += voice[skip + index] * gain
+            var factor = gain
+            if fadeInSeconds > 0 {
+                // Volume swell across the beat (GP fade-in).
+                let phase = min(1, Double(skip + index)
+                    / (fadeInSeconds * sampleRate))
+                factor *= Float(pow(phase, 1.2))
+            }
+            buffer[destStart + index] += voice[skip + index] * factor
         }
     }
 
@@ -796,12 +1115,21 @@ public enum Synth: Sendable {
                                   into buffer: inout [Float],
                                   sampleRate: Double,
                                   isPercussion: Bool = false,
-                                  gainScale: Double = 1) {
+                                  gainScale: Double = 1,
+                                  slideDelta: Double? = nil,
+                                  fadeInSeconds: Double = 0,
+                                  a4Reference: Double = 440) {
         let ratio = pow(2.0, (Double(pitch) - sample.rootPitch) / 12.0)
-            * sample.sampleRate / sampleRate
+            * (a4Reference / 440) * sample.sampleRate / sampleRate
         let velocity = max(0.05, min(1, Double(note.velocity) / 127))
-        var amplitude = (isPercussion ? 0.95 : 0.9) * pow(velocity, 0.75)
+        // Velocity curve: exponent 1.35 widens the played
+        // dynamic range to ~17 dB PPP...FFF (was ~9.6 dB at
+        // 0.75, so pp and ff barely differed); the base gain
+        // keeps MF at its previous level.
+        var amplitude = (isPercussion ? 0.95 : 1.12)
+            * pow(velocity, isPercussion ? 1.2 : 1.35)
             * pow(10, sample.gainDb / 20) * gainScale
+        if note.techniques.contains(.harmonic) { amplitude *= 0.85 }
         if note.techniques.contains(.ghostNote) { amplitude *= 0.35 }
         // Accent boost stays modest: velocity already selects a
         // louder sample layer and scales amplitude, so the old flat
@@ -824,6 +1152,8 @@ public enum Synth: Sendable {
             / pow(2.0, (Double(pitch) - sample.rootPitch) / 12.0)
         if isPercussion {
             // Drums decay naturally (web triggerSampled).
+        } else if note.techniques.contains(.harmonic) {
+            duration = min(duration, beatSeconds * 1.2 + 0.3)
         } else if tone.kind == .mute || note.techniques.contains(.palmMute) {
             duration = min(duration, 0.3)
         } else if note.techniques.contains(.staccato) {
@@ -889,21 +1219,28 @@ public enum Synth: Sendable {
                 ? Double(sample.samples[index + 1]) : current
             var value = current * (1 - fraction) + next * fraction
 
-            // Bend / slide / vibrato as playback-rate modulation.
+            // Bend / slide / vibrato as playback-rate modulation,
+            // following the written curves (pre-bend origin,
+            // release destination, slide kind/direction).
             let time = Double(frame) / sampleRate
             var semitones = 0.0
-            if isPercussion {
-                // No pitch automation on drums (web parity).
-            } else if note.techniques.contains(.bend) {
-                let bend = note.bendSemitones > 0 ? note.bendSemitones : 1
-                semitones += bend
-                    * min(1, time / max(0.08, beatSeconds * 0.85))
-            } else if note.techniques.contains(.slide) {
-                semitones += 2 * min(1, time / max(0.06, beatSeconds * 0.7))
-            } else if note.techniques.contains(.vibrato),
-                      !tone.kind.isSustained, time > 0.16 {
-                semitones += 0.32 * min(1, (time - 0.16) / 0.25)
-                    * sin(2 * Double.pi * 5.4 * (time - 0.16))
+            if !isPercussion {
+                let progress = beatSeconds > 0
+                    ? time / beatSeconds : 1
+                if note.techniques.contains(.bend) {
+                    semitones += note.bendSemitones(
+                        atProgress: progress)
+                }
+                if note.techniques.contains(.slide) {
+                    semitones += note.slideSemitones(
+                        atProgress: progress,
+                        targetDelta: slideDelta)
+                }
+                if note.techniques.contains(.vibrato),
+                   !tone.kind.isSustained, time > 0.16 {
+                    semitones += 0.32 * min(1, (time - 0.16) / 0.25)
+                        * sin(2 * Double.pi * 5.4 * (time - 0.16))
+                }
             }
             // pow() per frame was a major render cost; only modulated
             // notes (bend/slide/vibrato) need it.
@@ -916,6 +1253,9 @@ public enum Synth: Sendable {
                 value = tanh(value * driveGain) / driveNorm * 0.6
             }
             var envelope = amplitude
+            if fadeInSeconds > 0 {
+                envelope *= pow(min(1, time / fadeInSeconds), 1.2)
+            }
             // 3 ms raised-cosine attack: several bundled samples
             // peak inside the first millisecond, which reads as a
             // metronome tick at full gain; the fade keeps the pick
@@ -936,7 +1276,8 @@ public enum Synth: Sendable {
 
     fileprivate static func renderClick(into mix: inout [Float], frameCount: Int,
                                     startSeconds: Double, accent: Bool,
-                                    sampleRate: Double) {
+                                    sampleRate: Double,
+                                    level: Double = 1) {
         let startFrame = Int(startSeconds * sampleRate)
         let frequency = accent ? 1568.0 : 1046.0
         let frames = min(frameCount - startFrame, Int(0.05 * sampleRate))
@@ -944,7 +1285,7 @@ public enum Synth: Sendable {
         for index in 0..<frames {
             let time = Double(index) / sampleRate
             let sample = Float(sin(2 * Double.pi * frequency * time)
-                * 0.25 * exp(-time * 60))
+                * 0.25 * level * exp(-time * 60))
             mix[(startFrame + index) * 2] += sample
             mix[(startFrame + index) * 2 + 1] += sample
         }
@@ -969,9 +1310,18 @@ public enum Synth: Sendable {
                     let seconds = countInSeconds + segment.3
                         + (score.seconds(atQuarter: quarter)
                             - score.seconds(atQuarter: segment.1)) / speed
+                    // Compound meters (6/8, 9/8, 12/8) group in
+                    // threes: strong accent on beat 1, medium on
+                    // each dotted-quarter group, weak elsewhere.
+                    let compound = measure.timeSignatureDenominator == 8
+                        && measure.timeSignatureNumerator % 3 == 0
+                        && measure.timeSignatureNumerator > 3
+                    let accent = beat == 0
+                    let level = accent ? 1.0
+                        : compound && beat % 3 == 0 ? 0.75 : 0.5
                     renderClick(into: &mix, frameCount: frameCount,
-                                startSeconds: seconds, accent: beat == 0,
-                                sampleRate: sampleRate)
+                                startSeconds: seconds, accent: accent,
+                                sampleRate: sampleRate, level: level)
                 }
             }
         }
@@ -1075,10 +1425,15 @@ public enum Synth: Sendable {
 enum Voices {
     static func pluck(sampleRate: Double, pitch: Int, note: Note,
                       tone: ToneSettings, beatSeconds: Double,
-                      stringCount: Int) -> [Float] {
+                      stringCount: Int,
+                      slideDelta: Double? = nil,
+                      a4Reference: Double = 440) -> [Float] {
         let kind = tone.kind
         let velocity = max(0.05, min(1, Double(note.velocity) / 127))
-        var amplitude = 0.62 * pow(velocity, 0.8)
+        // Same 1.35 velocity curve as the sampled path; base
+        // keeps MF level unchanged (see mixSample).
+        var amplitude = 0.78 * pow(velocity, 1.35)
+        if note.techniques.contains(.harmonic) { amplitude *= 0.85 }
         if note.techniques.contains(.ghostNote) { amplitude *= 0.32 }
         if note.techniques.contains(.heavyAccent) {
             amplitude *= 1.14
@@ -1102,11 +1457,12 @@ enum Voices {
                               sampleRate: sampleRate)
         }
 
-        let frequency = 440 * pow(2, Double(pitch - 69) / 12)
+        let frequency = a4Reference * pow(2, Double(pitch - 69) / 12)
         if kind.isSustained {
             return sustained(sampleRate: sampleRate, frequency: frequency,
                              note: note, tone: tone,
-                             beatSeconds: beatSeconds, amplitude: amplitude)
+                             beatSeconds: beatSeconds, amplitude: amplitude,
+                             slideDelta: slideDelta)
         }
         if kind == .piano || kind == .epiano || kind == .vibraphone {
             return piano(sampleRate: sampleRate, frequency: frequency,
@@ -1116,7 +1472,7 @@ enum Voices {
         return string(sampleRate: sampleRate, frequency: frequency,
                       pitch: pitch, note: note, tone: tone,
                       beatSeconds: beatSeconds, amplitude: amplitude,
-                      stringCount: stringCount)
+                      stringCount: stringCount, slideDelta: slideDelta)
     }
 
     private static func loudnessTarget(kind: ToneKind) -> Double {
@@ -1171,7 +1527,8 @@ enum Voices {
     private static func sustained(sampleRate: Double, frequency: Double,
                                   note: Note, tone: ToneSettings,
                                   beatSeconds: Double,
-                                  amplitude: Double) -> [Float] {
+                                  amplitude: Double,
+                                  slideDelta: Double? = nil) -> [Float] {
         let kind = tone.kind
         let release = (kind == .choir || kind == .strings || kind == .pad)
             ? 0.35 : 0.18
@@ -1262,10 +1619,16 @@ enum Voices {
                     ? vibratoDepth * min(1, (time - 0.18) / 0.3)
                         * sin(2 * Double.pi * vibratoRate * (time - 0.18))
                     : 0
-                let bend = note.techniques.contains(.bend)
-                    ? (note.bendSemitones > 0 ? note.bendSemitones : 1)
-                        * min(1, time / max(0.08, beatSeconds * 0.85))
-                    : 0
+                let progress = beatSeconds > 0
+                    ? time / beatSeconds : 1
+                var bend = 0.0
+                if note.techniques.contains(.bend) {
+                    bend += note.bendSemitones(atProgress: progress)
+                }
+                if note.techniques.contains(.slide) {
+                    bend += note.slideSemitones(
+                        atProgress: progress, targetDelta: slideDelta)
+                }
                 currentFrequency = frequency * pow(2, (vibrato + bend) / 12)
             }
             var value = 0.0
@@ -1381,7 +1744,8 @@ enum Voices {
     private static func string(sampleRate: Double, frequency: Double,
                                pitch: Int, note: Note, tone: ToneSettings,
                                beatSeconds: Double, amplitude: Double,
-                               stringCount: Int) -> [Float] {
+                               stringCount: Int,
+                               slideDelta: Double? = nil) -> [Float] {
         let kind = tone.kind
         let effectiveBrightness = kind == .bass
             ? 0.10 + 0.34 * max(0, min(1, tone.brightness)) : tone.brightness
@@ -1467,22 +1831,23 @@ enum Voices {
                 + (kind == .bass ? 0.30 : 0)))
         let rho = exp(-6.908 / (frequency * t60))
         let allpassCoefficient = 0.12 + 0.25 * stringPosition
-        let bendTarget = note.techniques.contains(.bend)
-            ? (note.bendSemitones > 0 ? note.bendSemitones : 1) : 0
+        let bending = note.techniques.contains(.bend)
         let slide = note.techniques.contains(.slide)
         let vibrato = note.techniques.contains(.vibrato)
         var rate = 1.0
         for frame in 0..<frames {
-            if (bendTarget > 0 || slide || vibrato), frame % 32 == 0 {
+            if (bending || slide || vibrato), frame % 32 == 0 {
                 let time = Double(frame) / sampleRate
+                let progress = beatSeconds > 0
+                    ? time / beatSeconds : 1
                 var semitones = 0.0
-                if bendTarget > 0 {
-                    let progress = min(1, time / max(0.08, beatSeconds * 0.85))
-                    semitones += bendTarget
-                        * (progress * progress * (3 - 2 * progress))
+                if bending {
+                    semitones += note.bendSemitones(
+                        atProgress: progress)
                 }
                 if slide {
-                    semitones += 2 * min(1, time / max(0.06, beatSeconds * 0.7))
+                    semitones += note.slideSemitones(
+                        atProgress: progress, targetDelta: slideDelta)
                 }
                 if vibrato, time > 0.16 {
                     semitones += 0.32 * min(1, (time - 0.16) / 0.25)
@@ -1629,7 +1994,7 @@ enum Voices {
     }
 
     static func drum(sampleRate: Double, pitch: Int, velocity: Int) -> [Float] {
-        let amplitude = pow(max(0.05, Double(velocity) / 127), 0.8)
+        let amplitude = pow(max(0.05, Double(velocity) / 127), 1.2)
         var rng = SeededRNG(seed: UInt64(777 + pitch * 31))
         let seconds: Double = {
             switch pitch {

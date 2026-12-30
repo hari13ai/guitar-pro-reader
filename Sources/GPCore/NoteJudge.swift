@@ -106,6 +106,21 @@ public struct JudgeConfig: Sendable {
     public var minPrimaryConfidence = 0.6
     public var minChordConfidence = 0.22
     public init() {}
+
+    public static var strict: JudgeConfig {
+        var config = JudgeConfig()
+        config.toleranceSemitones = 0.35
+        config.windowFraction = 0.30
+        config.onTimeFraction = 0.10
+        return config
+    }
+    public static var relaxed: JudgeConfig {
+        var config = JudgeConfig()
+        config.toleranceSemitones = 0.75
+        config.windowFraction = 0.45
+        config.onTimeFraction = 0.20
+        return config
+    }
 }
 
 public struct JudgeStats: Equatable, Sendable {
@@ -170,7 +185,12 @@ public enum ExpectedEventExtractor: Sendable {
                             || note.techniques.contains(.deadNote) {
                             continue
                         }
-                        guard let base = track.pitch(for: note) else {
+                        // Expected pitch is the sounding pitch:
+                        // a 7th-fret harmonic is judged at +19,
+                        // not at the written pitch with a +12
+                        // alternate that matched neither.
+                        guard let base = track.soundingPitch(
+                            for: note) else {
                             continue
                         }
                         var alternates: [Int] = []
@@ -179,9 +199,6 @@ public enum ExpectedEventExtractor: Sendable {
                             alternates.append(
                                 base + pitchOffset
                                     + Int(note.bendSemitones.rounded()))
-                        }
-                        if note.techniques.contains(.harmonic) {
-                            alternates.append(base + pitchOffset + 12)
                         }
                         notes.append(ExpectedNote(
                             string: note.string, fret: note.fret,
@@ -432,26 +449,63 @@ public final class JudgeEngine {
             var matched = matchedPitches[event.id] ?? []
             var strings = matchedStrings[event.id] ?? []
             var matchedAny = false
-            for note in event.notes {
+            // Each freshly detected pitch is consumed by at
+            // most one expected note: an octave chord (E2+E3)
+            // must not be satisfied by a single detected E.
+            // Exact pitches claim first, then octave matches,
+            // then the primary pitch within tolerance.
+            var available = fresh
+            var primaryUsed = false
+            func claim(_ note: ExpectedNote,
+                       test: (Int) -> Int?) -> Bool {
                 let targets = [note.pitch] + note.alternatePitches
-                let hit = targets.contains { target in
-                    fresh.contains(target)
-                        || fresh.contains(target + 12)
-                        || fresh.contains(target - 12)
-                        || (primaryMidi.map {
-                            abs($0 - Double(target))
-                                <= config.toleranceSemitones
-                                || abs($0 - Double(target + 12))
-                                    <= config.toleranceSemitones
-                                || abs($0 - Double(target - 12))
-                                    <= config.toleranceSemitones
-                        } ?? false)
+                for target in targets {
+                    if let detected = test(target),
+                       available.contains(detected) {
+                        available.remove(detected)
+                        return true
+                    }
                 }
-                if hit {
-                    matched.insert(note.pitch)
-                    strings.insert(note.string)
-                    matchedAny = true
+                return false
+            }
+            var pending = event.notes.filter {
+                !matched.contains($0.pitch)
+            }
+            for pass in 0..<3 {
+                var stillPending: [ExpectedNote] = []
+                for note in pending {
+                    let hit: Bool
+                    switch pass {
+                    case 0:
+                        hit = claim(note) { $0 }
+                    case 1:
+                        hit = claim(note) { $0 + 12 }
+                            || claim(note) { $0 - 12 }
+                    default:
+                        if !primaryUsed, let primaryMidi {
+                            let targets = [note.pitch]
+                                + note.alternatePitches
+                            hit = targets.contains { target in
+                                [0, 12, -12].contains { shift in
+                                    abs(primaryMidi
+                                        - Double(target + shift))
+                                        <= config.toleranceSemitones
+                                }
+                            }
+                            if hit { primaryUsed = true }
+                        } else {
+                            hit = false
+                        }
+                    }
+                    if hit {
+                        matched.insert(note.pitch)
+                        strings.insert(note.string)
+                        matchedAny = true
+                    } else {
+                        stillPending.append(note)
+                    }
                 }
+                pending = stillPending
             }
             if matchedAny {
                 if firstMatchOffset[event.id] == nil {

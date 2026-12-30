@@ -263,14 +263,19 @@ final class FeedbackController: ObservableObject {
         lastQuarter = start
         let track = store.selectedTrack
         let pitchOffset = store.transpose
-            + ((track?.tuning.count ?? 0) >= 4
+            + ((track?.fretted ?? false)
                ? store.capoSimulation : 0)
         // Only the practiced range is judged: events before the
         // start point must not finalize as missed when feedback is
         // enabled mid-song, and loop sessions ignore the rest.
+        // The tolerance preset must reach the extractor: its
+        // windowFraction sizes the judging windows. (It used to
+        // be set on the engine only, so strict/relaxed changed
+        // pitch tolerance but never the timing window.)
         let events = ExpectedEventExtractor.events(
             score: store.score, trackIndex: store.selectedTrackIndex,
-            pitchOffset: pitchOffset).filter {
+            pitchOffset: pitchOffset,
+            config: engine.config).filter {
                 $0.quarter >= start - 0.5
                     && $0.quarter <= sessionEndQuarter + 0.5
             }

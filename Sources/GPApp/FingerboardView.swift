@@ -51,35 +51,36 @@ struct FingerboardView: View {
     }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 8) {
+        HStack(alignment: .top, spacing: LayoutGrid.mediumGap) {
+            VStack(alignment: .leading, spacing: LayoutGrid.tightGap) {
+                HStack(spacing: LayoutGrid.gap) {
                     Button {
                         store.fretboardCollapsed.toggle()
                     } label: {
                         Image(systemName: store.fretboardCollapsed
                               ? "chevron.right" : "chevron.down")
-                            .font(.caption2.bold())
-                            .foregroundColor(Theme.secondaryText)
+                            .font(Theme.metadata.bold())
+                            .foregroundStyle(Theme.secondaryText)
                     }
                     .buttonStyle(.plain)
+                    .touchHitArea()
                     .accessibilityLabel(language.t(.fingeringArea))
                     .hoverTip(language.t(store.fretboardCollapsed
                                      ? .tipExpandFingering
                                      : .tipCollapseFingering))
                     Text(language.t(.fingeringArea))
-                        .font(.caption.bold())
-                        .foregroundColor(Theme.secondaryText)
+                        .font(Theme.sectionHeader)
+                        .foregroundStyle(Theme.secondaryText)
                         .lineLimit(1)
                         .fixedSize()
                     Text(language.t(.fretboardTitle))
-                        .font(.caption2)
-                        .foregroundColor(Theme.secondaryText.opacity(0.7))
+                        .font(Theme.metadata)
+                        .foregroundStyle(Theme.secondaryText)
                         .lineLimit(1)
                         .truncationMode(.tail)
                     Text(language.t(.fingerLegend))
-                        .font(.caption2)
-                        .foregroundColor(Theme.secondaryText.opacity(0.7))
+                        .font(Theme.metadata)
+                        .foregroundStyle(Theme.secondaryText)
                         .lineLimit(1)
                         .truncationMode(.tail)
                     if let track = store.selectedTrack,
@@ -98,16 +99,16 @@ struct FingerboardView: View {
                             }
                             return label
                         }.joined(separator: "  "))
-                            .font(.caption)
-                            .foregroundColor(Theme.selection)
+                            .font(Theme.controlLabelSmall)
+                            .foregroundStyle(Theme.selection)
                             .lineLimit(1)
                             .truncationMode(.tail)
                     }
                     Spacer()
                     if store.fretboardCollapsed {
                         Text(currentChordName)
-                            .font(.caption.bold())
-                            .foregroundColor(Theme.chord)
+                            .font(Theme.sectionHeader)
+                            .foregroundStyle(Theme.chord)
                             .lineLimit(1)
                             .minimumScaleFactor(0.7)
                     }
@@ -129,8 +130,8 @@ struct FingerboardView: View {
                         store.fretboardCollapsed.toggle()
                     }
                     .buttonStyle(.plain)
-                    .font(.caption)
-                    .foregroundColor(Theme.secondaryText)
+                    .font(Theme.controlLabelSmall)
+                    .foregroundStyle(Theme.secondaryText)
                     .hoverTip(language.t(store.fretboardCollapsed
                                      ? .tipExpandFingering
                                      : .tipCollapseFingering))
@@ -139,8 +140,8 @@ struct FingerboardView: View {
                     switch effectiveView {
                     case .none:
                         Text(language.t(.percussionHidden))
-                            .font(.caption)
-                            .foregroundColor(Theme.secondaryText)
+                            .font(Theme.controlLabelSmall)
+                            .foregroundStyle(Theme.secondaryText)
                             .frame(height: 40)
                     case .fret:
                         fretboardCanvas
@@ -172,11 +173,13 @@ struct FingerboardView: View {
             : key == .viewPiano ? .tipViewPiano : .tipViewAuto
         return Button(language.t(key), action: action)
             .buttonStyle(.plain)
-            .font(.caption)
-            .padding(.horizontal, 8)
+            .font(Theme.controlLabelSmall)
+            .padding(.horizontal, LayoutGrid.gap)
             .padding(.vertical, 2)
+            .frame(minHeight: max(LayoutGrid.smallControl,
+                                  LayoutGrid.touchTarget))
             .background(active ? Theme.accentOrange : Color.clear)
-            .foregroundColor(active ? .white : Theme.secondaryText)
+            .foregroundStyle(active ? Theme.onAccent : Theme.secondaryText)
             .cornerRadius(Theme.controlRadius)
             .hoverTip(language.t(tip))
     }
@@ -196,15 +199,15 @@ struct FingerboardView: View {
         let flat = PitchName.preferFlats(score: store.score)
         return VStack(spacing: 2) {
             Text(language.t(.currentChord))
-                .font(.caption2)
-                .foregroundColor(Theme.secondaryText)
+                .font(Theme.metadata)
+                .foregroundStyle(Theme.secondaryText)
             Text(event.map {
                 TabCanvasView.transposeChordName(
                     $0.name, by: store.transpose + store.capoSimulation,
                     preferFlats: flat)
             } ?? "—")
                 .font(.title3.bold())
-                .foregroundColor(Theme.chord)
+                .foregroundStyle(Theme.chord)
                 // Long chord names (e.g. F#m7b5) shrink instead of
                 // truncating inside the fixed-width box.
                 .lineLimit(1)
@@ -215,8 +218,8 @@ struct FingerboardView: View {
                     .frame(width: 92, height: 80)
             } else {
                 Text(language.t(.chordHint))
-                    .font(.caption2)
-                    .foregroundColor(Theme.secondaryText)
+                    .font(Theme.hint)
+                    .foregroundStyle(Theme.secondaryText)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(height: 80)
@@ -311,7 +314,7 @@ struct FingerboardView: View {
                                       weight: isInlay ? .semibold
                                                       : .regular,
                                       design: .monospaced))
-                        .foregroundColor(isInlay ? Theme.text
+                        .foregroundStyle(isInlay ? Theme.text
                                                  : Theme.secondaryText),
                     at: CGPoint(x: x - metrics.fretWidth / 2,
                                 y: board.maxY + 10), anchor: .center)
@@ -347,7 +350,7 @@ struct FingerboardView: View {
                                       + track.capo, preferFlats: flat)
             context.draw(
                 Text(name).font(.system(size: 10, design: .monospaced))
-                    .foregroundColor(Theme.secondaryText),
+                    .foregroundStyle(Theme.secondaryText),
                 at: CGPoint(x: metrics.left - 6, y: y), anchor: .trailing)
         }
         // Scale overlay
@@ -375,7 +378,7 @@ struct FingerboardView: View {
                         Text(PitchName.name(pitchClass: pitch,
                                             preferFlats: flat))
                             .font(.system(size: 7, weight: .bold))
-                            .foregroundColor(Theme.text),
+                            .foregroundStyle(Theme.text),
                         at: CGPoint(x: x, y: y), anchor: .center)
                 }
             }
@@ -416,7 +419,7 @@ struct FingerboardView: View {
                     .font(assignment.isFromScore
                           ? .system(size: 11, weight: .bold)
                           : .system(size: 11).italic())
-                    .foregroundColor(Theme.text),
+                    .foregroundStyle(Theme.text),
                 at: CGPoint(x: x, y: y), anchor: .center)
         }
         // Note feedback: ring the expected string/fret, dot the
@@ -468,8 +471,8 @@ struct FingerboardView: View {
         if let flashPitch {
             context.draw(
                 Text(PitchName.name(pitch: flashPitch, preferFlats: flat))
-                    .font(.caption.bold())
-                    .foregroundColor(Theme.text),
+                    .font(Theme.sectionHeader)
+                    .foregroundStyle(Theme.text),
                 at: CGPoint(x: width - 30, y: 10), anchor: .center)
         }
     }
@@ -547,23 +550,22 @@ struct FingerboardView: View {
                               width: max(0, keyWidth - 1),
                               height: max(0, height - 12))
             context.fill(
-                Path(roundedRect: rect, cornerRadius: 2),
+                Path(roundedRect: rect, cornerRadius: Theme.microRadius),
                 with: .color(expectedPitches.contains(pitch)
                              ? Theme.playGreen
                              : activePitches.contains(pitch)
                                  ? Theme.accent
-                                 : Color(red: 0.88, green: 0.88,
-                                         blue: 0.86)))
+                                 : Theme.pianoWhiteKey))
             if detectedPitch == pitch {
                 context.stroke(
-                    Path(roundedRect: rect, cornerRadius: 2),
+                    Path(roundedRect: rect, cornerRadius: Theme.microRadius),
                     with: .color(Theme.accentOrange), lineWidth: 2)
             }
             if pitch % 12 == 0 {
                 context.draw(
                     Text(PitchName.name(pitch: pitch, preferFlats: flat))
                         .font(.system(size: 8))
-                        .foregroundColor(Theme.secondaryText),
+                        .foregroundStyle(Theme.secondaryText),
                     at: CGPoint(x: rect.midX, y: height - 5),
                     anchor: .center)
             }
@@ -575,14 +577,14 @@ struct FingerboardView: View {
             let rect = CGRect(x: x, y: 0, width: keyWidth * 0.64,
                               height: max(0, height - 12) * 0.62)
             context.fill(
-                Path(roundedRect: rect, cornerRadius: 2),
+                Path(roundedRect: rect, cornerRadius: Theme.microRadius),
                 with: .color(expectedPitches.contains(pitch)
                              ? Theme.playGreen
                              : activePitches.contains(pitch)
-                                 ? Theme.selection : Color.black))
+                                 ? Theme.selection : Theme.pianoBlackKey))
             if detectedPitch == pitch {
                 context.stroke(
-                    Path(roundedRect: rect, cornerRadius: 2),
+                    Path(roundedRect: rect, cornerRadius: Theme.microRadius),
                     with: .color(Theme.accentOrange), lineWidth: 2)
             }
         }
@@ -687,7 +689,7 @@ struct ChordDiagramView: View {
                 if fret < 0 {
                     context.draw(
                         Text("×").font(.system(size: 11, weight: .bold))
-                            .foregroundColor(Theme.secondaryText),
+                            .foregroundStyle(Theme.secondaryText),
                         at: CGPoint(x: x, y: top - 7), anchor: .center)
                 } else if fret == 0 {
                     context.stroke(
@@ -711,7 +713,7 @@ struct ChordDiagramView: View {
                     Text("\(baseFret)")
                         .font(.system(size: 10, weight: .bold,
                                       design: .monospaced))
-                        .foregroundColor(Theme.secondaryText),
+                        .foregroundStyle(Theme.secondaryText),
                     at: CGPoint(x: left - 10, y: top + rowHeight / 2),
                     anchor: .center)
             }

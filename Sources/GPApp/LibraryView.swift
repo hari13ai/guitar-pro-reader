@@ -39,7 +39,7 @@ struct LibraryView: View {
             Text(language.t(.library))
                 .font(.headline)
             Text("\(store.library.entries.count)")
-                .font(.caption.monospacedDigit())
+                .font(Theme.controlLabelSmall.monospacedDigit())
                 .foregroundStyle(Theme.secondaryText)
             Spacer()
             Button(language.t(.importScores)) { onImportFiles() }
@@ -59,14 +59,14 @@ struct LibraryView: View {
     }
 
     private var controls: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: Theme.panelSpacing) {
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass")
                     .foregroundStyle(Theme.secondaryText)
                 TextField(language.t(.librarySearch), text: $search)
                     .textFieldStyle(.plain)
             }
-            .padding(.horizontal, 8)
+            .padding(.horizontal, LayoutGrid.gap)
             .padding(.vertical, 5)
             .insetCard()
             Picker("", selection: $filter) {
@@ -89,9 +89,9 @@ struct LibraryView: View {
         let filtered = store.library.filtered(search: search,
                                               filter: filter)
         if filtered.isEmpty {
-            VStack(spacing: 10) {
+            VStack(spacing: Theme.panelSpacing) {
                 Image(systemName: "music.note.list")
-                    .font(.system(size: 34))
+                    .font(.largeTitle)
                     .foregroundStyle(Theme.secondaryText)
                 Text(language.t(.libraryEmpty))
                     .font(.callout)
@@ -109,7 +109,7 @@ struct LibraryView: View {
                             unknownLabel: language.t(.unknownArtist)),
                                 id: \.artist) { group in
                             Text(group.artist)
-                                .font(.caption.bold())
+                                .font(Theme.sectionHeader)
                                 .foregroundStyle(Theme.secondaryText)
                                 .padding(.horizontal,
                                          Theme.stripPaddingH)
@@ -131,7 +131,7 @@ struct LibraryView: View {
     }
 
     private func row(_ entry: LibraryEntry) -> some View {
-        HStack(spacing: 10) {
+        HStack(spacing: Theme.panelSpacing) {
             Button {
                 store.library.toggleFavorite(hash: entry.id)
             } label: {
@@ -140,6 +140,7 @@ struct LibraryView: View {
                                      ? Theme.chord : Theme.secondaryText)
             }
             .buttonStyle(.plain)
+            .touchHitArea()
             .accessibilityLabel(language.t(entry.favorite
                                            ? .unfavorite : .favorite))
             .hoverTip(language.t(entry.favorite
@@ -151,7 +152,7 @@ struct LibraryView: View {
                     .truncationMode(.tail)
                     .hoverTip(entry.title)
                 Text(rowSubtitle(entry))
-                    .font(.caption2)
+                    .font(Theme.metadata)
                     .foregroundStyle(Theme.secondaryText)
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -245,7 +246,7 @@ struct LibraryPanelView: View {
                 .buttonStyle(.plain)
                 .hoverTip(language.t(.tipNewFolder))
             }
-            .padding(.horizontal, 8).padding(.vertical, 5)
+            .padding(.horizontal, LayoutGrid.gap).padding(.vertical, 5)
             .insetCard()
             Picker("", selection: $filter) {
                 Text(language.t(.libraryAll)).tag(LibraryFilter.all)
@@ -256,16 +257,16 @@ struct LibraryPanelView: View {
             .pickerStyle(.segmented).labelsHidden()
             folderChips
             Text(language.t(.libraryDropHint))
-                .font(.caption2).foregroundStyle(Theme.secondaryText)
+                .font(Theme.hint).foregroundStyle(Theme.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
             if visible.isEmpty {
                 Text(language.t(.libraryEmpty))
-                    .font(.caption).foregroundStyle(Theme.secondaryText)
+                    .font(Theme.controlLabelSmall).foregroundStyle(Theme.secondaryText)
             } else {
                 ForEach(visible) { entry in row(entry) }
             }
         }
-        .padding(12)
+        .padding(LayoutGrid.mediumGap)
         .panelCard()
         .overlay {
             if dropTargeted {
@@ -337,20 +338,20 @@ struct LibraryPanelView: View {
     private func chip(_ title: String, selected: Bool,
                       action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 4) {
-                Image(systemName: "folder").font(.caption2)
-                Text(title).font(.caption).lineLimit(1)
+            HStack(spacing: LayoutGrid.tightGap) {
+                Image(systemName: "folder").font(Theme.metadata)
+                Text(title).font(Theme.controlLabelSmall).lineLimit(1)
             }
-            .padding(.horizontal, 8).padding(.vertical, 4)
+            .padding(.horizontal, LayoutGrid.gap).padding(.vertical, 4)
             .background(selected ? Theme.selection.opacity(0.25)
                                  : Theme.inset)
-            .clipShape(RoundedRectangle(cornerRadius: 6))
+            .clipShape(RoundedRectangle(cornerRadius: Theme.panelRadius))
         }
         .buttonStyle(.plain)
     }
 
     private func row(_ entry: LibraryEntry) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: LayoutGrid.gap) {
             Button {
                 store.library.toggleFavorite(hash: entry.id)
             } label: {
@@ -364,7 +365,7 @@ struct LibraryPanelView: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(entry.title).font(.callout).lineLimit(1)
                     .truncationMode(.tail).hoverTip(entry.title)
-                Text(subtitle(entry)).font(.caption2)
+                Text(subtitle(entry)).font(Theme.metadata)
                     .foregroundStyle(Theme.secondaryText)
                     .lineLimit(1).truncationMode(.tail)
             }

@@ -49,21 +49,30 @@ public struct PitchFrame: Sendable {
     public var chordPitches: [ChordPitch]
     /// RMS of the most recent hop (raw input scale).
     public var rms: Double
+    /// Peak absolute sample of the hop (raw input scale), for
+    /// the input meter and clip detection.
+    public var peak: Double
     public var isOnset: Bool
     /// Stream time of the window end, in seconds of audio processed.
     public var streamTime: Double
     public init(primary: DetectedPitch?, chordPitches: [ChordPitch],
-                rms: Double, isOnset: Bool, streamTime: Double) {
+                rms: Double, peak: Double = 0, isOnset: Bool,
+                streamTime: Double) {
         self.primary = primary
         self.chordPitches = chordPitches
         self.rms = rms
+        self.peak = peak
         self.isOnset = isOnset
         self.streamTime = streamTime
     }
 }
 
-/// Stateful tracker. `process` must be called from one serial queue;
-/// the configuration properties may be set from any thread.
+/// Stateful tracker. All stream state is confined to an internal
+/// serial queue: `process` runs synchronously on it and `reset`
+/// is enqueued on the same queue, so a reset from the main thread
+/// can never race an in-flight analysis (the old contract relied
+/// on every caller remembering the queue rule). Configuration
+/// properties may be set from any thread.
 public final class PitchTracker: @unchecked Sendable {
     // Constants mirrored by Tools/check_feedback.py.
     public static let decimationTargetRate = 24000.0
@@ -88,7 +97,11 @@ public final class PitchTracker: @unchecked Sendable {
     public static let onsetRefractorySeconds = 0.07
 
     private let lock = NSLock()
+    /// Serial queue owning every piece of stream state below.
+    private let stateQueue = DispatchQueue(
+        label: "instpro.pitch-tracker-state", qos: .userInitiated)
     private var _rmsGate = 0.004
+    private var _referenceFrequency = 440.0
     private var _wantsChordAnalysis = false
     private var _expectedMidiRange: ClosedRange<Int>?
 
@@ -96,6 +109,26 @@ public final class PitchTracker: @unchecked Sendable {
     public var rmsGate: Double {
         get { lock.lock(); defer { lock.unlock() }; return _rmsGate }
         set { lock.lock(); _rmsGate = newValue; lock.unlock() }
+    }
+    /// Tuning reference A4 in Hz (415...466, default 440).
+    /// Detected MIDI numbers are relative to it, so a tuner
+    /// calibrated to A442 reads 0 cents at 442 Hz.
+    public var referenceFrequency: Double {
+        get {
+            lock.lock(); defer { lock.unlock() }
+            return _referenceFrequency
+        }
+        set {
+            lock.lock()
+            _referenceFrequency = min(466, max(415, newValue))
+            lock.unlock()
+            // Chord-grid coefficients depend on the reference;
+            // rebuild them on the state queue.
+            stateQueue.async { [weak self] in
+                guard let self, self.rawSampleRate > 0 else { return }
+                self.configure(sampleRate: self.rawSampleRate)
+            }
+        }
     }
     /// Run the (more expensive) chord analysis on alternate hops.
     public var wantsChordAnalysis: Bool {
@@ -131,7 +164,14 @@ public final class PitchTracker: @unchecked Sendable {
 
     public init() {}
 
+    /// Enqueued on the state queue, in order with `process`
+    /// calls already submitted: pending analysis finishes first,
+    /// then the stream state clears.
     public func reset() {
+        stateQueue.async { [self] in resetLocked() }
+    }
+
+    private func resetLocked() {
         rawBuffer = []
         rawSampleRate = 0
         samplesSinceHop = 0
@@ -146,13 +186,32 @@ public final class PitchTracker: @unchecked Sendable {
     /// Feed raw mono samples; returns one frame per completed hop.
     public func process(samples: [Float], sampleRate: Double)
         -> [PitchFrame] {
-        guard sampleRate > 0, !samples.isEmpty else { return [] }
+        stateQueue.sync {
+            processLocked(samples: samples, sampleRate: sampleRate)
+        }
+    }
+
+    private func processLocked(samples input: [Float],
+                               sampleRate: Double) -> [PitchFrame] {
+        guard sampleRate.isFinite,
+              (8_000...384_000).contains(sampleRate),
+              !input.isEmpty else { return [] }
+        // Backpressure: a caller that fell behind (queue backlog,
+        // huge tap buffer) must not make analysis chew through
+        // seconds of stale audio hop by hop. Keep only the most
+        // recent ~0.35 s; stream time still advances by the full
+        // input so timestamps stay honest.
+        let maxChunkSamples = 16_384
+        let samples = input.count > maxChunkSamples
+            ? Array(input.suffix(maxChunkSamples)) : input
+        let droppedSamples = input.count - samples.count
         if sampleRate != rawSampleRate {
             configure(sampleRate: sampleRate)
         }
         rawBuffer.append(contentsOf: samples)
-        totalSamples += Int64(samples.count)
+        totalSamples += Int64(input.count)
         samplesSinceHop += samples.count
+        _ = droppedSamples
         // Keep only what the slowest window needs, plus slack.
         let keep = Self.slowWindow * decimationFactor + 8192
         if rawBuffer.count > keep {
@@ -188,7 +247,8 @@ public final class PitchTracker: @unchecked Sendable {
         }
         goertzelCoefficients = [:]
         for midi in Self.chordGridLowMidi...Self.chordGridHighMidi {
-            let frequency = 440 * pow(2, Double(midi - 69) / 12)
+            let frequency = referenceFrequency
+                * pow(2, Double(midi - 69) / 12)
             goertzelCoefficients[midi] = 2 * cos(
                 2 * Double.pi * frequency / decimatedRate)
         }
@@ -252,10 +312,12 @@ public final class PitchTracker: @unchecked Sendable {
         let gate = rmsGate
         // Hop RMS from the raw tail.
         var sumSquares = 0.0
+        var hopPeak = 0.0
         let hopStart = max(0, rawBuffer.count - hopRawSamples)
         for index in hopStart..<rawBuffer.count {
             let value = Double(rawBuffer[index])
             sumSquares += value * value
+            hopPeak = max(hopPeak, abs(value))
         }
         let hopCount = max(1, rawBuffer.count - hopStart)
         let hopRms = (sumSquares / Double(hopCount)).squareRoot()
@@ -275,7 +337,8 @@ public final class PitchTracker: @unchecked Sendable {
         else {
             lastChordPitches = []
             return PitchFrame(primary: nil, chordPitches: [],
-                              rms: hopRms, isOnset: isOnset,
+                              rms: hopRms, peak: hopPeak,
+                              isOnset: isOnset,
                               streamTime: streamTime)
         }
         let decimatedRate = rawSampleRate / Double(decimationFactor)
@@ -283,7 +346,8 @@ public final class PitchTracker: @unchecked Sendable {
         let fast = Self.yin(samples: fastSamples, sampleRate: decimatedRate,
                             minFrequency: Self.fastMinFrequency,
                             maxFrequency: Self.maxFrequency,
-                            integration: Self.fastIntegration)
+                            integration: Self.fastIntegration,
+                            referenceFrequency: referenceFrequency)
         let hint = expectedMidiRange
         let expectsLow = (hint?.lowerBound ?? 99) < 55
         var primary = fast
@@ -296,10 +360,12 @@ public final class PitchTracker: @unchecked Sendable {
                 // Narrow the lag range around the expected notes:
                 // cheaper and avoids octave-down false locks.
                 slowMin = max(Self.slowMinFrequency,
-                              440 * pow(2, Double(hint.lowerBound - 69)
+                              referenceFrequency
+                                  * pow(2, Double(hint.lowerBound - 69)
                                         / 12) * 0.89)
                 slowMax = min(Self.maxFrequency,
-                              440 * pow(2, Double(hint.upperBound - 69)
+                              referenceFrequency
+                                  * pow(2, Double(hint.upperBound - 69)
                                         / 12) * 1.12)
             }
             if slowMax > slowMin,
@@ -307,7 +373,9 @@ public final class PitchTracker: @unchecked Sendable {
                                    sampleRate: decimatedRate,
                                    minFrequency: slowMin,
                                    maxFrequency: slowMax,
-                                   integration: Self.slowIntegration),
+                                   integration: Self.slowIntegration,
+                                   referenceFrequency:
+                                       referenceFrequency),
                slow.confidence >= (fast?.confidence ?? 0) - 0.1 {
                 primary = slow
             }
@@ -323,8 +391,8 @@ public final class PitchTracker: @unchecked Sendable {
         }
         let chord = lastChordPitches
         return PitchFrame(primary: primary, chordPitches: chord,
-                          rms: hopRms, isOnset: isOnset,
-                          streamTime: streamTime)
+                          rms: hopRms, peak: hopPeak,
+                          isOnset: isOnset, streamTime: streamTime)
     }
 
     /// YIN with a fixed integration length anchored at the window end,
@@ -332,7 +400,9 @@ public final class PitchTracker: @unchecked Sendable {
     /// integration * lagRange regardless of window size.
     static func yin(samples: [Float], sampleRate: Double,
                     minFrequency: Double, maxFrequency: Double,
-                    integration: Int) -> DetectedPitch? {
+                    integration: Int,
+                    referenceFrequency: Double = 440)
+        -> DetectedPitch? {
         let count = samples.count
         let maxLag = min(Int(sampleRate / minFrequency), count - integration)
         let minLag = max(2, Int(sampleRate / maxFrequency))
@@ -394,7 +464,7 @@ public final class PitchTracker: @unchecked Sendable {
         let frequency = sampleRate / (Double(bestLag) + shift)
         guard frequency > 0 else { return nil }
         return DetectedPitch(
-            midi: 69 + 12 * log2(frequency / 440),
+            midi: 69 + 12 * log2(frequency / referenceFrequency),
             frequency: frequency,
             confidence: max(0, min(1, 1 - cmndf[bestLag])))
     }
@@ -446,11 +516,12 @@ public final class PitchTracker: @unchecked Sendable {
             for harmonic in 0..<4 {
                 let key = midi + offsets[harmonic]
                 let amplitude = weights[harmonic] * fundamental
-                let keyFrequency = 440 * pow(2, Double(key - 69) / 12)
+                let keyFrequency = referenceFrequency
+                    * pow(2, Double(key - 69) / 12)
                 for delta in -3...3 {
                     let neighbor = key + delta
                     guard residual[neighbor] != nil else { continue }
-                    let neighborFrequency = 440
+                    let neighborFrequency = referenceFrequency
                         * pow(2, Double(neighbor - 69) / 12)
                     let offsetHz = abs(neighborFrequency - keyFrequency)
                     let ratio = offsetHz / binHz

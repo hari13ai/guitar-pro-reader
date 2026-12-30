@@ -375,6 +375,128 @@ final class AudioOverloadMonitor: @unchecked Sendable {
     }
 }
 
+/// Preallocated ring buffer between the input tap and the
+/// analysis queue. The tap callback (real-time thread) writes
+/// mono samples straight into fixed storage: no allocation, no
+/// array growth. When analysis falls behind, the oldest frames
+/// are dropped (counted in `droppedFrames`) instead of the
+/// queue accumulating unbounded stale audio — pitch feedback
+/// cares about *now*, not about every sample.
+final class AnalysisRingBuffer: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage: [Float]
+    private var readIndex = 0
+    private var writeIndex = 0
+    private var count = 0
+    private var sampleRate: Double = 0
+    private var drainScheduled = false
+    private(set) var generation = 0
+    private(set) var droppedFrames: Int64 = 0
+
+    init(capacity: Int = 32_768) {
+        storage = [Float](repeating: 0, count: capacity)
+    }
+
+    /// Tap-side write. Returns true when the caller must schedule
+    /// a drain on the analysis queue (exactly one drain loop runs
+    /// at a time; it keeps going until the ring is empty).
+    func write(channels: UnsafePointer<UnsafeMutablePointer<Float>>,
+               frames: Int, channelCount: Int,
+               selectedChannel: Int, rate: Double) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        if rate != sampleRate {
+            readIndex = 0
+            writeIndex = 0
+            count = 0
+            sampleRate = rate
+        }
+        let capacity = storage.count
+        let extract = selectedChannel >= 1
+            && selectedChannel <= channelCount
+        for frame in 0..<frames {
+            let mono: Float
+            if extract {
+                mono = channels[selectedChannel - 1][frame]
+            } else if channelCount == 1 {
+                mono = channels[0][frame]
+            } else {
+                var sum: Float = 0
+                for channel in 0..<channelCount {
+                    sum += channels[channel][frame]
+                }
+                mono = sum / Float(channelCount)
+            }
+            if count == capacity {
+                // Drop the oldest frame (backpressure).
+                readIndex = (readIndex + 1) % capacity
+                count -= 1
+                droppedFrames += 1
+            }
+            storage[writeIndex] = mono
+            writeIndex = (writeIndex + 1) % capacity
+            count += 1
+        }
+        if !drainScheduled, count > 0 {
+            drainScheduled = true
+            return true
+        }
+        return false
+    }
+
+    /// Analysis-side drain of up to `maxFrames` into `scratch`
+    /// (resized by the caller once; no per-drain allocation in
+    /// the ring itself). Returns frames copied (0 = empty, drain
+    /// loop ends), the stream rate and the ring generation.
+    func drain(into scratch: inout [Float], maxFrames: Int)
+        -> (frames: Int, rate: Double, generation: Int) {
+        lock.lock()
+        defer { lock.unlock() }
+        let frames = min(count, maxFrames, scratch.count)
+        guard frames > 0 else {
+            drainScheduled = false
+            return (0, sampleRate, generation)
+        }
+        let capacity = storage.count
+        for index in 0..<frames {
+            scratch[index] = storage[(readIndex + index) % capacity]
+        }
+        readIndex = (readIndex + frames) % capacity
+        count -= frames
+        if count == 0 { drainScheduled = false }
+        return (frames, sampleRate, generation)
+    }
+
+    /// Clears pending audio and invalidates any drain already
+    /// queued (stop / restart / device change).
+    func clear() {
+        lock.lock()
+        readIndex = 0
+        writeIndex = 0
+        count = 0
+        drainScheduled = false
+        generation += 1
+        lock.unlock()
+    }
+
+    var currentGeneration: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return generation
+    }
+
+    var dropped: Int64 {
+        lock.lock()
+        defer { lock.unlock() }
+        return droppedFrames
+    }
+}
+
+/// Reusable analysis scratch (analysis-queue confined).
+final class AnalysisScratch: @unchecked Sendable {
+    var samples = [Float](repeating: 0, count: 8192)
+}
+
 /// Guitar monitoring + tuner + pitch tracking for note feedback.
 /// Owns a dedicated AVAudioEngine so the playback graph is never
 /// disturbed. Starting is guarded against double-taps and the chain
@@ -397,8 +519,33 @@ final class LiveAudioController: ObservableObject {
     /// does not invalidate the whole panel 60x/s. `inputLevel`
     /// above stays the coarse published value.
     private(set) var rawInputLevel: Double = 0
+    /// True input peak (0...1+, unscaled) and a clip latch
+    /// (peak >= 0.99 within the last 2 s) for the input meter.
+    private(set) var rawInputPeak: Double = 0
+    private(set) var inputClipped: Bool = false
+    private var lastClipAt = Date.distantPast
+    /// Tuner calibration A4 (Hz), persisted; drives the pitch
+    /// tracker's reference and the tuner readout.
+    @Published var a4Reference: Double =
+        UserDefaults.standard.object(forKey: "tunerA4Reference")
+            as? Double ?? 440 {
+        didSet {
+            let clamped = min(466, max(415, a4Reference))
+            if clamped != a4Reference { a4Reference = clamped }
+            UserDefaults.standard.set(clamped,
+                                      forKey: "tunerA4Reference")
+            pitchTracker.referenceFrequency = clamped
+        }
+    }
     @Published private(set) var detectedFrequency: Double? = nil
     @Published private(set) var permissionDenied = false
+    /// Last start/engine failure, for UI state; failures also go
+    /// through `onError` so DocumentStore can toast them. A
+    /// failed start never leaves a half-built engine behind.
+    @Published private(set) var lastError: String? = nil
+    var onError: (@MainActor (String) -> Void)?
+    /// Frames dropped by analysis backpressure (ring overflow).
+    @Published private(set) var droppedAnalysisFrames: Int64 = 0
     @Published var inputDevices: [AudioDeviceInfo] = []
     @Published var outputDevices: [AudioDeviceInfo] = []
     @Published var selectedInputID: String = "" {
@@ -609,8 +756,14 @@ final class LiveAudioController: ObservableObject {
     private nonisolated let analysisQueue = DispatchQueue(
         label: "guitarproreader.pitch-analysis", qos: .userInitiated)
     private nonisolated let overloadMonitor = AudioOverloadMonitor()
+    private nonisolated let analysisRing = AnalysisRingBuffer()
+    private nonisolated let analysisScratch = AnalysisScratch()
+    /// Bumped by stop(): a permission callback landing after the
+    /// user already stopped must not start the engine.
+    private var startGeneration = 0
 
     init() {
+        pitchTracker.referenceFrequency = a4Reference
         let defaults = UserDefaults.standard
         if defaults.object(forKey: "liveInputChannel") != nil {
             inputChannel = defaults.integer(forKey: "liveInputChannel")
@@ -826,26 +979,39 @@ final class LiveAudioController: ObservableObject {
     func start() {
         guard !isMonitoring, !isStarting else { return }
         isStarting = true
+        lastError = nil
+        startGeneration += 1
+        let generation = startGeneration
         AVCaptureDevice.requestAccess(for: .audio) { [weak self] granted in
             Task { @MainActor in
-                guard let self else { return }
+                guard let self,
+                      generation == self.startGeneration else {
+                    return
+                }
                 self.permissionDenied = !granted
                 if granted {
                     self.buildAndStart()
+                } else {
+                    self.lastError = "microphone-permission-denied"
                 }
                 self.isStarting = false
             }
         }
     }
 
-    func stop() {
+    /// Removes the tap, stops the engine and detaches every
+    /// hosted unit. Used by stop() and by every failure path, so
+    /// a failed start leaves no half-built graph behind.
+    private func teardownEngine() {
         engine?.inputNode.removeTap(onBus: 0)
         engine?.stop()
         if let engine {
-            for unit in monitorPluginUnits where unit.engine === engine {
+            for unit in monitorPluginUnits
+            where unit.engine === engine {
                 engine.detach(unit)
             }
-            if let monitorPDCNode, monitorPDCNode.engine === engine {
+            if let monitorPDCNode,
+               monitorPDCNode.engine === engine {
                 engine.detach(monitorPDCNode)
             }
         }
@@ -853,11 +1019,33 @@ final class LiveAudioController: ObservableObject {
         engine = nil
         inputMixer = nil
         gateMixer = nil
+    }
+
+    private func failStart(_ message: String) {
+        teardownEngine()
+        analysisRing.clear()
         isMonitoring = false
         inputLevel = 0
         rawInputLevel = 0
         renderLoad = 0
         detectedFrequency = nil
+        lastError = message
+        onError?(message)
+    }
+
+    func stop() {
+        startGeneration += 1
+        isStarting = false
+        teardownEngine()
+        analysisRing.clear()
+        isMonitoring = false
+        inputLevel = 0
+        rawInputLevel = 0
+        renderLoad = 0
+        detectedFrequency = nil
+        // Reset is enqueued on the tracker's own state queue,
+        // ordered after any analysis already submitted; pending
+        // ring drains are invalidated by the generation bump.
         pitchTracker.reset()
         overloadMonitor.reset(graceSeconds: 2.5)
         refreshDeviceAudioInfo()
@@ -905,11 +1093,20 @@ final class LiveAudioController: ObservableObject {
     }
 
     private func buildAndStart() {
+        // Never stack a second graph on a leftover engine.
+        if engine != nil { teardownEngine() }
+        lastError = nil
         #if os(iOS)
         let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.playAndRecord, mode: .default,
-                                 options: [.defaultToSpeaker,
-                                           .allowBluetoothA2DP])
+        do {
+            try session.setCategory(.playAndRecord, mode: .default,
+                                    options: [.defaultToSpeaker,
+                                              .allowBluetoothA2DP])
+        } catch {
+            failStart("audio-session: "
+                + error.localizedDescription)
+            return
+        }
         // Requested sample rate (follow-device leaves the route's
         // rate alone) and I/O buffer duration = frames / rate.
         // Both are preferences; the actual values are read back
@@ -929,7 +1126,13 @@ final class LiveAudioController: ObservableObject {
                 try? session.setPreferredInputNumberOfChannels(channels)
             }
         }
-        try? session.setActive(true)
+        do {
+            try session.setActive(true)
+        } catch {
+            failStart("audio-session: "
+                + error.localizedDescription)
+            return
+        }
         #endif
 
         let engine = AVAudioEngine()
@@ -982,9 +1185,9 @@ final class LiveAudioController: ObservableObject {
             input.auAudioUnit.channelMap = nil
         }
         let inputFormat = input.outputFormat(forBus: 0)
-        guard inputFormat.channelCount > 0, inputFormat.sampleRate > 0
-        else {
-            isMonitoring = false
+        guard inputFormat.channelCount > 0,
+              inputFormat.sampleRate > 0 else {
+            failStart("audio-input-format-unavailable")
             return
         }
         sampleRate = inputFormat.sampleRate
@@ -1006,7 +1209,10 @@ final class LiveAudioController: ObservableObject {
         #endif
         guard let monoFormat = AVAudioFormat(
             standardFormatWithSampleRate: sampleRate, channels: 1)
-        else { return }
+        else {
+            failStart("audio-format-unavailable")
+            return
+        }
 
         let channelMixer = AVAudioMixerNode()
         let gate = AVAudioMixerNode()
@@ -1104,9 +1310,11 @@ final class LiveAudioController: ObservableObject {
         inputGainRamp.setImmediate(Float(inputGain))
         gateGainRamp.setImmediate(Float(guitarVolume))
 
-        // Analysis tap on the raw input: small buffer so pitch frames
-        // arrive every few milliseconds. The tap only copies samples;
-        // analysis runs on a dedicated queue.
+        // Analysis tap on the raw input: small buffer so pitch
+        // frames arrive every few milliseconds. The tap writes
+        // into the preallocated ring (no allocation on the
+        // real-time thread); analysis drains it on its queue.
+        analysisRing.clear()
         pitchTracker.reset()
         let selectedChannel = inputChannel
         input.installTap(onBus: 0, bufferSize: 512,
@@ -1117,58 +1325,73 @@ final class LiveAudioController: ObservableObject {
         engine.prepare()
         do {
             try engine.start()
+            guard engine.isRunning else {
+                failStart("audio-engine-not-running")
+                return
+            }
             isMonitoring = true
             // Startup transients are not overload: arm the
             // monitor after a grace period.
             overloadMonitor.reset(graceSeconds: 2.5)
             refreshDeviceAudioInfo()
         } catch {
-            isMonitoring = false
+            failStart("audio-engine-start: "
+                + error.localizedDescription)
         }
     }
 
     nonisolated private func processTap(_ buffer: AVAudioPCMBuffer,
                                         selectedChannel: Int) {
-        let arrivalNs = DispatchTime.now().uptimeNanoseconds
         guard let channels = buffer.floatChannelData else { return }
         let frames = Int(buffer.frameLength)
         guard frames > 0 else { return }
-        let channelCount = Int(buffer.format.channelCount)
-        var mono = [Float](repeating: 0, count: frames)
-        if selectedChannel >= 1, selectedChannel <= channelCount {
-            // Channel map normally makes the buffer mono already; if
-            // it still arrives multichannel, extract the chosen one.
-            let source = channels[selectedChannel - 1]
-            for frame in 0..<frames {
-                mono[frame] = source[frame]
-            }
-        } else {
-            for channel in 0..<channelCount {
-                for frame in 0..<frames {
-                    mono[frame] += channels[channel][frame]
-                        / Float(channelCount)
-                }
-            }
-        }
-        let rate = buffer.format.sampleRate
+        let shouldDrain = analysisRing.write(
+            channels: channels, frames: frames,
+            channelCount: Int(buffer.format.channelCount),
+            selectedChannel: selectedChannel,
+            rate: buffer.format.sampleRate)
+        guard shouldDrain else { return }
+        let generation = analysisRing.currentGeneration
         analysisQueue.async { [weak self] in
-            guard let self else { return }
-            let processStartNs = DispatchTime.now().uptimeNanoseconds
-            let pitchFrames = self.pitchTracker.process(
-                samples: mono, sampleRate: rate)
+            self?.drainAnalysis(generation: generation)
+        }
+    }
+
+    /// Analysis-queue drain loop: processes ring contents in
+    /// bounded chunks until empty. If stop/restart bumped the
+    /// ring generation, remaining audio is stale and dropped.
+    nonisolated private func drainAnalysis(generation: Int) {
+        while true {
+            let arrivalNs = DispatchTime.now().uptimeNanoseconds
+            let drained = analysisRing.drain(
+                into: &analysisScratch.samples, maxFrames: 8192)
+            guard drained.frames > 0 else { return }
+            guard drained.generation == generation,
+                  analysisRing.currentGeneration == generation
+            else { return }
+            let mono = Array(
+                analysisScratch.samples[..<drained.frames])
+            let processStartNs =
+                DispatchTime.now().uptimeNanoseconds
+            let pitchFrames = pitchTracker.process(
+                samples: mono, sampleRate: drained.rate)
             let processingNs = DispatchTime.now().uptimeNanoseconds
                 - processStartNs
-            let overload = self.overloadMonitor.record(
+            let overload = overloadMonitor.record(
                 arrivalNs: arrivalNs, processingNs: processingNs,
-                frames: frames, sampleRate: rate)
+                frames: drained.frames, sampleRate: drained.rate)
             if overload.shouldStepUp {
                 Task { @MainActor [weak self] in
                     self?.handleOverloadStepUp()
                 }
             }
-            guard !pitchFrames.isEmpty else { return }
+            guard !pitchFrames.isEmpty else { continue }
+            let dropped = analysisRing.dropped
             Task { @MainActor [weak self] in
                 guard let self, self.isMonitoring else { return }
+                if self.droppedAnalysisFrames != dropped {
+                    self.droppedAnalysisFrames = dropped
+                }
                 for frame in pitchFrames {
                     // Noise gate with smoothing, per hop so it no
                     // longer lags a whole tap buffer behind.
@@ -1189,6 +1412,13 @@ final class LiveAudioController: ObservableObject {
                 }
                 self.rawInputLevel = min(1, (pitchFrames
                     .map(\.rms).max() ?? 0) * 4)
+                self.rawInputPeak = pitchFrames.map(\.peak)
+                    .max() ?? 0
+                if self.rawInputPeak >= 0.99 {
+                    self.lastClipAt = Date()
+                }
+                self.inputClipped = Date()
+                    .timeIntervalSince(self.lastClipAt) < 2
                 let now = Date()
                 if now.timeIntervalSince(self.lastPublish) > 0.08,
                    let frame = pitchFrames.last {

@@ -18,6 +18,14 @@ enum ExportService {
         var capoSimulation: Int
         var speed: Double
         var synthMuted: Bool
+        /// Export the performance as played: repeats expanded
+        /// (default) or the written form only.
+        var expandRepeats: Bool = true
+        /// Practice speed is a rehearsal aid, not part of the
+        /// song: exports render at written tempo unless the
+        /// user explicitly asks to keep the practice speed.
+        var usePracticeSpeed: Bool = false
+        var a4Reference: Double = 440
     }
 
     private static func options(_ settings: AudioSettings,
@@ -25,7 +33,9 @@ enum ExportService {
                                 sampleProvider: NoteSampleProvider?)
         -> RenderOptions {
         var options = RenderOptions()
-        options.speed = settings.speed
+        options.speed = settings.usePracticeSpeed ? settings.speed : 1
+        options.repeatExpand = settings.expandRepeats
+        options.a4Reference = settings.a4Reference
         options.tones = settings.tones
         options.transpose = settings.transpose
         options.capoSimulation = settings.capoSimulation
@@ -33,8 +43,13 @@ enum ExportService {
         options.tailSeconds = 1.5
         if let stemTrack {
             // Stems ignore mute/solo/focus: every track renders at
-            // its own mixer volume/pan, ready for a DAW.
+            // its own mixer volume/pan, ready for a DAW. The
+            // master gain is referenced to the full track set so
+            // a stem keeps its in-mix level (stems sum to the
+            // mix balance, not to N solo-normalized renders).
             options.focusTrack = stemTrack
+            options.gainReferenceTracks =
+                Array(settings.score.tracks.indices)
         } else if settings.synthMuted {
             options.mutedTracks = Set(settings.score.tracks.indices)
         } else {
@@ -45,34 +60,197 @@ enum ExportService {
         return options
     }
 
-    /// Full-mix WAV data. Call from a detached task.
-    static func wavData(settings: AudioSettings,
-                        sampleProvider: NoteSampleProvider?) -> Data {
-        let audio = Synth.render(
-            score: settings.score,
-            options: options(settings, stemTrack: nil,
-                             sampleProvider: sampleProvider))
-        return WavWriter.data(samples: audio.samples,
-                              sampleRate: audio.sampleRate)
+    // MARK: Streaming audio export with cancellation
+    //
+    // Renders window by window (RenderSession) and writes PCM
+    // incrementally, so a long score never resides in memory as
+    // one Float buffer + one Data copy. Cancellation is checked
+    // between windows; DocumentStore invalidates in-flight
+    // exports when the score changes, so an export of the old
+    // song cannot finish and pop a save panel over the new one
+    // (the legacy Data APIs below return empty on invalidation;
+    // the UI should treat empty as "cancelled, do not present").
+
+    enum ExportError: Error, Equatable, Sendable {
+        case cancelled
+        case tooLarge
     }
 
-    /// One WAV per track: (file name, data). Call detached.
+    private static let generationLock = NSLock()
+    private static var exportGeneration = 0
+
+    /// Token for an export starting now.
+    static func beginExport() -> Int {
+        generationLock.lock()
+        defer { generationLock.unlock() }
+        return exportGeneration
+    }
+
+    /// Cancels every in-flight export (score changed / new song).
+    static func invalidateInFlightExports() {
+        generationLock.lock()
+        exportGeneration += 1
+        generationLock.unlock()
+    }
+
+    private static func isCurrent(_ generation: Int) -> Bool {
+        generationLock.lock()
+        defer { generationLock.unlock() }
+        return generation == exportGeneration
+    }
+
+    private static let exportWindowSeconds = 8.0
+
+    /// Streams the full mix to `url`. Throws `.cancelled` when
+    /// the task is cancelled or the export was invalidated
+    /// (score switch); the partial file is removed either way.
+    static func writeWav(settings: AudioSettings,
+                         sampleProvider: NoteSampleProvider?,
+                         to url: URL,
+                         generation: Int? = nil) throws {
+        try writeWav(settings: settings, stemTrack: nil,
+                     sampleProvider: sampleProvider, to: url,
+                     generation: generation ?? beginExport())
+    }
+
+    private static func writeWav(settings: AudioSettings,
+                                 stemTrack: Int?,
+                                 sampleProvider: NoteSampleProvider?,
+                                 to url: URL,
+                                 generation: Int) throws {
+        let session = RenderSession(
+            score: settings.score,
+            options: options(settings, stemTrack: stemTrack,
+                             sampleProvider: sampleProvider))
+        let plan = session.plan
+        guard plan.totalSeconds.isFinite, plan.totalSeconds >= 0
+        else { throw ExportError.tooLarge }
+        // RIFF limit is checked before rendering a single window.
+        let estimatedFrames = Int64(
+            (plan.totalSeconds * plan.sampleRate).rounded(.up))
+        do {
+            try WavWriter.checkFrameCount(estimatedFrames)
+        } catch {
+            throw ExportError.tooLarge
+        }
+        let writer: WavWriter.StreamWriter
+        do {
+            writer = try WavWriter.StreamWriter(
+                url: url, sampleRate: plan.sampleRate)
+        } catch let error as WavWriter.WavError {
+            throw error == .cancelled
+                ? ExportError.cancelled : ExportError.tooLarge
+        }
+        do {
+            var start = 0.0
+            while start < plan.totalSeconds {
+                if Task.isCancelled || !isCurrent(generation) {
+                    throw ExportError.cancelled
+                }
+                let duration = min(exportWindowSeconds,
+                                   plan.totalSeconds - start)
+                let samples = session.renderWindow(
+                    start: start, duration: duration)
+                if Task.isCancelled || !isCurrent(generation) {
+                    throw ExportError.cancelled
+                }
+                try writer.write(samples: samples)
+                start += duration
+            }
+            try writer.finish()
+        } catch {
+            writer.abort()
+            try? FileManager.default.removeItem(at: url)
+            if let wavError = error as? WavWriter.WavError {
+                throw wavError == .cancelled
+                    ? ExportError.cancelled : ExportError.tooLarge
+            }
+            throw error
+        }
+    }
+
+    /// Streams one WAV per track into `directory` (created if
+    /// needed), returning the written file URLs. On cancel,
+    /// every file this call created is removed.
+    @discardableResult
+    static func writeStems(settings: AudioSettings,
+                           sampleProvider: NoteSampleProvider?,
+                           toDirectory directory: URL,
+                           generation: Int? = nil) throws -> [URL] {
+        let generation = generation ?? beginExport()
+        try FileManager.default.createDirectory(
+            at: directory, withIntermediateDirectories: true)
+        var written: [URL] = []
+        do {
+            for (index, track) in settings.score.tracks.enumerated() {
+                if Task.isCancelled || !isCurrent(generation) {
+                    throw ExportError.cancelled
+                }
+                let safeName = track.name.isEmpty
+                    ? "Track \(index + 1)"
+                    : track.name
+                        .replacingOccurrences(of: "/", with: "-")
+                        .replacingOccurrences(of: ":", with: "-")
+                let url = directory.appendingPathComponent(
+                    String(format: "%02d %@.wav", index + 1, safeName))
+                try writeWav(settings: settings, stemTrack: index,
+                             sampleProvider: sampleProvider, to: url,
+                             generation: generation)
+                written.append(url)
+            }
+            return written
+        } catch {
+            for url in written {
+                try? FileManager.default.removeItem(at: url)
+            }
+            throw error
+        }
+    }
+
+    /// Full-mix WAV data for the current save-panel flow. The
+    /// render itself streams through a temp file (bounded
+    /// memory); only the final Data the panel API requires is
+    /// loaded. Empty Data = cancelled/invalidated/too large:
+    /// callers must not present a save panel for it.
+    /// Call from a detached task.
+    static func wavData(settings: AudioSettings,
+                        sampleProvider: NoteSampleProvider?) -> Data {
+        let generation = beginExport()
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent(
+                "instpro-export-\(UUID().uuidString).wav")
+        defer { try? FileManager.default.removeItem(at: url) }
+        do {
+            try writeWav(settings: settings,
+                         sampleProvider: sampleProvider, to: url,
+                         generation: generation)
+            return try Data(contentsOf: url)
+        } catch {
+            return Data()
+        }
+    }
+
+    /// One WAV per track: (file name, data). Same streaming and
+    /// empty-on-cancel contract as `wavData`. Call detached.
     static func stems(settings: AudioSettings,
                       sampleProvider: NoteSampleProvider?)
         -> [(name: String, data: Data)] {
-        settings.score.tracks.enumerated().map { index, track in
-            let audio = Synth.render(
-                score: settings.score,
-                options: options(settings, stemTrack: index,
-                                 sampleProvider: sampleProvider))
-            let safeName = track.name.isEmpty
-                ? "Track \(index + 1)"
-                : track.name.replacingOccurrences(of: "/", with: "-")
-                    .replacingOccurrences(of: ":", with: "-")
-            return (name: String(format: "%02d %@.wav", index + 1,
-                                 safeName),
-                    data: WavWriter.data(samples: audio.samples,
-                                         sampleRate: audio.sampleRate))
+        let generation = beginExport()
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(
+                "instpro-stems-\(UUID().uuidString)",
+                isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        do {
+            let urls = try writeStems(
+                settings: settings, sampleProvider: sampleProvider,
+                toDirectory: directory, generation: generation)
+            return try urls.map {
+                (name: $0.lastPathComponent,
+                 data: try Data(contentsOf: $0))
+            }
+        } catch {
+            return []
         }
     }
 

@@ -158,7 +158,8 @@ enum LKey: String, CaseIterable {
     case tipPluginLatency, tipPluginPDC
     // Audio interface settings (buffer / sample rate / latency)
     case audioSettingsTitle, bufferSize, tipBufferSize
-    case numericEntry, numericEntryHint
+    case numericEntry, numericEntryHint, adjustValueHint
+    case menuPlayback, menuEditScore, previousMeasure, nextMeasure
     case sampleRate, tipSampleRate, sampleRateFollow
     case currentSampleRate, actualBuffer, estimatedLatency
     case samplesUnit, bufferBalanced, sampleRateDeviceHint
@@ -848,6 +849,11 @@ final class LanguageStore: ObservableObject {
         .bufferSize: ("缓冲区大小", "Buffer Size"),
         .numericEntry: ("输入数值", "Enter Value"),
         .numericEntryHint: ("右键或双击数字直接输入，回车确认，Esc 取消", "Right-click or double-click a number to type a value; Return confirms, Esc cancels"),
+        .adjustValueHint: ("上下滑动调整数值", "Swipe up or down to adjust the value"),
+        .menuPlayback: ("播放", "Playback"),
+        .menuEditScore: ("编辑乐谱", "Edit Score"),
+        .previousMeasure: ("上一小节", "Previous Measure"),
+        .nextMeasure: ("下一小节", "Next Measure"),
         .tipBufferSize: ("声卡 I/O 缓冲：越小延迟越低、CPU 负担越重，太小会爆音。256 为平衡档（默认）；64/128 适合监听练琴，512/1024 适合混音或电脑吃力时。设备可能拒绝或取整，下方显示实际值。", "Interface I/O buffer: smaller means lower latency but more CPU load, and too small crackles. 256 is the balanced default; 64/128 suit live monitoring, 512/1024 suit mixing or a struggling computer. The device may refuse or round the request; the actual value is shown below."),
         .sampleRate: ("采样率", "Sample Rate"),
         .tipSampleRate: ("默认跟随设备当前采样率。选定 44.1/48/96 kHz 会请求声卡切换（影响整台设备，其它软件也会跟着变）；设备不支持的档位会被禁用，切换后显示实际采样率。练琴推荐 48 kHz。", "Follows the device's current rate by default. Choosing 44.1/48/96 kHz asks the interface to switch (device-wide; other apps follow too). Rates the device does not support are disabled, and the actual rate is shown after switching. 48 kHz is recommended for practice."),

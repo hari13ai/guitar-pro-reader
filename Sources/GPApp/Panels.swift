@@ -12,6 +12,14 @@ enum LayoutGrid {
     static let edge: CGFloat = 16        // bar / panel outer padding
     static let control: CGFloat = 32     // unified control height
     static let smallControl: CGFloat = 24
+    static let mediumGap: CGFloat = 12   // card / strip padding
+    /// Minimum hit area: 44 pt on touch (iOS HIG), no-op on
+    /// macOS where the dense 24/32 pt mouse targets stay.
+    #if os(iOS)
+    static let touchTarget: CGFloat = 44
+    #else
+    static let touchTarget: CGFloat = 0
+    #endif
     static let stripWidth: CGFloat = 104 // mixer channel strip
     static let labelColumn: CGFloat = 72 // inspector slider labels
     static let valueColumn: CGFloat = 48 // inspector slider values
@@ -185,7 +193,7 @@ struct HoverTipBubble: View {
     var text: String
     var body: some View {
         Text(text)
-            .font(.caption)
+            .font(Theme.hint)
             .foregroundStyle(Theme.text)
             .lineLimit(4)
             .fixedSize(horizontal: false, vertical: true)
@@ -195,12 +203,10 @@ struct HoverTipBubble: View {
             // Fully opaque near-black fill + bright
             // border + deep shadow: text underneath
             // must never show through the bubble.
-            .background(Color(red: 0.07, green: 0.07,
-                              blue: 0.07))
-            .cornerRadius(6)
-            .overlay(RoundedRectangle(cornerRadius: 6)
-                .stroke(Color.white.opacity(0.32),
-                        lineWidth: 1))
+            .background(Theme.tooltipBackground)
+            .cornerRadius(Theme.panelRadius)
+            .overlay(RoundedRectangle(cornerRadius: Theme.panelRadius)
+                .stroke(Theme.tooltipBorder, lineWidth: 1))
             .shadow(color: Color.black.opacity(0.65),
                     radius: 10, x: 0, y: 3)
     }
@@ -284,7 +290,44 @@ final class TooltipPanelPresenter {
 
 extension View {
     func hoverTip(_ text: String) -> some View {
+        // Same text as the VoiceOver hint: hover does not exist
+        // on iPad / with VoiceOver, the explanation must not
+        // be hover-only.
         modifier(HoverTip(text: text))
+            .accessibilityHint(text)
+    }
+
+    /// Expands the hit area to the platform touch minimum
+    /// (44 pt iOS, unchanged on macOS) without changing the
+    /// drawn control on macOS.
+    func touchHitArea() -> some View {
+        frame(minWidth: LayoutGrid.touchTarget,
+              minHeight: LayoutGrid.touchTarget)
+            .contentShape(Rectangle())
+    }
+
+    /// Filled play-green primary button with black text
+    /// (9.5:1); .borderedProminent put white on the green
+    /// tint at 2.2:1.
+    func prominentAccentButton() -> some View {
+        modifier(ProminentAccentButton())
+    }
+}
+
+private struct ProminentAccentButton: ViewModifier {
+    @Environment(\.isEnabled) private var isEnabled
+    func body(content: Content) -> some View {
+        content
+            .buttonStyle(.plain)
+            .font(Theme.controlLabel.bold())
+            .foregroundStyle(Theme.onAccent)
+            .padding(.horizontal, LayoutGrid.mediumGap)
+            .frame(minHeight: max(LayoutGrid.control,
+                                  LayoutGrid.touchTarget))
+            .background(Theme.playGreen)
+            .cornerRadius(Theme.controlRadius)
+            .opacity(isEnabled ? 1 : 0.45)
+            .contentShape(Rectangle())
     }
 }
 
@@ -296,7 +339,7 @@ struct PanelSection<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: LayoutGrid.gap) {
             Text(title)
-                .font(.caption.bold())
+                .font(Theme.panelTitle)
                 .foregroundStyle(Theme.secondaryText)
                 .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
@@ -304,14 +347,15 @@ struct PanelSection<Content: View>: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity,
                alignment: .topLeading)
-        .padding(12)
+        .padding(LayoutGrid.mediumGap)
         .panelCard()
     }
 }
 
 /// Small square M/S toggle used by the track list and mixer strips.
 /// Mute lights red, solo lights amber (the two Logic conventions);
-/// everything else in the chrome stays gray/blue/green.
+/// everything else in the chrome stays gray/orange/green. Lit
+/// state uses black text on the fill (white was 2.4:1 on amber).
 struct MSButton: View {
     var label: String
     var isOn: Bool
@@ -324,9 +368,11 @@ struct MSButton: View {
     var body: some View {
         Button(action: action) {
             Text(label)
-                .font(.caption2.bold())
-                .foregroundStyle(isOn ? Color.white : Theme.secondaryText)
-                .frame(width: width, height: LayoutGrid.smallControl)
+                .font(Theme.metadata.bold())
+                .foregroundStyle(isOn ? Theme.onAccent : Theme.secondaryText)
+                .frame(width: max(width, LayoutGrid.touchTarget),
+                       height: max(LayoutGrid.smallControl,
+                                   LayoutGrid.touchTarget))
                 .contentShape(Rectangle())
                 .background(isOn ? onColor : Theme.panelAlt)
                 .cornerRadius(Theme.controlRadius)
@@ -377,7 +423,7 @@ struct NumericEntryModifier: ViewModifier {
             .popover(isPresented: $showing, arrowEdge: .bottom) {
                 VStack(alignment: .leading, spacing: LayoutGrid.gap) {
                     Text(language.t(.numericEntry))
-                        .font(.caption.bold())
+                        .font(Theme.sectionHeader)
                         .foregroundStyle(Theme.text)
                     TextField("", text: $draft)
                         .textFieldStyle(.roundedBorder)
@@ -390,7 +436,7 @@ struct NumericEntryModifier: ViewModifier {
                          + " – "
                          + String(format: format,
                                   range.upperBound * scale))
-                        .font(.caption2.monospacedDigit())
+                        .font(Theme.metadata.monospacedDigit())
                         .foregroundStyle(Theme.secondaryText)
                 }
                 .padding(LayoutGrid.gap)
@@ -497,7 +543,7 @@ struct LabeledSlider: View {
     var body: some View {
         HStack(spacing: LayoutGrid.gap) {
             Text(label)
-                .font(.caption)
+                .font(Theme.controlLabelSmall)
                 .foregroundStyle(Theme.secondaryText)
                 .lineLimit(1)
                 .truncationMode(.tail)
@@ -512,11 +558,14 @@ struct LabeledSlider: View {
                 if !isEditing { onCommit?() }
             }
             .controlSize(.small)
+            .frame(minHeight: LayoutGrid.touchTarget)
+            .accessibilityLabel(label)
+            .accessibilityValue(String(format: format, displayValue))
             .onChange(of: value) { _ in
                 if !editing { localValue = nil }
             }
             Text(String(format: format, displayValue))
-                .font(.caption.monospacedDigit())
+                .font(Theme.controlLabelSmall.monospacedDigit())
                 .foregroundStyle(Theme.text)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
@@ -527,7 +576,8 @@ struct LabeledSlider: View {
                     range: range, format: format,
                     onCommit: onCommit)
         }
-        .frame(height: LayoutGrid.smallControl)
+        .frame(minHeight: max(LayoutGrid.smallControl,
+                                   LayoutGrid.touchTarget))
     }
 }
 
@@ -656,7 +706,7 @@ struct TonePanel: View {
                                   value: binding(\.delayTime), range: 0.05...1,
                                   format: "%.2fs")
                     Text(language.t(.toneNote))
-                        .font(.caption2)
+                        .font(Theme.metadata)
                         .foregroundStyle(Theme.secondaryText)
                 }
                 PanelSection(title: language.t(.soundSource)) {
@@ -695,15 +745,15 @@ struct TonePanel: View {
                              + "\(store.samples.librarySummary.folder ?? "")"
                              + " · \(store.samples.librarySummary.banks) bank · "
                              + "\(store.samples.librarySummary.sets) set")
-                            .font(.caption2)
+                            .font(Theme.metadata)
                             .foregroundStyle(Theme.secondaryText)
                     }
                     Button(language.t(.loadGpLibrary)) { onLoadLibrary() }
                     Text(language.t(.gpLibraryHint))
-                        .font(.caption2)
+                        .font(Theme.hint)
                         .foregroundStyle(Theme.secondaryText)
                     Text(language.t(.bundledSamples))
-                        .font(.caption2)
+                        .font(Theme.metadata)
                         .foregroundStyle(Theme.secondaryText)
                 }
                 // Single-channel AU instrument / Audio FX for
@@ -713,7 +763,7 @@ struct TonePanel: View {
             }
             .padding(Theme.panelPadding)
         }
-        .font(.caption)
+        .font(Theme.controlLabelSmall)
         .toggleStyle(.switch)
         .controlSize(.small)
         .background(Theme.controlBar)
@@ -726,7 +776,7 @@ struct TonePanel: View {
     ) -> some View {
         HStack(spacing: LayoutGrid.gap) {
             Text(label)
-                .font(.caption)
+                .font(Theme.controlLabelSmall)
                 .foregroundStyle(Theme.secondaryText)
                 .lineLimit(1)
                 .truncationMode(.tail)
@@ -736,7 +786,8 @@ struct TonePanel: View {
             content()
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .frame(height: LayoutGrid.smallControl)
+        .frame(minHeight: max(LayoutGrid.smallControl,
+                                   LayoutGrid.touchTarget))
     }
 
     private var sourceTag: String {
@@ -803,8 +854,8 @@ struct PluginPanelSection: View {
     var body: some View {
         PanelSection(title: language.t(.pluginsTitle)) {
             Text(language.t(.pluginHint))
-                .font(.caption2)
-                .foregroundColor(Theme.secondaryText)
+                .font(Theme.hint)
+                .foregroundStyle(Theme.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
             if plugins.hasScanned,
                plugins.availableEffects.isEmpty,
@@ -812,8 +863,8 @@ struct PluginPanelSection: View {
                 HStack(spacing: LayoutGrid.gap) {
                     ProgressView().controlSize(.small)
                     Text(language.t(.pluginScanning))
-                        .font(.caption2)
-                        .foregroundColor(Theme.secondaryText)
+                        .font(Theme.metadata)
+                        .foregroundStyle(Theme.secondaryText)
                 }
             }
             // Section 1 — single track channel: Instrument +
@@ -861,12 +912,12 @@ struct PluginPanelSection: View {
                                trackName: String?,
                                color: Color) -> some View {
         HStack(spacing: LayoutGrid.tightGap) {
-            RoundedRectangle(cornerRadius: 2)
+            RoundedRectangle(cornerRadius: Theme.microRadius)
                 .fill(color)
                 .frame(width: 4, height: 16)
             Text(trackName.map { title + " · " + $0 } ?? title)
-                .font(.caption.bold())
-                .foregroundColor(Theme.text)
+                .font(Theme.sectionHeader)
+                .foregroundStyle(Theme.text)
                 .lineLimit(1)
                 .truncationMode(.tail)
             Spacer(minLength: 0)
@@ -900,8 +951,8 @@ struct PluginPanelSection: View {
                  + String(format: "%.1f", latency.milliseconds)
                  + "ms · " + language.t(.pluginCompensation)
                  + " +\(comp.samples)smp")
-                .font(.caption2.monospacedDigit())
-                .foregroundColor(Theme.secondaryText)
+                .font(Theme.metadata.monospacedDigit())
+                .foregroundStyle(Theme.secondaryText)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
             Spacer(minLength: 0)
@@ -912,7 +963,8 @@ struct PluginPanelSection: View {
                 .accessibilityLabel("PDC")
                 .hoverTip(language.t(.tipPluginPDC))
         }
-        .frame(height: LayoutGrid.smallControl)
+        .frame(minHeight: max(LayoutGrid.smallControl,
+                                   LayoutGrid.touchTarget))
         .hoverTip(language.t(.tipPluginLatency))
     }
 
@@ -945,12 +997,12 @@ struct PluginPanelSection: View {
         add: @escaping (PluginDescriptor) -> Void) -> some View {
         VStack(alignment: .leading, spacing: LayoutGrid.gap) {
             Text(title)
-                .font(.caption.bold())
-                .foregroundColor(Theme.text)
+                .font(Theme.panelTitle)
+                .foregroundStyle(Theme.text)
             if slots.isEmpty {
                 Text(language.t(.pluginNone))
-                    .font(.caption2)
-                    .foregroundColor(Theme.secondaryText)
+                    .font(Theme.metadata)
+                    .foregroundStyle(Theme.secondaryText)
             }
             ForEach(slots) { slot in
                 slotRow(slot: slot, kind: kind)
@@ -967,7 +1019,7 @@ struct PluginPanelSection: View {
                 }
             } label: {
                 Text(language.t(.pluginAddEffect))
-                    .font(.caption)
+                    .font(Theme.controlLabelSmall)
             }
             .disabled(plugins.availableEffects.isEmpty)
         }
@@ -986,8 +1038,8 @@ struct PluginPanelSection: View {
         let current = plugins.trackSlot(trackIndex: trackIndex)
         return VStack(alignment: .leading, spacing: LayoutGrid.gap) {
             Text(language.t(.pluginTrackInstrument))
-                .font(.caption.bold())
-                .foregroundColor(Theme.text)
+                .font(Theme.sectionHeader)
+                .foregroundStyle(Theme.text)
             Menu {
                 Button(language.t(.pluginInstrumentNone)) {
                     // Graph rebuild snapshot-restores the
@@ -1008,7 +1060,7 @@ struct PluginPanelSection: View {
             } label: {
                 Text(current?.descriptor.name
                      ?? language.t(.pluginInstrumentNone))
-                    .font(.caption)
+                    .font(Theme.controlLabelSmall)
                     .lineLimit(1)
             }
             if let current {
@@ -1027,30 +1079,30 @@ struct PluginPanelSection: View {
 
     private func slotRow(slot: PluginSlot,
                          kind: PluginChainKind) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: LayoutGrid.tightGap) {
             HStack(spacing: LayoutGrid.gap) {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(slot.descriptor.name)
-                        .font(.caption.weight(.semibold))
-                        .foregroundColor(Theme.text)
+                        .font(Theme.controlLabelSmall.weight(.semibold))
+                        .foregroundStyle(Theme.text)
                         .lineLimit(1)
                     Text(slot.descriptor.manufacturerName)
-                        .font(.caption2)
-                        .foregroundColor(Theme.secondaryText)
+                        .font(Theme.metadata)
+                        .foregroundStyle(Theme.secondaryText)
                         .lineLimit(1)
                 }
                 Spacer(minLength: 4)
                 if !slot.isLoaded, slot.errorMessage == nil {
                     ProgressView().controlSize(.small)
                     Text(language.t(.pluginLoading))
-                        .font(.caption2)
-                        .foregroundColor(Theme.secondaryText)
+                        .font(Theme.metadata)
+                        .foregroundStyle(Theme.secondaryText)
                 }
                 Toggle(language.t(.pluginBypass), isOn: Binding(
                     get: { slot.bypassed },
                     set: { plugins.setBypassed($0, slot: slot,
                                                kind: kind) }))
-                    .font(.caption2)
+                    .font(Theme.metadata)
                     .toggleStyle(.switch)
                     .controlSize(.mini)
                     .fixedSize()
@@ -1060,14 +1112,14 @@ struct PluginPanelSection: View {
                      + " \(info.samples)smp · "
                      + String(format: "%.1f", info.milliseconds)
                      + "ms")
-                    .font(.caption2.monospacedDigit())
-                    .foregroundColor(Theme.secondaryText)
+                    .font(Theme.metadata.monospacedDigit())
+                    .foregroundStyle(Theme.secondaryText)
                     .hoverTip(language.t(.tipPluginLatency))
             }
             if let error = slot.errorMessage {
                 Text(error)
-                    .font(.caption2)
-                    .foregroundColor(Theme.judgeRed)
+                    .font(Theme.metadata)
+                    .foregroundStyle(Theme.judgeRed)
                     .fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: LayoutGrid.gap) {
@@ -1086,12 +1138,12 @@ struct PluginPanelSection: View {
                     plugins.removeSlot(slot, kind: kind)
                 }
             }
-            .font(.caption2)
+            .font(Theme.metadata)
             .buttonStyle(.plain)
-            .foregroundColor(Theme.selection)
+            .foregroundStyle(Theme.selection)
             genericParameters(slot: slot)
         }
-        .padding(8)
+        .padding(LayoutGrid.gap)
         .insetCard()
     }
 
@@ -1108,8 +1160,8 @@ struct PluginPanelSection: View {
                             id: \.address) { parameter in
                         HStack(spacing: LayoutGrid.gap) {
                             Text(parameter.displayName)
-                                .font(.caption2)
-                                .foregroundColor(Theme.secondaryText)
+                                .font(Theme.metadata)
+                                .foregroundStyle(Theme.secondaryText)
                                 .frame(width: 88, alignment: .leading)
                                 .lineLimit(1)
                                 .truncationMode(.tail)
@@ -1125,8 +1177,8 @@ struct PluginPanelSection: View {
                                 .controlSize(.mini)
                             Text(String(format: "%.2f",
                                         parameter.value))
-                                .font(.caption2.monospacedDigit())
-                                .foregroundColor(Theme.text)
+                                .font(Theme.metadata.monospacedDigit())
+                                .foregroundStyle(Theme.text)
                                 .lineLimit(1)
                                 .frame(width: LayoutGrid.valueColumn,
                                        alignment: .trailing)
@@ -1136,13 +1188,14 @@ struct PluginPanelSection: View {
                                     range: Double(parameter.minValue)
                                         ... Double(parameter.maxValue))
                         }
-                        .frame(height: LayoutGrid.smallControl)
+                        .frame(minHeight: max(LayoutGrid.smallControl,
+                                   LayoutGrid.touchTarget))
                     }
                 }
                 .padding(.top, 4)
             }
-            .font(.caption2)
-            .foregroundColor(Theme.secondaryText)
+            .font(Theme.metadata)
+            .foregroundStyle(Theme.secondaryText)
         }
     }
 }
@@ -1239,13 +1292,13 @@ struct EditPanel: View {
         PanelSection(title: language.t(.editTitle)) {
             HStack(spacing: LayoutGrid.gap) {
                 Circle()
-                    .fill(store.isDirty ? Color.yellow
+                    .fill(store.isDirty ? Theme.dirtyYellow
                           : Theme.secondaryText)
                     .frame(width: 8, height: 8)
                     .hoverTip(language.bilingual(
                         store.isDirty ? .unsavedState : .savedState))
                 Text(selectionStatusText)
-                    .font(.caption.bold())
+                    .font(Theme.sectionHeader)
                     .foregroundStyle(Theme.selection)
                 Spacer()
                 Text(language.t(.undoSteps) + " \(store.undoCount)"
@@ -1254,7 +1307,7 @@ struct EditPanel: View {
                      + " · " + language.t(store.isDirty
                                            ? .unsavedState
                                            : .savedState))
-                    .font(.caption2.monospacedDigit())
+                    .font(Theme.metadata.monospacedDigit())
                     .foregroundStyle(Theme.secondaryText)
                 Button(language.t(.undo) + " ⌘Z") { store.undo() }
                     .disabled(!store.canUndo)
@@ -1329,7 +1382,7 @@ struct EditPanel: View {
             }
             .hoverTip(language.bilingual(.createBlank))
             Text(language.t(.stepEntryHint))
-                .font(.caption2)
+                .font(Theme.hint)
                 .foregroundStyle(Theme.secondaryText)
         }
     }
@@ -1363,7 +1416,7 @@ struct EditPanel: View {
                 }
             } else {
                 Text(language.t(.selectNoteHint))
-                    .font(.caption)
+                    .font(Theme.hint)
                     .foregroundStyle(Theme.secondaryText)
             }
             if let beat = store.selectedBeat {
@@ -1488,7 +1541,7 @@ struct EditPanel: View {
         items: [(Technique, LKey, String)]) -> some View {
         VStack(alignment: .leading, spacing: LayoutGrid.tightGap) {
             Text(language.t(titleKey))
-                .font(.caption2.bold())
+                .font(Theme.metadata.bold())
                 .foregroundStyle(Theme.secondaryText)
             LazyVGrid(columns: LayoutGrid.chipColumns(minimum: 88),
                       spacing: LayoutGrid.tightGap) {
@@ -1510,17 +1563,18 @@ struct EditPanel: View {
     }
 
     /// Segmented toggle with an unmistakable selected state:
-    /// filled blue + white bold text vs. flat gray.
+    /// filled orange + black bold text vs. flat gray.
     private func toggleButton(label: String, active: Bool,
                               tip: String,
                               action: @escaping () -> Void)
         -> some View {
         Button(action: action) {
             Text(label)
-                .font(.caption.bold())
-                .foregroundStyle(active ? Color.white : Theme.text)
+                .font(Theme.controlLabelSmall.bold())
+                .foregroundStyle(active ? Theme.onAccent : Theme.text)
                 .frame(maxWidth: .infinity,
-                       minHeight: LayoutGrid.smallControl)
+                       minHeight: max(LayoutGrid.smallControl,
+                                      LayoutGrid.touchTarget))
                 .contentShape(Rectangle())
                 .background(active ? Theme.accentOrange
                             : Theme.panelAlt)
@@ -1601,14 +1655,13 @@ struct EditPanel: View {
             }
             if store.measureIssues.isEmpty {
                 Text(language.t(.measureIssuesNone))
-                    .font(.caption2)
+                    .font(Theme.metadata)
                     .foregroundStyle(Theme.secondaryText)
             } else {
                 Text(language.t(.measureIssues) + ": "
                      + "\(store.measureIssues.count)")
-                    .font(.caption)
-                    .foregroundStyle(Color(red: 0.85, green: 0.45,
-                                           blue: 0.42))
+                    .font(Theme.controlLabelSmall)
+                    .foregroundStyle(Theme.judgeRed)
                 ForEach(Array(store.measureIssues.prefix(6)
                     .enumerated()), id: \.offset) { _, issue in
                     Text("\(language.t(.measures)) "
@@ -1618,7 +1671,7 @@ struct EditPanel: View {
                                       : .measureTooShort)
                          + " (\(String(format: "%.2f", issue.actualQuarters))"
                          + " / \(String(format: "%.2f", issue.expectedQuarters)))")
-                        .font(.caption2.monospacedDigit())
+                        .font(Theme.metadata.monospacedDigit())
                         .foregroundStyle(Theme.secondaryText)
                 }
                 Button(language.t(.jumpToIssue)) {
@@ -1633,13 +1686,13 @@ struct EditPanel: View {
     private var keyboardSection: some View {
         PanelSection(title: language.t(.editKeyboard)) {
             Text(language.t(.editKeyboardHint))
-                .font(.caption2)
+                .font(Theme.hint)
                 .foregroundStyle(Theme.secondaryText)
             Toggle(language.t(.writeFromFretboard),
                    isOn: $store.writeFromFretboard)
                 .hoverTip(language.bilingual(.writeFromFretboard))
             Text(language.t(.writeFromFretboardHint))
-                .font(.caption2)
+                .font(Theme.hint)
                 .foregroundStyle(Theme.secondaryText)
         }
     }
@@ -1727,7 +1780,7 @@ struct AudioDevicePickers: View {
         }
         if live.inputDevices.isEmpty {
             Text(language.t(.noInputDevice))
-                .font(.caption)
+                .font(Theme.controlLabelSmall)
                 .foregroundStyle(Theme.secondaryText)
         }
         Picker(language.t(.inputChannel),
@@ -1774,7 +1827,7 @@ struct AudioDevicePickers: View {
         }
         .hoverTip(language.t(.tipOutputDevice))
         Text(language.t(outputHintKey))
-            .font(.caption2)
+            .font(Theme.metadata)
             .foregroundStyle(Theme.secondaryText)
     }
 }
@@ -1801,8 +1854,7 @@ struct AudioSettingsControls: View {
                        : language.t(.startMonitor)) {
                     live.toggleMonitoring()
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(Theme.playGreen)
+                .prominentAccentButton()
                 .disabled(live.isStarting)
                 Button(language.t(.authorizeDevices)) {
                     live.refreshDevices()
@@ -1811,8 +1863,8 @@ struct AudioSettingsControls: View {
             }
             if live.permissionDenied {
                 Text(language.t(.micDenied))
-                    .font(.caption)
-                    .foregroundStyle(.red)
+                    .font(Theme.controlLabelSmall)
+                    .foregroundStyle(Theme.judgeRed)
             }
         }
         Picker(language.t(.bufferSize),
@@ -1857,7 +1909,7 @@ struct AudioSettingsControls: View {
         if !live.supportedSampleRates.isEmpty,
            live.supportedSampleRates.count < 3 {
             Text(language.t(.sampleRateDeviceHint))
-                .font(.caption2)
+                .font(Theme.hint)
                 .foregroundStyle(Theme.secondaryText)
         }
         Toggle(language.t(.lowLatencyMode),
@@ -1870,21 +1922,21 @@ struct AudioSettingsControls: View {
             .hoverTip(language.t(.tipOverloadProtection))
         actualValues
         if live.isMonitoring {
-            HStack(spacing: 8) {
+            HStack(spacing: LayoutGrid.gap) {
                 Text(language.t(.renderLoad))
-                    .font(.caption)
+                    .font(Theme.controlLabelSmall)
                     .foregroundStyle(Theme.secondaryText)
                 LevelBar(target: { _ in min(1, live.renderLoad) },
                          smoothed: false)
                 Text("\(Int((live.renderLoad * 100).rounded()))%")
-                    .font(.caption.monospacedDigit())
+                    .font(Theme.controlLabelSmall.monospacedDigit())
                     .foregroundStyle(live.renderLoad > 0.85
                                      ? Theme.judgeRed : Theme.text)
             }
             .hoverTip(language.t(.tipOverloadProtection))
         }
         if let notice = live.overloadNotice {
-            HStack(alignment: .top, spacing: 8) {
+            HStack(alignment: .top, spacing: LayoutGrid.gap) {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .foregroundStyle(Theme.chord)
                 Text(notice.atMaximum
@@ -1892,7 +1944,7 @@ struct AudioSettingsControls: View {
                      : language.t(.overloadRaised)
                         + " \(notice.bufferSize.rawValue) "
                         + language.t(.samplesUnit))
-                    .font(.caption)
+                    .font(Theme.controlLabelSmall)
                     .foregroundStyle(Theme.text)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer()
@@ -1904,7 +1956,7 @@ struct AudioSettingsControls: View {
             }
         }
         Text(language.t(.latencyHint))
-            .font(.caption2)
+            .font(Theme.hint)
             .foregroundStyle(Theme.secondaryText)
     }
 
@@ -1926,7 +1978,7 @@ struct AudioSettingsControls: View {
                      + String(format: "%.1f ms", ms))
             }
         }
-        .font(.caption.monospacedDigit())
+        .font(Theme.controlLabelSmall.monospacedDigit())
         .foregroundStyle(Theme.secondaryText)
     }
 
@@ -1970,8 +2022,7 @@ struct LivePanel: View {
                                : language.t(.startMonitor)) {
                             live.toggleMonitoring()
                         }
-                        .buttonStyle(.borderedProminent)
-                        .tint(Theme.playGreen)
+                        .prominentAccentButton()
                         .disabled(live.isStarting)
                         Button(language.t(.authorizeDevices)) {
                             live.refreshDevices()
@@ -1980,18 +2031,25 @@ struct LivePanel: View {
                     }
                     if live.permissionDenied {
                         Text(language.t(.micDenied))
-                            .font(.caption)
-                            .foregroundStyle(.red)
+                            .font(Theme.controlLabelSmall)
+                            .foregroundStyle(Theme.judgeRed)
                     }
                     Text(language.t(.monitorHint))
-                        .font(.caption2)
+                        .font(Theme.hint)
                         .foregroundStyle(Theme.secondaryText)
-                    HStack(spacing: 8) {
+                    HStack(spacing: LayoutGrid.gap) {
                         Text(language.t(.inputLevel))
-                            .font(.caption)
+                            .font(Theme.controlLabelSmall)
                             .foregroundStyle(Theme.secondaryText)
-                        LevelBar(target: { _ in live.rawInputLevel },
+                        LevelBar(target: { _ in
+                                     min(1, live.rawInputPeak)
+                                 },
                                  active: live.isMonitoring)
+                        if live.inputClipped {
+                            Text("CLIP")
+                                .font(Theme.controlLabelSmall.bold())
+                                .foregroundStyle(Theme.judgeRed)
+                        }
                     }
                 }
                 PanelSection(title: language.t(.audioSettingsTitle)) {
@@ -2057,6 +2115,11 @@ struct TunerPopoverView: View {
     @ObservedObject var store: DocumentStore
     @ObservedObject var live: LiveAudioController
     @EnvironmentObject private var language: LanguageStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Display numerals scale with the interface font size
+    /// instead of staying at fixed point sizes.
+    @ScaledMetric(relativeTo: .largeTitle) private var noteSize: CGFloat = 68
+    @ScaledMetric(relativeTo: .title) private var signSize: CGFloat = 30
     @State private var displayedCents: Double = 0
     @State private var hasSignal = false
 
@@ -2064,7 +2127,7 @@ struct TunerPopoverView: View {
                           frequency: Double, nearest: Int)? {
         guard let frequency = live.detectedFrequency,
               frequency > 0 else { return nil }
-        let midi = 69 + 12 * log2(frequency / 440)
+        let midi = 69 + 12 * log2(frequency / live.a4Reference)
         let nearest = Int(midi.rounded())
         let cents = Int(((midi - Double(nearest)) * 100).rounded())
         let flat = PitchName.preferFlats(score: store.score)
@@ -2076,7 +2139,7 @@ struct TunerPopoverView: View {
         switch abs(cents) {
         case ...5: return Theme.playGreen
         case ...15: return Theme.judgeAmber
-        case ...30: return Color(red: 0.92, green: 0.48, blue: 0.20)
+        case ...30: return Theme.tunerOrange
         default: return Theme.judgeRed
         }
     }
@@ -2084,7 +2147,7 @@ struct TunerPopoverView: View {
     var body: some View {
         let current = reading
         let inTune = current.map { abs($0.cents) <= 5 } == true
-        VStack(spacing: 10) {
+        VStack(spacing: Theme.panelSpacing) {
             HStack {
                 Image(systemName: "tuningfork")
                     .foregroundStyle(inTune ? Theme.playGreen
@@ -2093,20 +2156,26 @@ struct TunerPopoverView: View {
                     .font(.headline)
                     .foregroundStyle(Theme.text)
                 Spacer()
-                Text("A4 = 440 Hz")
-                    .font(.caption.monospacedDigit())
+                Button("-") { live.a4Reference -= 1 }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("A4 -1 Hz")
+                Text("A4 = \(Int(live.a4Reference)) Hz")
+                    .font(Theme.controlLabelSmall.monospacedDigit())
                     .foregroundStyle(Theme.secondaryText)
+                Button("+") { live.a4Reference += 1 }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("A4 +1 Hz")
             }
             // Flat / note / sharp row (TC-style side indicators)
-            HStack(alignment: .center, spacing: 16) {
+            HStack(alignment: .center, spacing: LayoutGrid.groupGap) {
                 Text("♭")
-                    .font(.system(size: 30, weight: .bold))
+                    .font(.system(size: signSize, weight: .bold))
                     .foregroundStyle(
                         current.map { $0.cents < -5 } == true
                             ? color(forCents: displayedCents)
-                            : Theme.secondaryText.opacity(0.35))
+                            : Theme.disabledText)
                 Text(current?.note ?? "—")
-                    .font(.system(size: 68, weight: .bold,
+                    .font(.system(size: noteSize, weight: .bold,
                                   design: .rounded))
                     .foregroundStyle(inTune ? Theme.playGreen
                                      : Theme.text)
@@ -2115,11 +2184,11 @@ struct TunerPopoverView: View {
                             radius: inTune ? 18 : 0)
                     .frame(minWidth: 110)
                 Text("♯")
-                    .font(.system(size: 30, weight: .bold))
+                    .font(.system(size: signSize, weight: .bold))
                     .foregroundStyle(
                         current.map { $0.cents > 5 } == true
                             ? color(forCents: displayedCents)
-                            : Theme.secondaryText.opacity(0.35))
+                            : Theme.disabledText)
             }
             gauge(inTune: inTune)
                 .frame(height: 118)
@@ -2144,11 +2213,10 @@ struct TunerPopoverView: View {
             stringChips(nearest: current?.nearest)
             if !live.isMonitoring {
                 Button(language.t(.startMonitor)) { live.start() }
-                    .buttonStyle(.borderedProminent)
-                    .tint(Theme.playGreen)
+                    .prominentAccentButton()
             }
             Text(language.t(.standardTuning))
-                .font(.caption2)
+                .font(Theme.metadata)
                 .foregroundStyle(Theme.secondaryText)
         }
         .padding(18)
@@ -2158,14 +2226,15 @@ struct TunerPopoverView: View {
         .onChange(of: live.detectedFrequency) { _ in
             if let current = reading {
                 hasSignal = true
-                withAnimation(.spring(response: 0.28,
-                                      dampingFraction: 0.72)) {
+                withAnimation(reduceMotion ? nil
+                              : .spring(response: 0.28,
+                                        dampingFraction: 0.72)) {
                     displayedCents = Double(
                         max(-50, min(50, current.cents)))
                 }
             } else {
                 hasSignal = false
-                withAnimation(.easeOut(duration: 0.4)) {
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.4)) {
                     displayedCents = 0
                 }
             }
@@ -2224,8 +2293,8 @@ struct TunerPopoverView: View {
                                          r: radius - 27)
                     context.draw(
                         Text(cents > 0 ? "+\(cents)" : "\(cents)")
-                            .font(.caption2.monospacedDigit())
-                            .foregroundColor(Theme.secondaryText),
+                            .font(Theme.metadata.monospacedDigit())
+                            .foregroundStyle(Theme.secondaryText),
                         at: labelPos)
                 }
             }
@@ -2267,11 +2336,11 @@ struct TunerPopoverView: View {
         return HStack(spacing: 6) {
             ForEach(strings, id: \.0) { string in
                 Text(string.1)
-                    .font(.caption.bold().monospacedDigit())
+                    .font(Theme.sectionHeader.monospacedDigit())
                     .foregroundStyle(string.0 == active
-                                     ? Color.black
+                                     ? Theme.onAccent
                                      : Theme.secondaryText)
-                    .padding(.horizontal, 8)
+                    .padding(.horizontal, LayoutGrid.gap)
                     .padding(.vertical, 4)
                     .background(string.0 == active
                                 ? Theme.playGreen : Theme.panel)
@@ -2375,14 +2444,14 @@ struct LevelBar: View {
             let width = geometry.size.width.isFinite
                 ? max(0, geometry.size.width) : 0
             ZStack(alignment: .leading) {
-                RoundedRectangle(cornerRadius: 3)
+                RoundedRectangle(cornerRadius: Theme.smallRadius)
                     .fill(Theme.panel)
-                RoundedRectangle(cornerRadius: 3)
-                    .fill(level > 0.85 ? Color.red : Theme.playGreen)
+                RoundedRectangle(cornerRadius: Theme.smallRadius)
+                    .fill(level > 0.85 ? Theme.muteRed : Theme.playGreen)
                     .frame(width: width * CGFloat(clamped(level)))
                 if peak > MeterBallistics.floor {
                     Rectangle()
-                        .fill(Color.white.opacity(0.9))
+                        .fill(Theme.peakLine)
                         .frame(width: 2)
                         .offset(x: max(0, width - 2)
                                 * CGFloat(clamped(peak)))
@@ -2406,6 +2475,11 @@ struct VerticalFader: View {
     var range: ClosedRange<Double>
     var onChange: (Double) -> Void
     var onCommit: (() -> Void)? = nil
+    /// VoiceOver value/hint (call site localizes); the fader is
+    /// a custom-drawn control, so without these it is silent
+    /// and unadjustable under VoiceOver.
+    var accessibilityValueText: String = ""
+    var accessibilityHintText: String = ""
     /// Local drag mirror (see LabeledSlider): fader ticks must
     /// not publish into the store — only this handle redraws.
     @State private var localValue: Double? = nil
@@ -2421,18 +2495,18 @@ struct VerticalFader: View {
             let clamped = fraction.isFinite
                 ? min(1, max(0, fraction)) : 0
             ZStack(alignment: .bottom) {
-                RoundedRectangle(cornerRadius: 2)
+                RoundedRectangle(cornerRadius: Theme.microRadius)
                     .fill(Theme.background)
                     .frame(width: 6)
-                    .overlay(RoundedRectangle(cornerRadius: 2)
+                    .overlay(RoundedRectangle(cornerRadius: Theme.microRadius)
                         .stroke(Theme.hairline, lineWidth: 1))
-                RoundedRectangle(cornerRadius: 2)
-                    .fill(Theme.secondaryText.opacity(0.55))
+                RoundedRectangle(cornerRadius: Theme.microRadius)
+                    .fill(Theme.faderFill)
                     .frame(width: 6, height: height * clamped)
-                RoundedRectangle(cornerRadius: 3)
+                RoundedRectangle(cornerRadius: Theme.smallRadius)
                     .fill(Theme.text)
                     .frame(width: 28, height: 12)
-                    .overlay(RoundedRectangle(cornerRadius: 3)
+                    .overlay(RoundedRectangle(cornerRadius: Theme.smallRadius)
                         .stroke(Color.black.opacity(0.45), lineWidth: 1))
                     .offset(y: -(height - 12) * clamped)
             }
@@ -2465,6 +2539,20 @@ struct VerticalFader: View {
                 }
             }
         }
+        .focusable()
+        .accessibilityElement()
+        .accessibilityValue(accessibilityValueText)
+        .accessibilityHint(accessibilityHintText)
+        .accessibilityAdjustableAction { direction in
+            let step = (range.upperBound - range.lowerBound) * 0.05
+            let current = localValue ?? value
+            let next = direction == .increment
+                ? min(range.upperBound, current + step)
+                : max(range.lowerBound, current - step)
+            localValue = next
+            onChange(next)
+            onCommit?()
+        }
     }
 }
 
@@ -2474,6 +2562,8 @@ struct PanKnob: View {
     var value: Double // -1...1
     var onChange: (Double) -> Void
     var onCommit: (() -> Void)? = nil
+    var accessibilityValueText: String = ""
+    var accessibilityHintText: String = ""
     @State private var dragStartValue: Double? = nil
 
     var body: some View {
@@ -2487,7 +2577,8 @@ struct PanKnob: View {
                 .offset(y: -7)
                 .rotationEffect(.degrees(value * 135))
         }
-        .frame(width: LayoutGrid.control, height: LayoutGrid.control)
+        .frame(width: max(LayoutGrid.control, LayoutGrid.touchTarget),
+               height: max(LayoutGrid.control, LayoutGrid.touchTarget))
         .contentShape(Circle())
         .gesture(DragGesture(minimumDistance: 1)
             .onChanged { gesture in
@@ -2499,6 +2590,16 @@ struct PanKnob: View {
             }
             .onEnded { _ in dragStartValue = nil; onCommit?() })
         .onTapGesture(count: 2) { onChange(0); onCommit?() }
+        .focusable()
+        .accessibilityElement()
+        .accessibilityValue(accessibilityValueText)
+        .accessibilityHint(accessibilityHintText)
+        .accessibilityAdjustableAction { direction in
+            let next = direction == .increment
+                ? min(1, value + 0.05) : max(-1, value - 0.05)
+            onChange(next)
+            onCommit?()
+        }
     }
 }
 
@@ -2538,7 +2639,7 @@ struct VerticalLevelMeter: View {
                             id: \.self) { segment in
                         let threshold = Double(segment + 1)
                             / Double(segments)
-                        RoundedRectangle(cornerRadius: 1)
+                        RoundedRectangle(cornerRadius: Theme.microRadius)
                             .fill(color(for: threshold)
                                   .opacity(level >= threshold
                                            ? 1 : 0.16))
@@ -2548,7 +2649,7 @@ struct VerticalLevelMeter: View {
                 }
                 if peak > MeterBallistics.floor {
                     Rectangle()
-                        .fill(Color.white.opacity(0.9))
+                        .fill(Theme.peakLine)
                         .frame(height: 2)
                         .offset(y: -max(0, geometry.size.height - 2)
                                 * CGFloat(min(1, peak)))
@@ -2558,9 +2659,8 @@ struct VerticalLevelMeter: View {
     }
 
     private func color(for threshold: Double) -> Color {
-        if threshold > 0.88 { return .red }
-        if threshold > 0.72 { return Color(red: 0.85, green: 0.65,
-                                           blue: 0.25) }
+        if threshold > 0.88 { return Theme.muteRed }
+        if threshold > 0.72 { return Theme.warningAmber }
         return Theme.playGreen
     }
 }
@@ -2603,9 +2703,9 @@ private struct ChannelStrip<Preset: View, PluginStatus: View,
             Rectangle()
                 .fill(color)
                 .frame(height: 4)
-                .cornerRadius(2)
+                .cornerRadius(Theme.microRadius)
             Text(name)
-                .font(.caption.bold())
+                .font(Theme.sectionHeader)
                 .foregroundStyle(selected || emphasized
                                  ? Theme.text : Theme.secondaryText)
                 .lineLimit(2)
@@ -2616,20 +2716,23 @@ private struct ChannelStrip<Preset: View, PluginStatus: View,
                 .frame(height: 28)
                 .hoverTip(name)
             preset
-                .frame(height: LayoutGrid.smallControl)
+                .frame(height: max(LayoutGrid.smallControl,
+                                   LayoutGrid.touchTarget))
             pluginStatus
                 .frame(height: 30)
             pan
-                .frame(height: LayoutGrid.control)
+                .frame(height: max(LayoutGrid.control,
+                                   LayoutGrid.touchTarget))
             fader
                 .frame(height: 80)
             Text(valueText)
-                .font(.caption2.monospacedDigit())
+                .font(Theme.metadata.monospacedDigit())
                 .foregroundStyle(Theme.secondaryText)
                 .lineLimit(1)
                 .frame(height: 16)
             footer
-                .frame(height: LayoutGrid.smallControl)
+                .frame(height: max(LayoutGrid.smallControl,
+                                   LayoutGrid.touchTarget))
         }
         .padding(LayoutGrid.gap)
         .frame(width: LayoutGrid.stripWidth)
@@ -2728,7 +2831,7 @@ struct MixerPanel: View {
             HStack(spacing: LayoutGrid.gap) {
                 MSButton(label: "M",
                          isOn: store.mutedTracks.contains(index),
-                         onColor: Color(red: 0.78, green: 0.25, blue: 0.22),
+                         onColor: Theme.muteRed,
                          accessibility: language.t(.mute),
                          help: language.t(.tipMute),
                          width: 40) {
@@ -2736,7 +2839,7 @@ struct MixerPanel: View {
                 }
                 MSButton(label: "S",
                          isOn: store.soloTracks.contains(index),
-                         onColor: Color(red: 0.85, green: 0.62, blue: 0.18),
+                         onColor: Theme.soloAmber,
                          accessibility: language.t(.solo),
                          help: language.t(.tipSolo),
                          width: 40) {
@@ -2757,13 +2860,14 @@ struct MixerPanel: View {
             // Same preset slot geometry as track strips; the master
             // fader drives the accompaniment volume.
             Text(language.t(.accompanimentVolume))
-                .font(.caption2)
+                .font(Theme.metadata)
                 .foregroundStyle(Theme.secondaryText)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, LayoutGrid.gap)
-                .frame(height: LayoutGrid.smallControl)
+                .frame(minHeight: max(LayoutGrid.smallControl,
+                                   LayoutGrid.touchTarget))
                 .background(Theme.background.opacity(0.55))
                 .cornerRadius(Theme.controlRadius)
                 .overlay(RoundedRectangle(
@@ -2776,17 +2880,11 @@ struct MixerPanel: View {
             panRow(value: 0, interactive: false) { _ in }
         } fader: {
             faderRow(value: store.accompanimentVolume, range: 0...1.5,
-                     levelTarget: { date in
-                         // Master meter: loudest track, scaled by
-                         // the master fader (was hardcoded 0).
-                         let quarter = store.playback
-                             .interpolatedQuarter(at: date)
-                         let loudest = store.score.tracks.indices
-                             .map { store.level(trackIndex: $0,
-                                                atQuarter: quarter) }
-                             .max() ?? 0
-                         return loudest
-                             * min(1, store.accompanimentVolume)
+                     levelTarget: { _ in
+                         // Master meter: true output peak from
+                         // the main-mixer tap (post-fader signal,
+                         // peak hold in MeterBallistics).
+                         store.playback.outputPeakLevel
                      },
                      accessibility: language.t(.accompanimentVolume)) {
                 volume in
@@ -2843,7 +2941,7 @@ struct MixerPanel: View {
                  : slots[0].descriptor.name
                     + (slots.count > 1
                        ? " +\(slots.count - 1)" : ""))
-                .font(.caption2.weight(.semibold))
+                .font(Theme.metadata.weight(.semibold))
                 .foregroundStyle(slots.isEmpty
                                  ? Theme.secondaryText
                                  : Theme.text)
@@ -2862,7 +2960,7 @@ struct MixerPanel: View {
                   }]
                 .compactMap { $0 }
                 .joined(separator: " "))
-                .font(.caption2.monospacedDigit())
+                .font(Theme.metadata.monospacedDigit())
                 .foregroundStyle(Theme.secondaryText)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
@@ -2908,18 +3006,19 @@ struct MixerPanel: View {
         } label: {
             HStack(spacing: LayoutGrid.tightGap) {
                 Text(language.t(tone.kind.localizationKey))
-                    .font(.caption2)
+                    .font(Theme.metadata)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 8))
+                    .font(Theme.metadata)
                     .foregroundStyle(Theme.secondaryText)
             }
             .foregroundStyle(Theme.text)
             .padding(.horizontal, LayoutGrid.gap)
             .frame(maxWidth: .infinity)
-            .frame(height: LayoutGrid.smallControl)
+            .frame(minHeight: max(LayoutGrid.smallControl,
+                                   LayoutGrid.touchTarget))
             .background(Theme.background.opacity(0.55))
             .cornerRadius(Theme.controlRadius)
             .overlay(RoundedRectangle(cornerRadius: Theme.controlRadius)
@@ -2938,12 +3037,14 @@ struct MixerPanel: View {
                         onChange: @escaping (Double) -> Void)
         -> some View {
         HStack(spacing: LayoutGrid.gap) {
-            PanKnob(value: value, onChange: onChange, onCommit: onCommit)
+            PanKnob(value: value, onChange: onChange, onCommit: onCommit,
+                    accessibilityValueText: panLabel(value),
+                    accessibilityHintText: language.t(.adjustValueHint))
                 .opacity(interactive ? 1 : 0.35)
                 .allowsHitTesting(interactive)
                 .accessibilityLabel(language.t(.pan))
             Text(panLabel(value))
-                .font(.caption2.monospacedDigit())
+                .font(Theme.metadata.monospacedDigit())
                 .foregroundStyle(Theme.secondaryText)
                 .lineLimit(1)
                 .frame(width: 40, alignment: .leading)
@@ -2964,8 +3065,13 @@ struct MixerPanel: View {
         -> some View {
         HStack(alignment: .bottom, spacing: LayoutGrid.gap) {
             VerticalFader(value: value, range: range,
-                          onChange: onChange, onCommit: onCommit)
-                .frame(width: LayoutGrid.control)
+                          onChange: onChange, onCommit: onCommit,
+                          accessibilityValueText:
+                            "\(Int((value * 100).rounded()))%",
+                          accessibilityHintText:
+                            language.t(.adjustValueHint))
+                .frame(width: max(LayoutGrid.control,
+                                  LayoutGrid.touchTarget))
                 .accessibilityLabel(accessibility)
                 .numericEntry(value: Binding(
                     get: { value }, set: { onChange($0) }),
@@ -2997,7 +3103,7 @@ struct SettingsPanel: View {
         ScrollView {
             VStack(alignment: .leading, spacing: LayoutGrid.gap) {
                 Text(language.t(.settingsSavedNote))
-                    .font(.caption2)
+                    .font(Theme.metadata)
                     .foregroundStyle(Theme.secondaryText)
                 LazyVGrid(columns: LayoutGrid.cardColumns,
                           alignment: .leading,
@@ -3011,24 +3117,24 @@ struct SettingsPanel: View {
                 }
                 PanelSection(title: language.t(.settingsShortcuts)) {
                     Text(language.t(.shortcutsText))
-                        .font(.caption.monospaced())
+                        .font(Theme.controlLabelSmall.monospaced())
                         .foregroundStyle(Theme.text)
                         .fixedSize(horizontal: false, vertical: true)
                     Text(language.t(.helpText))
-                        .font(.caption)
+                        .font(Theme.controlLabelSmall)
                         .foregroundStyle(Theme.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 PanelSection(title: language.t(.bundledSamples)) {
                     Text(language.t(.aboutSamples))
-                        .font(.caption)
+                        .font(Theme.controlLabelSmall)
                         .foregroundStyle(Theme.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .padding(Theme.panelPadding)
         }
-        .font(.caption)
+        .font(Theme.controlLabelSmall)
         .toggleStyle(.switch)
         .controlSize(.small)
         .onAppear { store.live.refreshDevices() }
@@ -3175,7 +3281,7 @@ struct SettingsPanel: View {
             .pickerStyle(.segmented)
             .hoverTip(language.t(.languageNote))
             Text(language.t(.languageNote))
-                .font(.caption2)
+                .font(Theme.metadata)
                 .foregroundStyle(Theme.secondaryText)
         }
     }
@@ -3202,7 +3308,7 @@ struct SettingsPanel: View {
                 .hoverTip(language.t(.tipLibraryGroup))
             Text("\(language.t(.libraryTotal)) "
                  + "\(store.library.entries.count)")
-                .font(.caption.monospacedDigit())
+                .font(Theme.controlLabelSmall.monospacedDigit())
                 .foregroundStyle(Theme.secondaryText)
         }
     }
@@ -3223,7 +3329,7 @@ struct SettingsPanel: View {
                 if !editing { onCommit() }
             }
             Text(valueText)
-                .font(.caption.monospacedDigit())
+                .font(Theme.controlLabelSmall.monospacedDigit())
                 .frame(width: LayoutGrid.valueColumn, alignment: .trailing)
                 .numericEntry(value: value, range: range,
                               onCommit: onCommit)
@@ -3256,7 +3362,7 @@ struct ChordPanel: View {
         HStack(alignment: .top, spacing: LayoutGrid.gap) {
             VStack(spacing: 3) {
                 Text(language.t(.currentChord))
-                    .font(.caption2)
+                    .font(Theme.metadata)
                     .foregroundStyle(Theme.secondaryText)
                 Text(event.map {
                     TabCanvasView.transposeChordName(
@@ -3275,13 +3381,13 @@ struct ChordPanel: View {
             }
             .frame(width: 110)
             Rectangle().fill(Theme.hairline).frame(width: 1)
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: LayoutGrid.gap) {
                 HStack(spacing: 14) {
                     Text(language.t(.chordLibrary))
-                        .font(.caption.bold())
+                        .font(Theme.sectionHeader)
                         .foregroundStyle(Theme.secondaryText)
                     Toggle(language.t(.showChords), isOn: $store.showChords)
-                        .font(.caption)
+                        .font(Theme.controlLabelSmall)
                         .toggleStyle(.switch)
                         .controlSize(.small)
                 }
@@ -3295,14 +3401,15 @@ struct ChordPanel: View {
                             }
                             .buttonStyle(.bordered)
                             .tint(Theme.secondaryText)
-                            .font(.caption)
+                            .font(Theme.controlLabelSmall)
                             .frame(maxWidth: .infinity,
-                                   minHeight: LayoutGrid.smallControl)
+                                   minHeight: max(LayoutGrid.smallControl,
+                                   LayoutGrid.touchTarget))
                         }
                     }
                 }
                 Text(language.t(.chordPanelHint))
-                    .font(.caption2)
+                    .font(Theme.hint)
                     .foregroundStyle(Theme.secondaryText)
             }
         }
@@ -3345,7 +3452,7 @@ struct ScalePanel: View {
                                       : Theme.secondaryText)
                             }
                         }
-                        .font(.caption)
+                        .font(Theme.controlLabelSmall)
                         if store.scaleRoot >= 0 {
                             Picker(language.t(.scaleFretboard),
                                    selection: $store.scaleMode) {
@@ -3379,7 +3486,7 @@ struct ScalePanel: View {
                     }
                 }
                 Text(language.t(.scalePanelHint))
-                    .font(.caption2)
+                    .font(Theme.hint)
                     .foregroundStyle(Theme.secondaryText)
             }
             .padding(Theme.panelPadding)
@@ -3412,10 +3519,10 @@ struct PracticePanel: View {
             ScrollView {
                 VStack(spacing: LayoutGrid.gap) {
                     PanelSection(title: language.t(.speedTrainer)) {
-                        HStack(spacing: 8) {
+                        HStack(spacing: LayoutGrid.gap) {
                             Text("\(language.t(.speed)) "
                                  + "\(Int((store.speed * 100).rounded()))%")
-                                .font(.caption.monospacedDigit())
+                                .font(Theme.controlLabelSmall.monospacedDigit())
                                 .foregroundStyle(Theme.secondaryText)
                                 .numericEntry(value: $store.speed,
                                               range: 0.3...1.5, format: "%.0f",
@@ -3490,7 +3597,7 @@ struct PracticePanel: View {
                     PanelSection(title: language.t(.backingTrack)) {
                         if let name = store.backing.fileName {
                             Text(name)
-                                .font(.caption)
+                                .font(Theme.controlLabelSmall)
                                 .lineLimit(1)
                             HStack {
                                 Text(language.t(.backingOffset))
@@ -3533,7 +3640,7 @@ struct PracticePanel: View {
                                 }
                             }
                             Text(language.t(.backingOffsetHint))
-                                .font(.caption2)
+                                .font(Theme.hint)
                                 .foregroundStyle(Theme.secondaryText)
                             HStack {
                                 Text(language.t(.backingVolume)
@@ -3563,7 +3670,7 @@ struct PracticePanel: View {
                             }
                         } else {
                             Text(language.t(.backingNone))
-                                .font(.caption2)
+                                .font(Theme.metadata)
                                 .foregroundStyle(Theme.secondaryText)
                         }
                         Button(language.t(.importBacking)) {
@@ -3571,7 +3678,7 @@ struct PracticePanel: View {
                                 name: .importBackingRequest, object: nil)
                         }
                         Text(language.t(.youtubeLater))
-                            .font(.caption2)
+                            .font(Theme.metadata)
                             .foregroundStyle(Theme.secondaryText)
                     }
                     PanelSection(title: language.t(.cursorMode)) {
@@ -3607,14 +3714,14 @@ struct PracticePanel: View {
                             }
                         }
                         Text(language.t(.dragLoopHint))
-                            .font(.caption2)
+                            .font(Theme.hint)
                             .foregroundStyle(Theme.secondaryText)
                     }
                     Text(language.t(.practicePanelHint))
-                        .font(.caption2)
+                        .font(Theme.hint)
                         .foregroundStyle(Theme.secondaryText)
                 }
-                .font(.caption)
+                .font(Theme.controlLabelSmall)
                 .toggleStyle(.switch)
                 .controlSize(.small)
                 .padding(Theme.panelPadding)

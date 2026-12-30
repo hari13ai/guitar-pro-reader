@@ -202,8 +202,9 @@ public enum GpBinaryParser {
             }
 
             if major >= 5 { _ = try reader.intByteSizeString() } // tempo text
-            score.tempo = Double(try reader.int32())
-            if score.tempo <= 0 { score.tempo = 120 }
+            let rawTempo = Double(try reader.int32())
+            score.tempo = rawTempo > 0
+                ? ScoreLimits.bpm(rawTempo) : 120
             if is51 { _ = try reader.byte() } // hide tempo
             if major >= 4 {
                 _ = try reader.signedByte() // key
@@ -455,7 +456,7 @@ public enum GpBinaryParser {
             score.title = cString(at: 33)
             score.artist = cString(at: 135)
             score.tempo = bytes.count > 287 && bytes[287] > 0
-                ? Double(bytes[287]) : 120
+                ? ScoreLimits.bpm(Double(bytes[287])) : 120
 
             var tunings: [[Int]] = []
             for index in 0..<7 {
@@ -583,7 +584,9 @@ public enum GpBinaryParser {
             }
             var beatTechniques: Technique = []
             if flags & 0x08 != 0 {
-                beatTechniques = try parseBeatEffects()
+                let effects = try parseBeatEffects()
+                beatTechniques = effects.techniques
+                beat.strumDirection = effects.strumDirection
             }
             if flags & 0x10 != 0 { try readMixTableChange() }
 
@@ -626,9 +629,8 @@ public enum GpBinaryParser {
             }
             if flags & 0x10 != 0 {
                 let dynamic = try reader.byte()
-                let velocities = [31, 47, 63, 79, 95, 111, 119, 127]
                 if dynamic >= 1, dynamic <= 8 {
-                    note.velocity = velocities[dynamic - 1]
+                    note.velocity = Dynamics.velocities[dynamic - 1]
                 }
             }
             if hasType {
@@ -672,53 +674,110 @@ public enum GpBinaryParser {
             let effect2 = major >= 4 ? try reader.byte() : 0
             if effect1 & 0x01 != 0 {
                 note.techniques.insert(.bend)
-                note.bendSemitones = try readBend()
+                let curve = try readBend()
+                note.bendSemitones = curve.peak
+                note.bendOriginSemitones = curve.origin
+                note.bendDestinationSemitones = curve.destination
             }
             if effect1 & 0x02 != 0 { note.techniques.insert(.hammerOn) }
             if major < 4, effect1 & 0x04 != 0 { note.techniques.insert(.slide) }
             if effect1 & 0x08 != 0 { note.techniques.insert(.letRing) }
             if effect1 & 0x10 != 0 {
-                // Grace note: fret, dynamic, transition/unknown, duration,
-                // plus position byte in GP5.
-                try reader.skip(4)
+                // Grace note: fret, dynamic, transition, duration,
+                // plus position byte in GP5. Keep fret/dynamic;
+                // the grace sounds just before this note.
+                let graceFret = try reader.signedByte()
+                let graceDynamic = try reader.byte()
+                _ = try reader.byte() // transition
+                _ = try reader.byte() // duration
                 if major >= 5 { _ = try reader.byte() }
+                if graceFret >= 0 {
+                    note.graceFret = Int(graceFret)
+                    if graceDynamic >= 1, graceDynamic <= 8 {
+                        note.graceVelocity =
+                            Dynamics.velocities[graceDynamic - 1]
+                    }
+                }
             }
             if effect2 & 0x02 != 0 { note.techniques.insert(.palmMute) }
-            if effect2 & 0x04 != 0 { _ = try reader.byte() } // tremolo picking speed
+            if effect2 & 0x04 != 0 {
+                // Tremolo picking speed: 1 eighth, 2 sixteenth,
+                // 3 thirty-second repeats.
+                note.techniques.insert(.tremoloPicking)
+                let speed = try reader.byte()
+                note.tremoloPeriodQuarters = speed <= 1 ? 0.5
+                    : speed == 2 ? 0.25 : 0.125
+            }
             if effect2 & 0x08 != 0 {
                 note.techniques.insert(.slide)
-                _ = try reader.signedByte() // slide type
+                // GP slide type: -2 out-down, -1 out-up,
+                // 1 into-from-below, 2 into-from-above,
+                // 3 shift, 4 legato.
+                switch try reader.signedByte() {
+                case -2: note.slideType = .outDown
+                case -1: note.slideType = .outUp
+                case 1: note.slideType = .intoFromBelow
+                case 2: note.slideType = .intoFromAbove
+                case 3: note.slideType = .shift
+                case 4: note.slideType = .legato
+                default: break
+                }
             }
             if effect2 & 0x10 != 0 {
                 note.techniques.insert(.harmonic)
                 let harmonicType = try reader.byte()
+                switch harmonicType {
+                case 1: note.harmonicType = .natural
+                case 2: note.harmonicType = .artificial
+                case 3:
+                    note.harmonicType = major >= 5 ? .tap : .pinch
+                case 4: note.harmonicType = .pinch
+                case 5: note.harmonicType = .semi
+                case 6: note.harmonicType = .feedback
+                default: note.harmonicType = .natural
+                }
                 if harmonicType == 2 { try reader.skip(3) }      // artificial
                 // GP5 type 3 = tapped harmonic + fret byte; GP3/4
                 // type 3 = pinch harmonic, no extra byte (reading
                 // one desyncs the whole file — 5 library scores).
                 else if harmonicType == 3, major >= 5 {
-                    _ = try reader.byte()
+                    note.harmonicFret = Int(try reader.byte())
                 }
             }
-            if effect2 & 0x20 != 0 { try reader.skip(2) } // trill
+            if effect2 & 0x20 != 0 {
+                // Trill: target fret + period (1 sixteenth,
+                // 2 thirty-second, 3 sixty-fourth alternation).
+                note.techniques.insert(.trill)
+                note.trillFret = Int(try reader.signedByte())
+                let period = try reader.byte()
+                note.trillPeriodQuarters = period <= 1 ? 0.25
+                    : period == 2 ? 0.125 : 0.0625
+            }
             if effect2 & 0x40 != 0 { note.techniques.insert(.vibrato) }
             if effect2 & 0x01 != 0 { note.techniques.insert(.staccato) }
         }
 
-        /// Returns peak bend height in semitones.
-        private mutating func readBend() throws -> Double {
+        /// Bend curve in semitones: peak plus the first point
+        /// (pre-bend origin) and last point (release
+        /// destination). Value is percent of a whole tone:
+        /// 100 = 2 semitones.
+        private mutating func readBend() throws
+            -> (peak: Double, origin: Double?, destination: Double?) {
             _ = try reader.byte() // bend type
             _ = try reader.int32() // preset height
             let pointCount = try reader.int32()
-            var peak = 0
+            var points: [(position: Int, value: Int)] = []
             for _ in 0..<max(0, min(pointCount, 100)) {
-                _ = try reader.int32() // position
+                let position = try reader.int32()
                 let value = try reader.int32()
-                peak = max(peak, value)
+                points.append((position, value))
                 _ = try reader.byte() // vibrato type
             }
-            // Value is percent of a whole tone: 100 = 2 semitones.
-            return Double(peak) / 50.0
+            points.sort { $0.position < $1.position }
+            let peak = points.map(\.value).max() ?? 0
+            return (Double(peak) / 50.0,
+                    points.first.map { Double($0.value) / 50.0 },
+                    points.last.map { Double($0.value) / 50.0 })
         }
 
         private mutating func readChordDiagram(stringCount: Int) throws
@@ -778,27 +837,46 @@ public enum GpBinaryParser {
         /// payload). Vibrato/harmonic/fade-in apply to every note
         /// of the beat and are returned for the caller to merge;
         /// the rest are consumed to stay in sync.
-        private mutating func parseBeatEffects() throws -> Technique {
+        private mutating func parseBeatEffects() throws
+            -> (techniques: Technique, strumDirection: Int?) {
             let effect1 = try reader.byte()
             let effect2 = major >= 4 ? try reader.byte() : 0
             var techniques: Technique = []
+            var strumDirection: Int?
             if effect1 & 0x03 != 0 { techniques.insert(.vibrato) }
             if effect1 & 0x0C != 0 { techniques.insert(.harmonic) }
             if effect1 & 0x10 != 0 { techniques.insert(.fadeIn) }
             if effect1 & 0x20 != 0 {
-                _ = try reader.byte() // slap/pop/tap type
+                // Slap/pop/tap type: 1 tap, 2 slap, 3 pop.
+                switch try reader.byte() {
+                case 1: techniques.insert(.tap)
+                case 2: techniques.insert(.slap)
+                case 3: techniques.insert(.pop)
+                default: break
+                }
                 if major < 4 { _ = try reader.int32() }
             }
             if effect2 & 0x04 != 0 {
                 _ = try readBend() // tremolo bar
             }
             if effect1 & 0x40 != 0 {
-                try reader.skip(2) // stroke up/down speeds
+                // Stroke speeds: a nonzero up speed with no down
+                // speed is an up-strum, and vice versa.
+                let upSpeed = try reader.byte()
+                let downSpeed = try reader.byte()
+                if upSpeed > 0, downSpeed == 0 {
+                    strumDirection = -1
+                } else if downSpeed > 0 {
+                    strumDirection = 1
+                }
             }
             if effect2 & 0x02 != 0 {
-                _ = try reader.byte() // pickstroke direction
+                // Pickstroke direction: 1 up, 2 down.
+                let direction = try reader.byte()
+                if direction == 1 { strumDirection = -1 }
+                else if direction == 2 { strumDirection = 1 }
             }
-            return techniques
+            return (techniques, strumDirection)
         }
 
         private mutating func readMixTableChange() throws {

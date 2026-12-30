@@ -20,6 +20,51 @@ extension String {
     }
 }
 
+/// Validation bounds for untrusted score data. Every parser, the
+/// Codable decoders and the model initializers funnel through
+/// these, so an extreme value in a file (dots = Int.max,
+/// BPM = 1e9, repeat = 100000) can never hang a loop, trap an
+/// Int(Double) conversion or blow up an export allocation.
+public enum ScoreLimits {
+    public static let maxDots = 3
+    public static let minBpm = 10.0
+    public static let maxBpm = 400.0
+    public static let maxNumerator = 32
+    public static let validDenominators: Set<Int> =
+        [1, 2, 4, 8, 16, 32, 64]
+    /// Alternate-ending bitmask is one bit per pass; passes past
+    /// 63 cannot be represented (bit 62 is the last usable bit).
+    public static let maxRepeatCount = 63
+    public static let maxTracks = 256
+    public static let maxMeasures = 100_000
+    public static let maxVoicesPerMeasure = 64
+    public static let maxBeatsPerVoice = 100_000
+    public static let maxNotesPerBeat = 256
+    public static let maxStrings = 16
+    public static let maxFret = 64
+    public static let maxCapo = 24
+
+    public static func bpm(_ value: Double) -> Double {
+        value.isFinite ? min(maxBpm, max(minBpm, value)) : 120
+    }
+    public static func dots(_ value: Int) -> Int {
+        min(maxDots, max(0, value))
+    }
+    public static func repeatCount(_ value: Int) -> Int {
+        min(maxRepeatCount, max(0, value))
+    }
+    public static func numerator(_ value: Int) -> Int {
+        min(maxNumerator, max(1, value))
+    }
+    public static func denominator(_ value: Int) -> Int {
+        validDenominators.contains(value) ? value : 4
+    }
+    public static func finite(_ value: Double,
+                              fallback: Double = 0) -> Double {
+        value.isFinite ? value : fallback
+    }
+}
+
 // MARK: - Unified score model
 //
 // All Guitar Pro format parsers (GP3/4/5 binary, GP6 .gpx, GP7/8 .gp,
@@ -106,6 +151,70 @@ public struct Technique: OptionSet, Codable, Hashable, Sendable {
     /// Beat-level fade-in / volume swell (GP3-5 beat effect 0x10),
     /// stored on the beat's notes like beat vibrato/harmonic.
     public static let fadeIn = Technique(rawValue: 1 << 14)
+    /// Tremolo picking: the note repeats at `tremoloPeriodQuarters`.
+    public static let tremoloPicking = Technique(rawValue: 1 << 15)
+    /// Trill: alternates with `trillFret` at `trillPeriodQuarters`.
+    public static let trill = Technique(rawValue: 1 << 16)
+    /// Bass slap / pop / tap attack (GP beat effect 0x20 type).
+    public static let slap = Technique(rawValue: 1 << 17)
+    public static let pop = Technique(rawValue: 1 << 18)
+    public static let tap = Technique(rawValue: 1 << 19)
+}
+
+/// Slide direction/kind as written (GP3-5 slide type byte,
+/// GPIF Slide element text). A bare `.slide` technique with no
+/// type is a legacy/unknown slide: renderers glide toward the
+/// next note on the string when one exists, else up a tone.
+public enum SlideType: String, Codable, Sendable {
+    /// Shift slide: pick, then slide to the next note (re-picked).
+    case shift
+    /// Legato slide: slide to the next note without re-picking.
+    case legato
+    /// Slide into this note from below / above.
+    case intoFromBelow
+    case intoFromAbove
+    /// Slide out of this note upward / downward (no target note).
+    case outUp
+    case outDown
+}
+
+/// Harmonic kind as written (GP3-5 harmonic type byte, GPIF
+/// HarmonicType). The sounding pitch is derived in
+/// `Note.harmonicSemitoneShift`.
+public enum HarmonicType: String, Codable, Sendable {
+    case natural
+    case artificial
+    case pinch
+    case tap
+    case semi
+    case feedback
+}
+
+/// One shared dynamics table for every format (GP3-5 dynamic byte
+/// 1...8 and GPIF PPP...FFF used to map through different tables,
+/// so the same marking exported/played at different velocities).
+/// MF (the GP default) is 80; the old note default of 95 was F.
+public enum Dynamics: Sendable {
+    /// PPP, PP, P, MP, MF, F, FF, FFF.
+    public static let velocities = [24, 36, 48, 62, 80, 95, 110, 124]
+    public static let names = ["PPP", "PP", "P", "MP", "MF", "F",
+                               "FF", "FFF"]
+    public static func velocity(name: String) -> Int? {
+        guard let index = names.firstIndex(
+            of: name.trimmingCharacters(in: .whitespaces).uppercased())
+        else { return nil }
+        return velocities[index]
+    }
+    public static func name(velocity: Int) -> String {
+        var best = names[4]
+        var bestDistance = Int.max
+        for (index, value) in velocities.enumerated()
+        where abs(value - velocity) < bestDistance {
+            bestDistance = abs(value - velocity)
+            best = names[index]
+        }
+        return best
+    }
 }
 
 /// Crescendo/decrescendo hairpin marked on a beat (GPIF
@@ -138,25 +247,220 @@ public struct Note: Codable, Equatable, Identifiable, Sendable {
     /// still decode.
     public var leftFinger: Int?
     public var rightFinger: Int?
+    /// Slide kind when the file says (nil = unknown/legacy).
+    public var slideType: SlideType?
+    /// Harmonic kind when the file says (nil = natural assumed).
+    public var harmonicType: HarmonicType?
+    /// Tapped-harmonic fret (absolute), when written.
+    public var harmonicFret: Int?
+    /// Bend curve: pitch offset at the note start (pre-bend) and
+    /// at the end (release); `bendSemitones` is the peak. Nil
+    /// origin = bend up from the written pitch, nil destination
+    /// = hold the peak (the plain bend).
+    public var bendOriginSemitones: Double?
+    public var bendDestinationSemitones: Double?
+    /// Grace note before this note on the same string: its fret
+    /// (and velocity); nil = no grace note. The grace steals a
+    /// short slice before the beat, GP-style.
+    public var graceFret: Int?
+    public var graceVelocity: Int?
+    /// Tremolo-picking repeat period / trill alternation period,
+    /// in quarter notes (nil = renderer default).
+    public var tremoloPeriodQuarters: Double?
+    public var trillFret: Int?
+    public var trillPeriodQuarters: Double?
 
-    public init(id: UUID = UUID(), string: Int, fret: Int, velocity: Int = 95,
+    public init(id: UUID = UUID(), string: Int, fret: Int, velocity: Int = 80,
                 techniques: Technique = [], bendSemitones: Double = 0,
                 explicitPitch: Int? = nil,
-                leftFinger: Int? = nil, rightFinger: Int? = nil) {
+                leftFinger: Int? = nil, rightFinger: Int? = nil,
+                slideType: SlideType? = nil,
+                harmonicType: HarmonicType? = nil,
+                harmonicFret: Int? = nil,
+                bendOriginSemitones: Double? = nil,
+                bendDestinationSemitones: Double? = nil,
+                graceFret: Int? = nil, graceVelocity: Int? = nil,
+                tremoloPeriodQuarters: Double? = nil,
+                trillFret: Int? = nil,
+                trillPeriodQuarters: Double? = nil) {
         self.id = id
-        self.string = string
-        self.fret = max(0, fret)
+        self.string = min(ScoreLimits.maxStrings, max(1, string))
+        self.fret = min(ScoreLimits.maxFret, max(0, fret))
         self.velocity = min(127, max(1, velocity))
         self.techniques = techniques
-        self.bendSemitones = bendSemitones
-        self.explicitPitch = explicitPitch
+        self.bendSemitones = min(24, max(-12,
+            ScoreLimits.finite(bendSemitones)))
+        self.explicitPitch = explicitPitch.map {
+            min(127, max(0, $0))
+        }
         self.leftFinger = Self.validFinger(leftFinger)
         self.rightFinger = Self.validFinger(rightFinger)
+        self.slideType = slideType
+        self.harmonicType = harmonicType
+        self.harmonicFret = harmonicFret.map {
+            min(ScoreLimits.maxFret, max(0, $0))
+        }
+        self.bendOriginSemitones = bendOriginSemitones.map {
+            min(24, max(-12, ScoreLimits.finite($0)))
+        }
+        self.bendDestinationSemitones =
+            bendDestinationSemitones.map {
+                min(24, max(-12, ScoreLimits.finite($0)))
+            }
+        self.graceFret = graceFret.map {
+            min(ScoreLimits.maxFret, max(0, $0))
+        }
+        self.graceVelocity = graceVelocity.map {
+            min(127, max(1, $0))
+        }
+        self.tremoloPeriodQuarters = tremoloPeriodQuarters.map {
+            min(4, max(0.01, ScoreLimits.finite($0, fallback: 0.25)))
+        }
+        self.trillFret = trillFret.map {
+            min(ScoreLimits.maxFret, max(0, $0))
+        }
+        self.trillPeriodQuarters = trillPeriodQuarters.map {
+            min(4, max(0.01, ScoreLimits.finite($0, fallback: 0.25)))
+        }
+    }
+
+    /// Sounding-pitch offset of a harmonic, in semitones. Natural
+    /// harmonics sound at the node series: 12th fret +12 (2nd
+    /// partial), 7th/19th +19 (3rd), 5th/24th +24 (4th),
+    /// 4th/9th/16th +28 (5th), 3rd +31 (6th). Artificial, pinch,
+    /// semi and feedback harmonics sound an octave above the
+    /// fretted pitch; a tapped harmonic follows the node distance
+    /// between the fretted and tapped frets.
+    public var harmonicSemitoneShift: Int {
+        guard techniques.contains(.harmonic) else { return 0 }
+        switch harmonicType ?? .natural {
+        case .artificial, .pinch, .semi, .feedback:
+            return 12
+        case .tap:
+            let distance = (harmonicFret ?? (fret + 12)) - fret
+            switch distance {
+            case 7, 19: return 19
+            case 5, 24: return 24
+            case 4, 9, 16: return 28
+            default: return 12
+            }
+        case .natural:
+            switch fret {
+            case 7, 19: return 19
+            case 5, 24: return 24
+            case 4, 9, 16: return 28
+            case 3, 15: return 31
+            default: return 12
+            }
+        }
+    }
+
+    /// Bend pitch offset (semitones) at a 0...1 position through
+    /// the note: origin (pre-bend) -> peak -> destination
+    /// (release), smoothstepped like GP's bend curve. A plain
+    /// bend rises over the first 60% and holds.
+    public func bendSemitones(atProgress progress: Double) -> Double {
+        let peak = bendSemitones > 0 ? bendSemitones : 1
+        let origin = bendOriginSemitones ?? 0
+        let destination = bendDestinationSemitones ?? peak
+        func smooth(_ value: Double) -> Double {
+            let clamped = min(1, max(0, value))
+            return clamped * clamped * (3 - 2 * clamped)
+        }
+        if progress < 0.6 {
+            return origin + (peak - origin) * smooth(progress / 0.6)
+        }
+        return peak + (destination - peak)
+            * smooth((progress - 0.6) / 0.4)
+    }
+
+    /// Slide pitch offset (semitones) at a 0...1 position through
+    /// the note. `targetDelta` is the next same-string note's
+    /// pitch minus this note's, for shift/legato slides.
+    public func slideSemitones(atProgress progress: Double,
+                               targetDelta: Double?) -> Double {
+        let clamped = min(1, max(0, progress))
+        func glide(from start: Double, to end: Double,
+                   _ from: Double, _ to: Double) -> Double {
+            let phase = min(1, max(0, (clamped - from) / (to - from)))
+            let smooth = phase * phase * (3 - 2 * phase)
+            return start + (end - start) * smooth
+        }
+        switch slideType {
+        case .intoFromBelow:
+            return glide(from: -2, to: 0, 0, 0.45)
+        case .intoFromAbove:
+            return glide(from: 2, to: 0, 0, 0.45)
+        case .outUp:
+            return glide(from: 0, to: 4, 0.55, 1)
+        case .outDown:
+            return glide(from: 0, to: -4, 0.55, 1)
+        case .shift:
+            // Picked note first, slide lands on the target at the
+            // end of the beat.
+            return glide(from: 0, to: targetDelta ?? 2, 0.6, 1)
+        case .legato, nil:
+            return glide(from: 0, to: targetDelta ?? 2, 0.25, 1)
+        }
     }
 
     static func validFinger(_ finger: Int?) -> Int? {
         guard let finger, (0...4).contains(finger) else { return nil }
         return finger
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, string, fret, velocity, techniques, bendSemitones
+        case explicitPitch, leftFinger, rightFinger
+        case slideType, harmonicType, harmonicFret
+        case bendOriginSemitones, bendDestinationSemitones
+        case graceFret, graceVelocity, tremoloPeriodQuarters
+        case trillFret, trillPeriodQuarters
+    }
+
+    /// Decoding goes through the same clamps as the initializer;
+    /// synthesized Codable would restore extreme values verbatim.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            id: try container.decodeIfPresent(UUID.self, forKey: .id)
+                ?? UUID(),
+            string: try container.decodeIfPresent(Int.self,
+                                                  forKey: .string) ?? 1,
+            fret: try container.decodeIfPresent(Int.self,
+                                                forKey: .fret) ?? 0,
+            velocity: try container.decodeIfPresent(
+                Int.self, forKey: .velocity) ?? 95,
+            techniques: try container.decodeIfPresent(
+                Technique.self, forKey: .techniques) ?? [],
+            bendSemitones: try container.decodeIfPresent(
+                Double.self, forKey: .bendSemitones) ?? 0,
+            explicitPitch: try container.decodeIfPresent(
+                Int.self, forKey: .explicitPitch),
+            leftFinger: try container.decodeIfPresent(
+                Int.self, forKey: .leftFinger),
+            rightFinger: try container.decodeIfPresent(
+                Int.self, forKey: .rightFinger),
+            slideType: try container.decodeIfPresent(
+                SlideType.self, forKey: .slideType),
+            harmonicType: try container.decodeIfPresent(
+                HarmonicType.self, forKey: .harmonicType),
+            harmonicFret: try container.decodeIfPresent(
+                Int.self, forKey: .harmonicFret),
+            bendOriginSemitones: try container.decodeIfPresent(
+                Double.self, forKey: .bendOriginSemitones),
+            bendDestinationSemitones: try container.decodeIfPresent(
+                Double.self, forKey: .bendDestinationSemitones),
+            graceFret: try container.decodeIfPresent(
+                Int.self, forKey: .graceFret),
+            graceVelocity: try container.decodeIfPresent(
+                Int.self, forKey: .graceVelocity),
+            tremoloPeriodQuarters: try container.decodeIfPresent(
+                Double.self, forKey: .tremoloPeriodQuarters),
+            trillFret: try container.decodeIfPresent(
+                Int.self, forKey: .trillFret),
+            trillPeriodQuarters: try container.decodeIfPresent(
+                Double.self, forKey: .trillPeriodQuarters))
     }
 }
 
@@ -178,37 +482,102 @@ public struct Beat: Codable, Equatable, Identifiable, Sendable {
     /// Hairpin (渐强/渐弱) covering this beat, if any. Optional so
     /// scores encoded before this field existed still decode.
     public var hairpin: Hairpin?
+    /// Grace-note beat (GPIF GraceNotes): parsers merge it into
+    /// the following beat's notes as graceFret and drop the beat,
+    /// so this is only set transiently / when no beat follows.
+    public var isGrace: Bool?
+    /// Written strum direction: +1 down (low string first),
+    /// -1 up; nil = renderer default (down for fretted chords).
+    public var strumDirection: Int?
 
     public init(id: UUID = UUID(), duration: NoteDuration = .quarter, dots: Int = 0,
                 tupletNotes: Int = 0, tupletInTimeOf: Int = 0,
                 isRest: Bool = false, notes: [Note] = [], text: String? = nil,
                 chordName: String? = nil, chordFrets: [Int] = [],
-                chordBaseFret: Int = 0, hairpin: Hairpin? = nil) {
+                chordBaseFret: Int = 0, hairpin: Hairpin? = nil,
+                isGrace: Bool? = nil, strumDirection: Int? = nil) {
         self.id = id
         self.duration = duration
-        self.dots = dots
-        self.tupletNotes = tupletNotes
-        self.tupletInTimeOf = tupletInTimeOf
+        self.dots = ScoreLimits.dots(dots)
+        self.tupletNotes = min(32, max(0, tupletNotes))
+        self.tupletInTimeOf = min(32, max(0, tupletInTimeOf))
         self.isRest = isRest
-        self.notes = notes
+        self.notes = Array(notes.prefix(ScoreLimits.maxNotesPerBeat))
         self.text = text
         self.chordName = chordName
         self.chordFrets = chordFrets
-        self.chordBaseFret = chordBaseFret
+            .prefix(ScoreLimits.maxStrings)
+            .map { min(ScoreLimits.maxFret, max(-1, $0)) }
+        self.chordBaseFret = min(ScoreLimits.maxFret,
+                                 max(0, chordBaseFret))
         self.hairpin = hairpin
+        self.isGrace = isGrace
+        self.strumDirection = strumDirection.map {
+            $0 < 0 ? -1 : 1
+        }
     }
 
     public var quarterNotes: Double {
         var value = duration.quarterNotes
         var extra = value
-        for _ in 0..<max(0, dots) {
+        // Defensive clamp: dots is a public var, and a mutated
+        // extreme must not turn this into an endless loop.
+        for _ in 0..<ScoreLimits.dots(dots) {
             extra /= 2
             value += extra
         }
-        if tupletNotes > 0, tupletInTimeOf > 0 {
-            value *= Double(tupletInTimeOf) / Double(tupletNotes)
+        let tupletN = min(32, max(0, tupletNotes))
+        let tupletD = min(32, max(0, tupletInTimeOf))
+        if tupletN > 0, tupletD > 0 {
+            value *= Double(tupletD) / Double(tupletN)
         }
         return value
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, duration, dots, tupletNotes, tupletInTimeOf, isRest
+        case notes, text, chordName, chordFrets, chordBaseFret
+        case hairpin, isGrace, strumDirection
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let notes = try container.decodeIfPresent(
+            [Note].self, forKey: .notes) ?? []
+        guard notes.count <= ScoreLimits.maxNotesPerBeat else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .notes, in: container,
+                debugDescription: "too many notes in beat")
+        }
+        self.init(
+            id: try container.decodeIfPresent(UUID.self, forKey: .id)
+                ?? UUID(),
+            duration: try container.decodeIfPresent(
+                NoteDuration.self, forKey: .duration) ?? .quarter,
+            dots: try container.decodeIfPresent(Int.self,
+                                                forKey: .dots) ?? 0,
+            tupletNotes: try container.decodeIfPresent(
+                Int.self, forKey: .tupletNotes) ?? 0,
+            tupletInTimeOf: try container.decodeIfPresent(
+                Int.self, forKey: .tupletInTimeOf) ?? 0,
+            isRest: try container.decodeIfPresent(Bool.self,
+                                                  forKey: .isRest)
+                ?? notes.isEmpty,
+            notes: notes,
+            text: try container.decodeIfPresent(String.self,
+                                                forKey: .text),
+            chordName: try container.decodeIfPresent(
+                String.self, forKey: .chordName),
+            chordFrets: try container.decodeIfPresent(
+                [Int].self, forKey: .chordFrets) ?? [],
+            chordBaseFret: try container.decodeIfPresent(
+                Int.self, forKey: .chordBaseFret) ?? 0,
+            hairpin: try container.decodeIfPresent(
+                Hairpin.self, forKey: .hairpin),
+            isGrace: try container.decodeIfPresent(
+                Bool.self, forKey: .isGrace),
+            strumDirection: try container.decodeIfPresent(
+                Int.self, forKey: .strumDirection))
     }
 }
 
@@ -233,15 +602,19 @@ public struct Measure: Codable, Equatable, Identifiable, Sendable {
                 repeatStart: Bool = false, repeatEndCount: Int = 0,
                 alternateEndings: Int = 0, keySignature: Int = 0) {
         self.id = id
-        self.timeSignatureNumerator = max(1, numerator)
-        self.timeSignatureDenominator = max(1, denominator)
+        self.timeSignatureNumerator = ScoreLimits.numerator(numerator)
+        self.timeSignatureDenominator =
+            ScoreLimits.denominator(denominator)
         let nonEmpty = voices.filter { !$0.isEmpty }
-        self.voices = nonEmpty.isEmpty ? [[]] : nonEmpty
+            .prefix(ScoreLimits.maxVoicesPerMeasure)
+            .map { Array($0.prefix(ScoreLimits.maxBeatsPerVoice)) }
+        self.voices = nonEmpty.isEmpty ? [[]] : Array(nonEmpty)
         self.sectionName = sectionName
         self.repeatStart = repeatStart
-        self.repeatEndCount = repeatEndCount
-        self.alternateEndings = alternateEndings
-        self.keySignature = keySignature
+        self.repeatEndCount = ScoreLimits.repeatCount(repeatEndCount)
+        // Bitmask of endings 1...63; a negative value is corrupt.
+        self.alternateEndings = max(0, alternateEndings)
+        self.keySignature = min(7, max(-7, keySignature))
     }
 
     public var beats: [Beat] { voices.first ?? [] }
@@ -252,8 +625,47 @@ public struct Measure: Codable, Equatable, Identifiable, Sendable {
     }
 
     public var quarterNotes: Double {
-        Double(timeSignatureNumerator) * 4.0
-            / Double(max(1, timeSignatureDenominator))
+        Double(ScoreLimits.numerator(timeSignatureNumerator)) * 4.0
+            / Double(ScoreLimits.denominator(
+                timeSignatureDenominator))
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, timeSignatureNumerator, timeSignatureDenominator
+        case voices, sectionName, repeatStart, repeatEndCount
+        case alternateEndings, keySignature
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let voices = try container.decodeIfPresent(
+            [[Beat]].self, forKey: .voices) ?? [[]]
+        guard voices.count <= ScoreLimits.maxVoicesPerMeasure,
+              voices.allSatisfy({
+                  $0.count <= ScoreLimits.maxBeatsPerVoice
+              }) else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .voices, in: container,
+                debugDescription: "measure too large")
+        }
+        self.init(
+            id: try container.decodeIfPresent(UUID.self, forKey: .id)
+                ?? UUID(),
+            numerator: try container.decodeIfPresent(
+                Int.self, forKey: .timeSignatureNumerator) ?? 4,
+            denominator: try container.decodeIfPresent(
+                Int.self, forKey: .timeSignatureDenominator) ?? 4,
+            voices: voices,
+            sectionName: try container.decodeIfPresent(
+                String.self, forKey: .sectionName),
+            repeatStart: try container.decodeIfPresent(
+                Bool.self, forKey: .repeatStart) ?? false,
+            repeatEndCount: try container.decodeIfPresent(
+                Int.self, forKey: .repeatEndCount) ?? 0,
+            alternateEndings: try container.decodeIfPresent(
+                Int.self, forKey: .alternateEndings) ?? 0,
+            keySignature: try container.decodeIfPresent(
+                Int.self, forKey: .keySignature) ?? 0)
     }
 }
 
@@ -274,10 +686,11 @@ public struct ProgramChange: Codable, Equatable, Sendable {
 
     public init(measure: Int, quarterOffset: Double = 0,
                 program: Int, bank: Int = 0) {
-        self.measure = max(0, measure)
-        self.quarterOffset = max(0, quarterOffset)
+        self.measure = min(ScoreLimits.maxMeasures, max(0, measure))
+        self.quarterOffset = min(1024, max(0,
+            ScoreLimits.finite(quarterOffset)))
         self.program = min(127, max(0, program))
-        self.bank = max(0, bank)
+        self.bank = min(16383, max(0, bank))
     }
 }
 
@@ -306,6 +719,14 @@ public struct Track: Codable, Equatable, Identifiable, Sendable {
     public var pan: Double
     /// GPIF instrument type text when present ("" otherwise).
     public var instrumentType: String
+    /// Whether this is a fretted string track (guitar/bass/banjo/
+    /// ukulele/mandolin), set by parsers that know. Nil = unknown
+    /// (older documents, binary formats): `fretted` then falls
+    /// back to name/program identification. Capo simulation and
+    /// chord strumming apply only to fretted tracks -- a piano or
+    /// vocal track that merely carries the default 6-string
+    /// tuning must never be transposed by the capo simulator.
+    public var isFretted: Bool?
     public var measures: [Measure]
 
     public init(id: UUID = UUID(), name: String, shortName: String = "",
@@ -315,28 +736,34 @@ public struct Track: Codable, Equatable, Identifiable, Sendable {
                 isPercussion: Bool = false,
                 tuning: [Int] = [64, 59, 55, 50, 45, 40], capo: Int = 0,
                 volume: Double = 0.8, pan: Double = 0,
-                instrumentType: String = "", measures: [Measure] = []) {
+                instrumentType: String = "", measures: [Measure] = [],
+                isFretted: Bool? = nil) {
         self.id = id
         self.name = name
         self.shortName = shortName
         self.midiProgram = min(127, max(0, midiProgram))
-        self.midiPort = max(0, midiPort)
+        self.midiPort = min(255, max(0, midiPort))
         self.midiChannel = min(15, max(0, midiChannel))
-        self.midiBank = max(0, midiBank)
-        self.programChanges = programChanges
+        self.midiBank = min(16383, max(0, midiBank))
+        self.programChanges = Array(programChanges.prefix(4096))
         self.isPercussion = isPercussion
-        self.tuning = tuning.isEmpty ? [64, 59, 55, 50, 45, 40] : tuning
-        self.capo = capo
-        self.volume = volume
-        self.pan = pan
+        self.tuning = tuning.isEmpty ? [64, 59, 55, 50, 45, 40]
+            : tuning.prefix(ScoreLimits.maxStrings)
+                .map { min(127, max(0, $0)) }
+        self.capo = min(ScoreLimits.maxCapo, max(0, capo))
+        self.volume = min(1.2, max(0,
+            ScoreLimits.finite(volume, fallback: 0.8)))
+        self.pan = min(1, max(-1, ScoreLimits.finite(pan)))
         self.instrumentType = instrumentType
-        self.measures = measures
+        self.measures = Array(measures.prefix(
+            ScoreLimits.maxMeasures))
+        self.isFretted = isFretted
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, name, shortName, midiProgram, midiPort, midiChannel
         case midiBank, programChanges, isPercussion, tuning, capo
-        case volume, pan, instrumentType, measures
+        case volume, pan, instrumentType, measures, isFretted
     }
 
     /// Tolerant decoding: documents saved before the MIDI routing
@@ -353,24 +780,40 @@ public struct Track: Codable, Equatable, Identifiable, Sendable {
             Int.self, forKey: .midiPort) ?? 0)
         midiChannel = min(15, max(0, try container.decodeIfPresent(
             Int.self, forKey: .midiChannel) ?? 0))
-        midiBank = max(0, try container.decodeIfPresent(
-            Int.self, forKey: .midiBank) ?? 0)
-        programChanges = try container.decodeIfPresent(
-            [ProgramChange].self, forKey: .programChanges) ?? []
+        midiBank = min(16383, max(0, try container.decodeIfPresent(
+            Int.self, forKey: .midiBank) ?? 0))
+        programChanges = Array((try container.decodeIfPresent(
+            [ProgramChange].self, forKey: .programChanges) ?? [])
+            .prefix(4096))
         isPercussion = try container.decodeIfPresent(
             Bool.self, forKey: .isPercussion) ?? false
         let decodedTuning = try container.decodeIfPresent(
             [Int].self, forKey: .tuning) ?? []
         tuning = decodedTuning.isEmpty ? [64, 59, 55, 50, 45, 40]
-            : decodedTuning
-        capo = try container.decodeIfPresent(Int.self, forKey: .capo) ?? 0
-        volume = try container.decodeIfPresent(Double.self,
-                                               forKey: .volume) ?? 0.8
-        pan = try container.decodeIfPresent(Double.self, forKey: .pan) ?? 0
+            : decodedTuning.prefix(ScoreLimits.maxStrings)
+                .map { min(127, max(0, $0)) }
+        capo = min(ScoreLimits.maxCapo, max(0,
+            try container.decodeIfPresent(Int.self, forKey: .capo)
+                ?? 0))
+        volume = min(1.2, max(0, ScoreLimits.finite(
+            try container.decodeIfPresent(Double.self,
+                                          forKey: .volume) ?? 0.8,
+            fallback: 0.8)))
+        pan = min(1, max(-1, ScoreLimits.finite(
+            try container.decodeIfPresent(Double.self, forKey: .pan)
+                ?? 0)))
         instrumentType = try container.decodeIfPresent(
             String.self, forKey: .instrumentType) ?? ""
-        measures = try container.decodeIfPresent(
+        let decodedMeasures = try container.decodeIfPresent(
             [Measure].self, forKey: .measures) ?? []
+        guard decodedMeasures.count <= ScoreLimits.maxMeasures else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .measures, in: container,
+                debugDescription: "too many measures")
+        }
+        measures = decodedMeasures
+        isFretted = try container.decodeIfPresent(
+            Bool.self, forKey: .isFretted)
     }
 
     public var stringCount: Int { max(1, tuning.count) }
@@ -389,9 +832,55 @@ public struct Track: Codable, Equatable, Identifiable, Sendable {
     }
 
     public func pitch(for note: Note) -> Int? {
-        if let explicit = note.explicitPitch { return explicit }
-        guard note.string >= 1, note.string <= tuning.count else { return nil }
-        return tuning[note.string - 1] + capo + max(0, note.fret)
+        if let explicit = note.explicitPitch {
+            return min(127, max(0, explicit))
+        }
+        guard note.string >= 1, note.string <= tuning.count else {
+            return nil
+        }
+        // Clamped arithmetic: public vars can be mutated past the
+        // initializer bounds, and tuning + capo + fret must never
+        // overflow-trap.
+        let open = min(127, max(0, tuning[note.string - 1]))
+        let pitch = open + min(ScoreLimits.maxCapo, max(0, capo))
+            + min(ScoreLimits.maxFret, max(0, note.fret))
+        return min(127, pitch)
+    }
+
+    /// Pitch as heard: written pitch plus the harmonic node
+    /// offset. Playback, MIDI/AU export and judging use this;
+    /// notation and chord recognition keep the written pitch.
+    public func soundingPitch(for note: Note) -> Int? {
+        pitch(for: note).map { $0 + note.harmonicSemitoneShift }
+    }
+
+    /// Fretted-string track? Parser verdict first; otherwise the
+    /// same identification the tone mapper uses (explicit name
+    /// wins over program, since finished scores write guitar
+    /// tracks with piano programs and vice versa).
+    public var fretted: Bool {
+        if isPercussion { return false }
+        if let isFretted { return isFretted }
+        let text = (name + " " + shortName + " " + instrumentType)
+            .lowercased()
+        if text.contains("bassoon") { return false }
+        let frettedNames = ["guitar", "bass", "banjo", "ukulele",
+                            "mandolin", "吉他", "贝斯", "贝司"]
+        if frettedNames.contains(where: { text.contains($0) }) {
+            return true
+        }
+        let nonFrettedNames = ["piano", "keyboard", "vocal", "voice",
+                               "choir", "strings", "violin", "bassoon", "cello",
+                               "flute", "sax", "brass", "trumpet",
+                               "organ", "synth", "pad", "钢琴", "人声",
+                               "弦乐", "合唱"]
+        if nonFrettedNames.contains(where: { text.contains($0) }) {
+            return false
+        }
+        // GM guitar (24...31) and bass (32...39) families, plus
+        // banjo/shamisen/koto; everything else keeps its pitch.
+        return (24...39).contains(midiProgram)
+            || (105...107).contains(midiProgram)
     }
 
     public var noteCount: Int {
@@ -414,8 +903,20 @@ public struct TempoPoint: Codable, Equatable, Sendable {
     public var quarter: Double
     public var bpm: Double
     public init(quarter: Double, bpm: Double) {
-        self.quarter = quarter
-        self.bpm = bpm
+        self.quarter = min(4_000_000, max(0,
+            ScoreLimits.finite(quarter)))
+        self.bpm = ScoreLimits.bpm(bpm)
+    }
+
+    private enum CodingKeys: String, CodingKey { case quarter, bpm }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            quarter: try container.decodeIfPresent(
+                Double.self, forKey: .quarter) ?? 0,
+            bpm: try container.decodeIfPresent(
+                Double.self, forKey: .bpm) ?? 120)
     }
 }
 
@@ -443,10 +944,44 @@ public struct Score: Codable, Equatable, Sendable {
         self.artist = artist
         self.album = album
         self.composer = composer
-        self.tempo = tempo
-        self.tempoMap = tempoMap
-        self.tracks = tracks
+        self.tempo = ScoreLimits.bpm(tempo)
+        self.tempoMap = Array(tempoMap.prefix(100_000))
+        self.tracks = Array(tracks.prefix(ScoreLimits.maxTracks))
         self.sourceFormat = sourceFormat
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case title, subtitle, artist, album, composer, tempo
+        case tempoMap, tracks, sourceFormat
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let tracks = try container.decodeIfPresent(
+            [Track].self, forKey: .tracks) ?? []
+        guard tracks.count <= ScoreLimits.maxTracks else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .tracks, in: container,
+                debugDescription: "too many tracks")
+        }
+        self.init(
+            title: try container.decodeIfPresent(
+                String.self, forKey: .title) ?? "",
+            subtitle: try container.decodeIfPresent(
+                String.self, forKey: .subtitle) ?? "",
+            artist: try container.decodeIfPresent(
+                String.self, forKey: .artist) ?? "",
+            album: try container.decodeIfPresent(
+                String.self, forKey: .album) ?? "",
+            composer: try container.decodeIfPresent(
+                String.self, forKey: .composer) ?? "",
+            tempo: try container.decodeIfPresent(
+                Double.self, forKey: .tempo) ?? 120,
+            tempoMap: try container.decodeIfPresent(
+                [TempoPoint].self, forKey: .tempoMap) ?? [],
+            tracks: tracks,
+            sourceFormat: try container.decodeIfPresent(
+                String.self, forKey: .sourceFormat) ?? "")
     }
 
     public var measureCount: Int { tracks.map(\.measures.count).max() ?? 0 }
@@ -481,22 +1016,27 @@ public struct Score: Codable, Equatable, Sendable {
     // MARK: Tempo map (single source of truth for all timing)
 
     public var effectiveTempoMap: [TempoPoint] {
+        // Re-clamp every point: tempo/tempoMap are public vars and
+        // parsers assign them directly, bypassing the initializer.
+        let safeTempo = ScoreLimits.bpm(tempo)
         if tempoMap.isEmpty {
-            return [TempoPoint(quarter: 0, bpm: max(20, tempo))]
+            return [TempoPoint(quarter: 0, bpm: safeTempo)]
         }
-        var map = tempoMap.sorted { $0.quarter < $1.quarter }
+        var map = tempoMap
+            .map { TempoPoint(quarter: $0.quarter, bpm: $0.bpm) }
+            .sorted { $0.quarter < $1.quarter }
         if map[0].quarter > 0 {
-            map.insert(TempoPoint(quarter: 0, bpm: max(20, tempo)), at: 0)
+            map.insert(TempoPoint(quarter: 0, bpm: safeTempo), at: 0)
         }
         return map
     }
 
     public func tempo(atQuarter quarter: Double) -> Double {
-        var bpm = max(20, tempo)
+        var bpm = ScoreLimits.bpm(tempo)
         for point in effectiveTempoMap where point.quarter <= quarter {
             bpm = point.bpm
         }
-        return max(20, bpm)
+        return ScoreLimits.bpm(bpm)
     }
 
     /// Seconds from quarter 0 to `quarter` at the given speed multiplier.
@@ -544,7 +1084,7 @@ public struct Score: Codable, Equatable, Sendable {
 
     /// Editing the headline tempo also rewrites tempoMap[0] (audit B4).
     public mutating func setTempo(_ bpm: Double) {
-        tempo = min(400, max(20, bpm))
+        tempo = ScoreLimits.bpm(bpm)
         if tempoMap.isEmpty {
             tempoMap = [TempoPoint(quarter: 0, bpm: tempo)]
         } else {

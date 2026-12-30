@@ -246,13 +246,16 @@ final class SampleLibrary: NoteSampleProvider, @unchecked Sendable {
                                isPercussion: Bool) -> SampleBuffer? {
         guard let entries = loadBundledMapping()?[kindName],
               !entries.isEmpty else { return nil }
-        // Nearest root (web version: every 3 semitones, max shift 1.5;
-        // drums must match within 2 semitones or fall back to synth).
+        // Nearest root (web version: every 3 semitones, max shift 1.5).
+        // Drums must match exactly: a neighbouring root is a
+        // different drum (crash must never play the ride sample);
+        // an unmatched drum falls back to the synth kit, which
+        // voices every GM pitch.
         let roots = Array(Set(entries.map(\.root))).sorted()
         guard let root = roots.min(by: {
             abs($0 - pitch) < abs($1 - pitch)
         }) else { return nil }
-        if isPercussion, abs(root - pitch) > 2 { return nil }
+        if isPercussion, root != pitch { return nil }
         // Beyond +-6 semitones a shifted sample stops sounding like
         // the instrument (Shine On had +15/-12); fall back to the
         // same-kind synth voice at the correct pitch instead.
@@ -276,9 +279,13 @@ final class SampleLibrary: NoteSampleProvider, @unchecked Sendable {
         } ?? entries.first { $0.root == root }
         guard let entry else { return nil }
         // Drums play at native pitch (web playbackRate = 1).
-        // Choir samples measure ~20 cents flat; compensate.
+        // Choir/pad samples measure ~20 cents flat, so the
+        // declared root sits 0.2 semitone BELOW the nominal
+        // root: playback rate pitch/root then rises by 20 cents
+        // to compensate. (The old +0.2 pushed them a further
+        // 20 cents flat, ~40 cents total.)
         let centsOffset = (kindName == "choir" || kindName == "pad")
-            ? 0.2 : 0
+            ? -0.2 : 0
         let rootPitch = isPercussion ? Double(pitch)
             : Double(root) + centsOffset
 
@@ -364,7 +371,7 @@ final class SampleLibrary: NoteSampleProvider, @unchecked Sendable {
             if tone.source == .synth && !track.isPercussion { continue }
             let offset = track.isPercussion ? 0
                 : transpose
-                    + (track.tuning.count >= 4 ? capoSimulation : 0)
+                    + (track.fretted ? capoSimulation : 0)
             // Preload the tones program changes switch to as well
             // (measure granularity is enough for decoding ahead), so
             // playback does not wait on a decode at the switch. Only
@@ -386,8 +393,8 @@ final class SampleLibrary: NoteSampleProvider, @unchecked Sendable {
                 for voice in measure.voices {
                     for beat in voice {
                         for note in beat.notes {
-                            guard let base = track.pitch(for: note)
-                            else { continue }
+                            guard let base = track.soundingPitch(
+                                for: note) else { continue }
                             let pitch = base + offset
                             let layer = note.velocity >= 96 ? 3
                                 : note.velocity >= 72 ? 2

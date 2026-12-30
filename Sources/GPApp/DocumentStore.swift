@@ -235,6 +235,11 @@ final class DocumentStore: ObservableObject {
     /// matching Logic's playhead-is-the-start-point behaviour.
     private(set) var lastPlayStartQuarter: Double = 0
     private var previewGeneration = 0
+    /// Latest open() wins: parsing runs off the main actor, and a
+    /// slow parse of a previous file must not replace a newer
+    /// score the user opened meanwhile.
+    private var openGeneration = 0
+    @Published private(set) var isOpeningScore = false
 
     let playback = PlaybackController()
     let samples = SampleLibrary()
@@ -329,6 +334,22 @@ final class DocumentStore: ObservableObject {
             self?.updateWakeLock()
             self?.feedback.playbackFinished()
         }
+        // Audio/persistence failures surface as UI errors instead
+        // of silent "playing" / silently lost library state.
+        playback.onEngineFailure = { [weak self] message in
+            self?.errorMessage = message
+        }
+        live.onError = { [weak self] message in
+            self?.errorMessage = message
+        }
+        library.$persistenceError
+            .compactMap { $0 }
+            .sink { [weak self] message in
+                MainActor.assumeIsolated {
+                    self?.errorMessage = message
+                }
+            }
+            .store(in: &cancellables)
         feedback.objectWillChange
             .sink { [weak self] _ in
                 MainActor.assumeIsolated {
@@ -480,28 +501,16 @@ final class DocumentStore: ObservableObject {
     /// on/off target into a falling needle. Zero while stopped or
     /// in count-in, so the meter decays instead of snapping off.
     func level(trackIndex: Int, atQuarter: Double? = nil) -> Double {
+        // Signal-driven meter: the render session's per-track
+        // peak envelope at the playhead (track gain/pan/master
+        // included), scaled by the accompaniment fader. The
+        // old meter showed note velocity/127 -- no volume, pan
+        // or decay, and anything over velocity 108 read red.
         guard playback.isPlaying, !playback.isInCountIn,
               score.tracks.indices.contains(trackIndex),
               !mutedTracks.contains(trackIndex) else { return 0 }
-        let track = score.tracks[trackIndex]
-        let starts = measureStarts
-        let quarter = atQuarter ?? playback.currentQuarter
-        let measureIndex = measureIndex(atQuarter: quarter)
-        guard let measure = track.measures[safe: measureIndex] else { return 0 }
-        var level = 0.0
-        for voice in measure.voices {
-            var cursor = starts[safe: measureIndex] ?? 0
-            for beat in voice {
-                let duration = beat.quarterNotes
-                if quarter >= cursor, quarter < cursor + duration {
-                    for note in beat.notes {
-                        level = max(level, Double(note.velocity) / 127)
-                    }
-                }
-                cursor += duration
-            }
-        }
-        return level
+        return playback.trackLevel(trackIndex: trackIndex)
+            * accompanimentVolume
     }
 
     private func refreshDerived() {
@@ -613,16 +622,58 @@ final class DocumentStore: ObservableObject {
 
     // MARK: File handling
 
+    /// Parses off the main actor (a large/hostile file must not
+    /// freeze the UI; ZIP/GPIF caps bound the work), then loads
+    /// on the main actor. Only the latest open wins.
     func open(data: Data, filename: String) {
-        do {
-            let parsed = try ScoreIO.parse(data: data, filename: filename)
-            saveCurrentState()
-            let hash = library.register(data: data, filename: filename,
-                                        score: parsed)
-            load(score: parsed, filename: filename, hash: hash)
-            toastMessage = "\(language.t(.openedScore)) \(filename)"
-        } catch {
-            errorMessage = language.errorMessage(for: error)
+        guard data.count
+                <= ZipArchive.maxTotalUncompressedBytes else {
+            errorMessage = language.errorMessage(
+                for: ScoreError.corrupted("file-too-large"))
+            return
+        }
+        openGeneration += 1
+        let generation = openGeneration
+        isOpeningScore = true
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let result: Result<Score, ScoreError>
+            do {
+                let parsed = try ScoreIO.parse(data: data,
+                                               filename: filename)
+                // Empty scores are corrupt in every format, not
+                // blank documents.
+                guard !parsed.tracks.isEmpty,
+                      parsed.measureCount > 0 else {
+                    throw ScoreError.corrupted("empty-score")
+                }
+                result = .success(parsed)
+            } catch let error as ScoreError {
+                result = .failure(error)
+            } catch {
+                result = .failure(.corrupted(
+                    error.localizedDescription))
+            }
+            await MainActor.run { [weak self] in
+                guard let self,
+                      generation == self.openGeneration else {
+                    return
+                }
+                self.isOpeningScore = false
+                switch result {
+                case .success(let parsed):
+                    self.saveCurrentState()
+                    let hash = self.library.register(
+                        data: data, filename: filename,
+                        score: parsed)
+                    self.load(score: parsed, filename: filename,
+                              hash: hash)
+                    self.toastMessage =
+                        "\(self.language.t(.openedScore)) \(filename)"
+                case .failure(let error):
+                    self.errorMessage =
+                        self.language.errorMessage(for: error)
+                }
+            }
         }
     }
 
@@ -644,11 +695,11 @@ final class DocumentStore: ObservableObject {
             let result = LibraryStore.importFiles(urls: urls)
             await MainActor.run { [weak self] in
                 guard let self else { return }
-                library.mergeImported(result.entries)
+                let dropped = library.mergeImported(result.entries)
                 var message = "\(language.t(.libraryImported)) "
-                    + "\(result.imported)"
-                if result.skipped > 0 {
-                    message += " · \(result.skipped) "
+                    + "\(result.imported - dropped)"
+                if result.skipped + dropped > 0 {
+                    message += " · \(result.skipped + dropped) "
                         + language.t(.librarySkipped)
                 }
                 toastMessage = message
@@ -692,6 +743,9 @@ final class DocumentStore: ObservableObject {
 
     func load(score newScore: Score, filename: String,
               hash: String? = nil) {
+        // An export still rendering the previous score is
+        // cancelled; it must not pop a save panel over this one.
+        ExportService.invalidateInFlightExports()
         saveCurrentState()
         stateSaveTask?.cancel()
         pendingTrackVolumes.removeAll()
@@ -1046,6 +1100,7 @@ final class DocumentStore: ObservableObject {
         options.tones = tones
         options.transpose = transpose
         options.capoSimulation = capoSimulation
+        options.a4Reference = live.a4Reference
         options.sampleProvider = samples
         options.accompanimentGain = 1.0 // player volume handles the rest
 

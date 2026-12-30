@@ -33,6 +33,13 @@ jobs:
       - name: Show Xcode version
         run: xcodebuild -version && swift --version
 
+      - name: Robustness logic tests (GPCore)
+        run: |
+          swiftc -O Sources/GPCore/*.swift \
+              Tools/RobustnessTests/main.swift \
+              -o /tmp/robustness-tests
+          /tmp/robustness-tests
+
       - name: Build (Release, macOS, ad-hoc signing)
         run: |
           set -o pipefail

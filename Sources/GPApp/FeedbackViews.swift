@@ -20,12 +20,12 @@ struct FeedbackPanel: View {
             if feedback.isEnabled {
                 if !live.isMonitoring {
                     Text(language.t(.feedbackNeedsMonitor))
-                        .font(.caption)
+                        .font(Theme.controlLabelSmall)
                         .foregroundStyle(Theme.chord)
                 }
                 if !feedback.selectedTrackJudgeable {
                     Text(language.t(.feedbackPercussionTrack))
-                        .font(.caption)
+                        .font(Theme.controlLabelSmall)
                         .foregroundStyle(Theme.chord)
                 }
                 Toggle(language.t(.waitMode),
@@ -51,10 +51,10 @@ struct FeedbackPanel: View {
                 detectedExpectedRow
                 statsRow
                 if feedback.isWaiting {
-                    HStack(spacing: 8) {
+                    HStack(spacing: LayoutGrid.gap) {
                         ProgressView().controlSize(.small)
                         Text(language.t(.waitingForNote))
-                            .font(.caption.bold())
+                            .font(Theme.sectionHeader)
                             .foregroundStyle(Theme.playGreen)
                         Button(language.t(.skipNote)) {
                             feedback.skipWaiting()
@@ -63,28 +63,28 @@ struct FeedbackPanel: View {
                         .controlSize(.small)
                     }
                 }
-                HStack(spacing: 8) {
+                HStack(spacing: LayoutGrid.gap) {
                     Button(language.t(.resetSession)) {
                         feedback.resetSession()
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                     Text(bestLabel)
-                        .font(.caption2)
+                        .font(Theme.metadata)
                         .foregroundStyle(Theme.secondaryText)
                 }
                 Text(language.t(.waitModeHint))
-                    .font(.caption2)
+                    .font(Theme.hint)
                     .foregroundStyle(Theme.secondaryText)
             }
             Text(language.t(.feedbackHint))
-                .font(.caption2)
+                .font(Theme.hint)
                 .foregroundStyle(Theme.secondaryText)
             Text(language.t(.micPermissionHint))
-                .font(.caption2)
+                .font(Theme.hint)
                 .foregroundStyle(Theme.secondaryText)
         }
-        .font(.caption)
+        .font(Theme.controlLabelSmall)
         .toggleStyle(.switch)
         .controlSize(.small)
         .onAppear { feedback.refreshBest() }
@@ -110,7 +110,7 @@ struct FeedbackPanel: View {
         return HStack(spacing: 14) {
             VStack(alignment: .leading, spacing: 1) {
                 Text(language.t(.detectedNote))
-                    .font(.caption2)
+                    .font(Theme.metadata)
                     .foregroundStyle(Theme.secondaryText)
                 Text(detected)
                     .font(.title3.bold())
@@ -118,7 +118,7 @@ struct FeedbackPanel: View {
             }
             VStack(alignment: .leading, spacing: 1) {
                 Text(language.t(.expectedNotes))
-                    .font(.caption2)
+                    .font(Theme.metadata)
                     .foregroundStyle(Theme.secondaryText)
                 Text(expected.isEmpty ? "—" : expected)
                     .font(.title3.bold())
@@ -142,12 +142,12 @@ struct FeedbackPanel: View {
                           : timing == .late
                               ? "arrow.right.circle.fill"
                               : "checkmark.circle.fill")
-                    .font(.caption.bold())
+                    .font(Theme.sectionHeader)
                     .foregroundStyle(Theme.playGreen)
             case .partial:
                 Label(language.t(.partialNotes),
                       systemImage: "circle.lefthalf.filled")
-                    .font(.caption.bold())
+                    .font(Theme.sectionHeader)
                     .foregroundStyle(Theme.chord)
             case .wrong(let midi):
                 Label("\(language.t(.wrongNotes)) "
@@ -156,12 +156,12 @@ struct FeedbackPanel: View {
                           preferFlats: PitchName.preferFlats(
                               score: store.score)),
                       systemImage: "xmark.circle.fill")
-                    .font(.caption.bold())
+                    .font(Theme.sectionHeader)
                     .foregroundStyle(Theme.judgeRed)
             case .missed:
                 Label(language.t(.missedNotes),
                       systemImage: "minus.circle.fill")
-                    .font(.caption.bold())
+                    .font(Theme.sectionHeader)
                     .foregroundStyle(Theme.judgeRed)
             }
         }
@@ -192,7 +192,7 @@ struct FeedbackPanel: View {
     private func statCell(_ label: String, _ value: String) -> some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(label)
-                .font(.caption2)
+                .font(Theme.metadata)
                 .foregroundStyle(Theme.secondaryText)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
@@ -233,7 +233,7 @@ struct FollowPanel: View {
                     .pickerStyle(.segmented)
                     .hoverTip(language.t(.tipJudgeTolerance))
                     Text(language.t(.feedbackHint))
-                        .font(.caption2)
+                        .font(Theme.hint)
                         .foregroundStyle(Theme.secondaryText)
                 }
             }
@@ -251,7 +251,7 @@ struct FeedbackHUD: View {
     var body: some View {
         let feedback = store.feedback
         if feedback.isEnabled {
-            HStack(spacing: 10) {
+            HStack(spacing: Theme.panelSpacing) {
                 Label("\(feedback.stats.currentStreak)",
                       systemImage: "flame.fill")
                     .foregroundStyle(feedback.stats.currentStreak >= 8
@@ -271,7 +271,7 @@ struct FeedbackHUD: View {
                     flashText(flash)
                 }
             }
-            .font(.caption.bold())
+            .font(Theme.sectionHeader)
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
             .background(Theme.panelAlt.opacity(0.92))
@@ -312,24 +312,26 @@ struct FeedbackSettlementView: View {
     @ObservedObject var store: DocumentStore
     @EnvironmentObject private var language: LanguageStore
     @Environment(\.dismiss) private var dismiss
+    @ScaledMetric(relativeTo: .largeTitle)
+    private var accuracySize: CGFloat = 40
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: LayoutGrid.mediumGap) {
             Text(language.t(.settlementTitle))
                 .font(.title3.bold())
                 .foregroundStyle(Theme.text)
             if let settlement = store.feedback.settlement {
                 Text("\(settlement.songTitle) · \(settlement.trackName)")
-                    .font(.caption)
+                    .font(Theme.controlLabelSmall)
                     .foregroundStyle(Theme.secondaryText)
                     .lineLimit(1)
-                HStack(alignment: .firstTextBaseline, spacing: 16) {
+                HStack(alignment: .firstTextBaseline, spacing: LayoutGrid.groupGap) {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(language.t(.accuracy))
-                            .font(.caption2)
+                            .font(Theme.metadata)
                             .foregroundStyle(Theme.secondaryText)
                         Text("\(Int((settlement.stats.accuracy * 100).rounded()))%")
-                            .font(.system(size: 40, weight: .bold,
+                            .font(.system(size: accuracySize, weight: .bold,
                                           design: .rounded))
                             .foregroundStyle(
                                 settlement.stats.accuracy >= 0.8
@@ -365,15 +367,15 @@ struct FeedbackSettlementView: View {
                     Text("\(language.t(.bestScore)) "
                          + "\(Int((best.accuracy * 100).rounded()))% · "
                          + "\(language.t(.maxStreak)) \(best.maxStreak)")
-                        .font(.caption)
+                        .font(Theme.controlLabelSmall)
                         .foregroundStyle(Theme.secondaryText)
                 } else {
                     Text(language.t(.noBestYet))
-                        .font(.caption)
+                        .font(Theme.controlLabelSmall)
                         .foregroundStyle(Theme.secondaryText)
                 }
                 Text(language.t(.perMeasureScore))
-                    .font(.caption.bold())
+                    .font(Theme.sectionHeader)
                     .foregroundStyle(Theme.secondaryText)
                 ScrollView {
                     VStack(spacing: 3) {
@@ -392,14 +394,13 @@ struct FeedbackSettlementView: View {
                     dismiss()
                     store.play(fromQuarter: 0)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(Theme.playGreen)
+                .prominentAccentButton()
                 Button(language.t(.close)) { dismiss() }
                     .buttonStyle(.bordered)
                 Spacer()
             }
         }
-        .padding(16)
+        .padding(LayoutGrid.edge)
         .frame(minWidth: 380, minHeight: 420)
         .background(Theme.background)
     }
@@ -408,7 +409,7 @@ struct FeedbackSettlementView: View {
                           _ color: Color) -> some View {
         HStack(spacing: 6) {
             Text(label)
-                .font(.caption)
+                .font(Theme.controlLabelSmall)
                 .foregroundStyle(Theme.secondaryText)
             Text("\(value)")
                 .font(.callout.bold().monospacedDigit())
@@ -420,16 +421,16 @@ struct FeedbackSettlementView: View {
         // Sanitize: NaN/inf score would trap Int(score) below and
         // produce invalid frame geometry.
         let safeScore = score.isFinite ? max(0, min(100, score)) : 0
-        return HStack(spacing: 8) {
+        return HStack(spacing: LayoutGrid.gap) {
             Text("\(measure + 1)")
-                .font(.caption.monospacedDigit())
+                .font(Theme.controlLabelSmall.monospacedDigit())
                 .foregroundStyle(Theme.secondaryText)
                 .frame(width: 36, alignment: .trailing)
             GeometryReader { geometry in
                 ZStack(alignment: .leading) {
-                    RoundedRectangle(cornerRadius: 3)
+                    RoundedRectangle(cornerRadius: Theme.smallRadius)
                         .fill(Theme.panel)
-                    RoundedRectangle(cornerRadius: 3)
+                    RoundedRectangle(cornerRadius: Theme.smallRadius)
                         .fill(safeScore >= 80 ? Theme.playGreen
                               : safeScore >= 50 ? Theme.chord
                               : Theme.judgeRed)
@@ -440,7 +441,7 @@ struct FeedbackSettlementView: View {
             }
             .frame(height: 10)
             Text("\(Int(safeScore.rounded()))")
-                .font(.caption.monospacedDigit())
+                .font(Theme.controlLabelSmall.monospacedDigit())
                 .foregroundStyle(Theme.text)
                 .frame(width: 32, alignment: .trailing)
         }

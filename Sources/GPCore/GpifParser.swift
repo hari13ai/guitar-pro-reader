@@ -45,20 +45,35 @@ public enum GpifParser {
         let beats = table(root, container: "Beats", element: "Beat")
         let notes = table(root, container: "Notes", element: "Note")
         let rhythms = table(root, container: "Rhythms", element: "Rhythm")
-        let masterBars = root.child("MasterBars")?.children(named: "MasterBar") ?? []
+        let masterBars = root.child("MasterBars")?
+            .children(named: "MasterBar") ?? []
+        // An empty score is corrupt, not a blank document.
+        guard !masterBars.isEmpty else {
+            throw ScoreError.corrupted("gpif-no-measures")
+        }
+        guard masterBars.count <= ScoreLimits.maxMeasures else {
+            throw ScoreError.corrupted(
+                "gpif-too-many-measures \(masterBars.count)")
+        }
 
         // Track skeletons first (name / tuning / program), measures after,
         // because MasterBar.Bars lists one bar id per staff in track order.
         var tracks: [Track] = []
         var staffCounts: [Int] = []
-        let trackNodes = root.child("Tracks")?.children(named: "Track") ?? []
+        let trackNodes = root.child("Tracks")?
+            .children(named: "Track") ?? []
+        guard trackNodes.count <= ScoreLimits.maxTracks else {
+            throw ScoreError.corrupted(
+                "gpif-too-many-tracks \(trackNodes.count)")
+        }
         var trackSounds: [[SoundInfo]] = []
         for trackNode in trackNodes {
             let (track, sounds) = parseTrackHeader(trackNode)
             tracks.append(track)
             trackSounds.append(sounds)
-            let staves = trackNode.child("Staves")?.children(named: "Staff").count ?? 1
-            staffCounts.append(max(1, staves))
+            let staves = trackNode.child("Staves")?
+                .children(named: "Staff").count ?? 1
+            staffCounts.append(min(8, max(1, staves)))
         }
         if tracks.isEmpty {
             throw ScoreError.corrupted("gpif-no-tracks")
@@ -73,6 +88,11 @@ public enum GpifParser {
         }
 
         var dynamicState: [String: Int] = [:]
+        // Total expanded beats/notes across ID references: a small
+        // file referencing the same beat millions of times must
+        // not amplify into an unbounded model.
+        var expandedBeats = 0
+        var expandedNotes = 0
         for masterBar in masterBars {
             let (numerator, denominator) = parseTimeSignature(masterBar.childText("Time"))
             let section = masterBar.child("Section")?.childText("Text")
@@ -86,12 +106,16 @@ public enum GpifParser {
             } else if let count = repeatNode?.attributes["count"] {
                 repeatEndCount = Int(count) ?? 0
             }
-            let alternateEndings = Int(masterBar.childText("AlternateEndings")) ?? 0
+            // Passes past 63 overflow the alternate-ending mask.
+            repeatEndCount = ScoreLimits.repeatCount(repeatEndCount)
+            let alternateEndings = max(0,
+                Int(masterBar.childText("AlternateEndings")) ?? 0)
             let keySignature = parseKeySignature(masterBar)
             let barIds = intList(masterBar.childText("Bars"))
 
             var measuresByTrack: [Int: Measure] = [:]
-            for (staffIndex, barId) in barIds.enumerated() {
+            for (staffIndex, barId) in barIds
+                .prefix(ScoreLimits.maxTracks * 8).enumerated() {
                 let trackIndex = staffIndex < staffToTrack.count
                     ? staffToTrack[staffIndex]
                     : min(staffIndex, tracks.count - 1)
@@ -105,17 +129,67 @@ public enum GpifParser {
                 if barId >= 0, let barNode = bars[barId] {
                     let voiceIds = intList(barNode.childText("Voices"))
                         .filter { $0 >= 0 }
-                    for voiceId in voiceIds {
+                    for voiceId in voiceIds
+                        .prefix(ScoreLimits.maxVoicesPerMeasure) {
                         guard let voiceNode = voices[voiceId] else { continue }
-                        let beatIds = intList(voiceNode.childText("Beats"))
+                        let beatIds = intList(
+                            voiceNode.childText("Beats"))
+                        expandedBeats += beatIds.count
+                        guard expandedBeats <= 2_000_000 else {
+                            throw ScoreError.corrupted(
+                                "gpif-too-many-beats")
+                        }
                         let voiceIndex = measure.voices.count
                         let dynamicKey = "\(trackIndex):\(voiceIndex)"
-                        let parsedBeats = beatIds.compactMap { beatId -> Beat? in
+                        var parsedBeats = beatIds.compactMap { beatId -> Beat? in
                             guard let beatNode = beats[beatId] else { return nil }
                             return parseBeat(beatNode, notes: notes, rhythms: rhythms,
                                              stringCount: tracks[trackIndex].stringCount,
                                              dynamicState: &dynamicState,
                                              dynamicKey: dynamicKey)
+                        }
+                        // Grace beats steal time before the next
+                        // beat instead of consuming score time:
+                        // fold each into the following beat's
+                        // same-string notes as graceFret.
+                        var mergedBeats: [Beat] = []
+                        var pendingGrace: [Beat] = []
+                        for parsedBeat in parsedBeats {
+                            if parsedBeat.isGrace == true {
+                                pendingGrace.append(parsedBeat)
+                                continue
+                            }
+                            var beat = parsedBeat
+                            for grace in pendingGrace {
+                                for graceNote in grace.notes {
+                                    if let index = beat.notes
+                                        .firstIndex(where: {
+                                            $0.string == graceNote.string
+                                        }) {
+                                        beat.notes[index].graceFret =
+                                            graceNote.fret
+                                        beat.notes[index].graceVelocity =
+                                            graceNote.velocity
+                                    }
+                                }
+                            }
+                            pendingGrace = []
+                            mergedBeats.append(beat)
+                        }
+                        // A trailing grace with no beat after it
+                        // stays a normal (short) beat.
+                        for grace in pendingGrace {
+                            var beat = grace
+                            beat.isGrace = nil
+                            mergedBeats.append(beat)
+                        }
+                        parsedBeats = mergedBeats
+                        expandedNotes += parsedBeats.reduce(0) {
+                            $0 + $1.notes.count
+                        }
+                        guard expandedNotes <= 4_000_000 else {
+                            throw ScoreError.corrupted(
+                                "gpif-too-many-notes")
                         }
                         // Filter empty voices so notes in voice 1 are not
                         // hidden behind an empty voice 0 (audit B2).
@@ -153,7 +227,11 @@ public enum GpifParser {
         }
 
         score.tracks = tracks
+        guard score.measureCount > 0 else {
+            throw ScoreError.corrupted("gpif-no-measures")
+        }
         if !tempoPoints.isEmpty {
+            // (tempo points were clamped at parse; see parseTempoMap)
             let starts = score.measureStartQuarters()
             var points: [TempoPoint] = tempoPoints.map { point in
                 let bar = min(max(0, point.bar), max(0, starts.count - 1))
@@ -183,14 +261,16 @@ public enum GpifParser {
             where automation.childText("Type") == "Tempo" {
                 let first = automation.childText("Value")
                     .split(separator: " ").first.map(String.init) ?? ""
-                if let value = Double(first), value > 0 { return value }
+                if let value = Double(first), value > 0 {
+                    return ScoreLimits.bpm(value)
+                }
             }
         }
         // GP6 sometimes stores it on the score / master track directly.
         for name in ["Tempo", "MasterTempo"] {
             if let text = root.child("Score")?.childText(name),
                let value = Double(text), value > 0 {
-                return value
+                return ScoreLimits.bpm(value)
             }
         }
         return nil
@@ -215,14 +295,20 @@ public enum GpifParser {
         // Tuning: GP7/8 keeps it on the staff, GP6 on the track itself.
         // Search the whole track subtree for the Tuning property.
         if let property = findProperty(in: node, named: "Tuning") {
-            let pitches = intList(property.childText("Pitches"))
+            let pitches = intList(property.childText("Pitches"),
+                                  limit: ScoreLimits.maxStrings)
             if !pitches.isEmpty {
-                track.tuning = pitches.reversed() // file: low->high, model: high->low
+                // file: low->high, model: high->low
+                track.tuning = pitches.reversed().map {
+                    min(127, max(0, $0))
+                }
             }
         }
         if let property = findProperty(in: node, named: "CapoFret")
             ?? findProperty(in: node, named: "Capo") {
-            track.capo = Int(property.childText("Fret")) ?? Int(property.text) ?? 0
+            track.capo = min(ScoreLimits.maxCapo, max(0,
+                Int(property.childText("Fret"))
+                    ?? Int(property.text) ?? 0))
         }
 
         // Sounds/Sound/MIDI, scoped: the first Sound is the starting
@@ -238,7 +324,9 @@ public enum GpifParser {
                 role: sound.childText("Role"),
                 program: min(127, max(0,
                     Int(midi?.childText("Program") ?? "") ?? 0)),
-                bank: max(0, msb) * 128 + max(0, lsb)))
+                bank: min(16383,
+                          max(0, min(127, msb)) * 128
+                              + max(0, min(127, lsb)))))
         }
         if let first = sounds.first {
             track.midiProgram = first.program
@@ -255,8 +343,8 @@ public enum GpifParser {
             .childText("Type") ?? ""
         let generalMidi = node.child("GeneralMidi")
         let midiConnection = node.child("MidiConnection")
-        track.midiPort = max(0, Int(midiConnection?.childText("Port")
-            ?? "") ?? 0)
+        track.midiPort = min(255, max(0,
+            Int(midiConnection?.childText("Port") ?? "") ?? 0))
         let primaryChannel = Int(midiConnection?
             .childText("PrimaryChannel") ?? "")
             ?? Int(generalMidi?.childText("PrimaryChannel") ?? "")
@@ -273,13 +361,27 @@ public enum GpifParser {
             track.isPercussion = true
             track.midiProgram = 0
         }
+        // Fretted verdict from the instrument type: every GPIF
+        // track carries Tuning/CapoFret properties (piano and
+        // flute included), so only the type identifies a guitar /
+        // bass staff. Unknown type stays nil for the model's
+        // name/program fallback.
+        let typeText = track.instrumentType.lowercased()
+        if !typeText.isEmpty {
+            track.isFretted = !track.isPercussion
+                && !typeText.contains("bassoon")
+                && ["guitar", "bass", "banjo", "ukulele", "mandolin"]
+                    .contains { typeText.contains($0) }
+        }
         // Volume/Pan written by our own .gp exporter (round-trip).
         if let property = findProperty(in: node, named: "Volume"),
-           let value = Double(property.childText("Volume")) {
+           let value = Double(property.childText("Volume")),
+           value.isFinite {
             track.volume = min(1.2, max(0, value))
         }
         if let property = findProperty(in: node, named: "Pan"),
-           let value = Double(property.childText("Pan")) {
+           let value = Double(property.childText("Pan")),
+           value.isFinite {
             track.pan = min(1, max(-1, value))
         }
         return (track, sounds)
@@ -305,8 +407,10 @@ public enum GpifParser {
                 ?? sounds.first { parts.count >= 2 && $0.name == parts[1] }
                 ?? Int(value).flatMap { sounds[safe: $0] }
             guard let sound, !track.isPercussion else { continue }
-            let bar = Int(automation.childText("Bar")) ?? 0
-            let position = Double(automation.childText("Position")) ?? 0
+            let bar = min(ScoreLimits.maxMeasures, max(0,
+                Int(automation.childText("Bar")) ?? 0))
+            let position = min(1, max(0, ScoreLimits.finite(
+                Double(automation.childText("Position")) ?? 0)))
             if bar == 0, position == 0 {
                 track.midiProgram = sound.program
                 track.midiBank = sound.bank
@@ -336,19 +440,25 @@ public enum GpifParser {
         if let ref = node.child("Rhythm")?.attributes["ref"],
            let rhythmId = Int(ref), let rhythm = rhythms[rhythmId] {
             beat.duration = NoteDuration(gpifName: rhythm.childText("NoteValue")) ?? .quarter
-            if let dots = rhythm.child("AugmentationDot")?.attributes["count"] {
-                beat.dots = Int(dots) ?? 0
+            if let dots = rhythm.child("AugmentationDot")?
+                .attributes["count"] {
+                beat.dots = ScoreLimits.dots(Int(dots) ?? 0)
             }
             if let tuplet = rhythm.child("PrimaryTuplet") {
-                beat.tupletNotes = Int(tuplet.attributes["num"] ?? "") ?? 0
-                beat.tupletInTimeOf = Int(tuplet.attributes["den"] ?? "") ?? 0
+                beat.tupletNotes = min(32, max(0,
+                    Int(tuplet.attributes["num"] ?? "") ?? 0))
+                beat.tupletInTimeOf = min(32, max(0,
+                    Int(tuplet.attributes["den"] ?? "") ?? 0))
             }
         } else {
             beat.duration = NoteDuration(gpifName: node.childText("Duration")) ?? .quarter
-            beat.dots = Int(node.childText("Dots")) ?? 0
+            beat.dots = ScoreLimits.dots(
+                Int(node.childText("Dots")) ?? 0)
             if let tuplet = node.child("Tuplet") {
-                beat.tupletNotes = Int(tuplet.childText("Number")) ?? 0
-                beat.tupletInTimeOf = Int(tuplet.childText("NumberOfNotes")) ?? 0
+                beat.tupletNotes = min(32, max(0,
+                    Int(tuplet.childText("Number")) ?? 0))
+                beat.tupletInTimeOf = min(32, max(0,
+                    Int(tuplet.childText("NumberOfNotes")) ?? 0))
                 if beat.tupletInTimeOf == 0, beat.tupletNotes > 0 {
                     // Common tuplets: 3 in time of 2, 5/6/7 in time of 4, 9 in time of 8.
                     beat.tupletInTimeOf = beat.tupletNotes == 3 ? 2
@@ -365,7 +475,9 @@ public enum GpifParser {
                 ? chord.childText("Diagram") : chord.childText("Frets")
             if !name.isEmpty {
                 beat.chordName = name
-                beat.chordFrets = intList(fretsText)
+                beat.chordFrets = intList(
+                fretsText, limit: ScoreLimits.maxStrings)
+                .map { min(ScoreLimits.maxFret, max(-1, $0)) }
             }
         }
         // Hairpin (渐强/渐弱): GPIF marks every beat under the
@@ -376,6 +488,19 @@ public enum GpifParser {
         case "crescendo": beat.hairpin = .crescendo
         case "decrescendo", "diminuendo": beat.hairpin = .decrescendo
         default: break
+        }
+        // Grace-note beat: merged into the following beat by the
+        // voice assembly (it must not consume score time).
+        if !node.childText("GraceNotes").isEmpty {
+            beat.isGrace = true
+        }
+        // Written strum/brush direction (Property Brush/Direction).
+        if let brush = findProperty(in: node, named: "Brush") {
+            let direction = brush.childText("Direction").lowercased()
+            if direction.contains("up") { beat.strumDirection = -1 }
+            else if direction.contains("down") {
+                beat.strumDirection = 1
+            }
         }
         // Beat-level technique elements/properties (whole-beat palm
         // mute / let ring / vibrato / harmonic / fade-in in some
@@ -392,6 +517,11 @@ public enum GpifParser {
             case "Staccato": beatTechniques.insert(.staccato)
             case "Accent": beatTechniques.insert(.accentuated)
             case "HeavyAccent": beatTechniques.insert(.heavyAccent)
+            case "Slap": beatTechniques.insert(.slap)
+            case "Pop": beatTechniques.insert(.pop)
+            case "Tap": beatTechniques.insert(.tap)
+            case "TremoloPicking", "Tremolo":
+                beatTechniques.insert(.tremoloPicking)
             default: break
             }
         }
@@ -419,7 +549,8 @@ public enum GpifParser {
                 }
             }
         }
-        let noteIds = intList(node.childText("Notes"))
+        let noteIds = intList(node.childText("Notes"),
+                              limit: ScoreLimits.maxNotesPerBeat)
         beat.notes = noteIds.compactMap { noteId in
             guard let noteNode = notes[noteId] else { return nil }
             return parseNote(noteNode, stringCount: stringCount)
@@ -430,11 +561,8 @@ public enum GpifParser {
             }
         }
         // Dynamic marking (PP..FFF) -> velocity, inherited per voice.
-        let dynamics = ["PPP": 28, "PP": 40, "P": 52, "MP": 66,
-                        "MF": 80, "F": 95, "FF": 110, "FFF": 122]
         let dynamicText = node.childText("Dynamic")
-            .trimmingCharacters(in: .whitespaces).uppercased()
-        if let velocity = dynamics[dynamicText] {
+        if let velocity = Dynamics.velocity(name: dynamicText) {
             dynamicState[dynamicKey] = velocity
         }
         if let velocity = dynamicState[dynamicKey] {
@@ -451,8 +579,52 @@ public enum GpifParser {
         var fret: Int?
         var techniques: Technique = []
         var bendSemitones = 0.0
+        var bendOrigin: Double?
+        var bendDestination: Double?
+        var slideType: SlideType?
+        var harmonicType: HarmonicType?
+        var harmonicFret: Int?
+        var tremoloPeriod: Double?
+        var trillFret: Int?
         var leftFinger: Int?
         var rightFinger: Int?
+
+        // Slide kind from a Flags bitmask (1 shift, 2 legato,
+        // 4 out-down, 8 out-up, 16 in-from-below, 32
+        // in-from-above; verified against real GP7/8 files where
+        // 2 slides to the next note and 4 slides out at a phrase
+        // end) or from type text when present.
+        func slideKind(flags: Int?, text: String) -> SlideType? {
+            let lower = text.lowercased()
+            if lower.contains("out") && lower.contains("down") {
+                return .outDown
+            }
+            if lower.contains("out") && lower.contains("up") {
+                return .outUp
+            }
+            if lower.contains("below") { return .intoFromBelow }
+            if lower.contains("above") { return .intoFromAbove }
+            if lower.contains("legato") { return .legato }
+            if lower.contains("shift") { return .shift }
+            guard let flags else { return nil }
+            if flags & 32 != 0 { return .intoFromAbove }
+            if flags & 16 != 0 { return .intoFromBelow }
+            if flags & 8 != 0 { return .outUp }
+            if flags & 4 != 0 { return .outDown }
+            if flags & 2 != 0 { return .legato }
+            if flags & 1 != 0 { return .shift }
+            return nil
+        }
+        func harmonicKind(text: String) -> HarmonicType? {
+            let lower = text.lowercased()
+            if lower.contains("artificial") { return .artificial }
+            if lower.contains("pinch") { return .pinch }
+            if lower.contains("tap") { return .tap }
+            if lower.contains("semi") { return .semi }
+            if lower.contains("feedback") { return .feedback }
+            if lower.contains("natural") { return .natural }
+            return nil
+        }
 
         if let properties = node.child("Properties") {
             for property in properties.children(named: "Property") {
@@ -473,8 +645,31 @@ public enum GpifParser {
                     techniques.insert(.vibrato)
                 case "HarmonicType", "Harmonic":
                     techniques.insert(.harmonic)
+                    harmonicType = harmonicKind(
+                        text: property.text + " "
+                            + property.childText("HarmonicType")
+                            + property.childText("Type"))
+                        ?? harmonicType
+                    if let fretText = Int(property.childText("Fret")) {
+                        harmonicFret = fretText
+                    }
                 case "Slide":
                     techniques.insert(.slide)
+                    slideType = slideKind(
+                        flags: Int(property.childText("Flags")),
+                        text: property.text
+                            + property.childText("Slide")
+                            + property.childText("Type")) ?? slideType
+                case "TremoloPicking", "Tremolo":
+                    techniques.insert(.tremoloPicking)
+                case "Trill":
+                    techniques.insert(.trill)
+                    trillFret = Int(property.childText("Fret"))
+                        ?? trillFret
+                case "Slap":
+                    techniques.insert(.slap)
+                case "Pop":
+                    techniques.insert(.pop)
                 case "HopoOrigin":
                     techniques.insert(.hammerOn)
                 case "HopoDestination":
@@ -503,10 +698,24 @@ public enum GpifParser {
                             : property.childText("RightFingering"))
                 case "Bended":
                     techniques.insert(.bend)
-                case "BendOriginValue", "BendMiddleValue", "BendDestinationValue":
+                case "BendOriginValue", "BendMiddleValue",
+                     "BendMiddleValue1", "BendMiddleValue2",
+                     "BendDestinationValue":
                     // GPIF bend values: 100 = one whole tone.
-                    if let value = Double(property.childText("Float")) {
-                        bendSemitones = max(bendSemitones, value / 50.0)
+                    if let value = Double(
+                        property.childText("Float")),
+                       value.isFinite {
+                        let semitones = min(24, max(-12,
+                                                    value / 50.0))
+                        switch property.attributes["name"] {
+                        case "BendOriginValue":
+                            bendOrigin = semitones
+                        case "BendDestinationValue":
+                            bendDestination = semitones
+                        default:
+                            break
+                        }
+                        bendSemitones = max(bendSemitones, semitones)
                         techniques.insert(.bend)
                     }
                 default:
@@ -527,13 +736,37 @@ public enum GpifParser {
                 techniques.insert(.hammerOn)
             case "Slide":
                 techniques.insert(.slide)
+                slideType = slideKind(
+                    flags: Int(child.childText("Flags")),
+                    text: child.text + child.childText("Type"))
+                    ?? slideType
+            case "TremoloPicking", "Tremolo":
+                techniques.insert(.tremoloPicking)
+            case "Trill":
+                techniques.insert(.trill)
+                trillFret = Int(child.childText("Fret")) ?? trillFret
+            case "Slap":
+                techniques.insert(.slap)
+            case "Pop":
+                techniques.insert(.pop)
             case "Bend":
                 techniques.insert(.bend)
                 // GPIF bend values: 100 = one whole tone.
-                let values = ["OriginValue", "MiddleValue", "DestinationValue"]
-                    .compactMap { Double(child.childText($0)) }
-                if let peak = values.max() {
-                    bendSemitones = peak / 50.0
+                func bendValue(_ name: String) -> Double? {
+                    guard let value = Double(child.childText(name)),
+                          value.isFinite else { return nil }
+                    return min(24, max(-12, value / 50.0))
+                }
+                let origin = bendValue("OriginValue")
+                let middle = bendValue("MiddleValue")
+                let destination = bendValue("DestinationValue")
+                if let origin { bendOrigin = origin }
+                if let destination {
+                    bendDestination = destination
+                }
+                if let peak = [origin, middle, destination]
+                    .compactMap({ $0 }).max() {
+                    bendSemitones = peak
                 }
             case "Vibrato", "WideVibrato":
                 techniques.insert(.vibrato)
@@ -555,6 +788,12 @@ public enum GpifParser {
                 techniques.insert(.staccato)
             case "Harmonic":
                 techniques.insert(.harmonic)
+                harmonicType = harmonicKind(
+                    text: child.text + child.childText("Type"))
+                    ?? harmonicType
+                if let fretText = Int(child.childText("Fret")) {
+                    harmonicFret = fretText
+                }
             case "LeftFingering":
                 // <LeftFingering>A</LeftFingering>: a letter, not a
                 // number (see fingerValue).
@@ -572,9 +811,17 @@ public enum GpifParser {
             if let midiText = findProperty(in: node, named: "Midi")?.childText("Number"),
                let pitch = Int(midiText) {
                 return Note(string: 1, fret: 0, techniques: techniques,
-                             explicitPitch: pitch,
+                             bendSemitones: bendSemitones,
+                             explicitPitch: min(127, max(0, pitch)),
                              leftFinger: leftFinger,
-                             rightFinger: rightFinger)
+                             rightFinger: rightFinger,
+                             slideType: slideType,
+                             harmonicType: harmonicType,
+                             harmonicFret: harmonicFret,
+                             bendOriginSemitones: bendOrigin,
+                             bendDestinationSemitones: bendDestination,
+                             tremoloPeriodQuarters: tremoloPeriod,
+                             trillFret: trillFret)
             }
             // GP6 non-fretted notes carry Tone/Step + Octave/Number
             // (verified against real files: pitch = octave*12 + step).
@@ -584,13 +831,23 @@ public enum GpifParser {
                     ? toneProperty.childText("Tone") : toneProperty.childText("Step")
                 let octaveText = octaveProperty.childText("Number").isEmpty
                     ? octaveProperty.childText("Octave") : octaveProperty.childText("Number")
-                if let tone = Int(toneText), let octave = Int(octaveText) {
-                    let pitch = octave * 12 + tone
+                if let tone = Int(toneText), let octave = Int(octaveText),
+                   (-2...12).contains(octave), (-12...24).contains(tone) {
+                    let pitch = min(127, max(0, octave * 12 + tone))
                     return Note(string: 1, fret: 0,
                                 techniques: techniques,
+                                bendSemitones: bendSemitones,
                                 explicitPitch: pitch,
                                 leftFinger: leftFinger,
-                                rightFinger: rightFinger)
+                                rightFinger: rightFinger,
+                                slideType: slideType,
+                                harmonicType: harmonicType,
+                                harmonicFret: harmonicFret,
+                                bendOriginSemitones: bendOrigin,
+                                bendDestinationSemitones:
+                                    bendDestination,
+                                tremoloPeriodQuarters: tremoloPeriod,
+                                trillFret: trillFret)
                 }
             }
             // GP6 drum notes: Element/Variation -> GM drum pitch.
@@ -603,22 +860,42 @@ public enum GpifParser {
                                              variation: variation) {
                     return Note(string: 1, fret: 0,
                                 techniques: techniques,
+                                bendSemitones: bendSemitones,
                                 explicitPitch: pitch,
                                 leftFinger: leftFinger,
-                                rightFinger: rightFinger)
+                                rightFinger: rightFinger,
+                                slideType: slideType,
+                                harmonicType: harmonicType,
+                                harmonicFret: harmonicFret,
+                                bendOriginSemitones: bendOrigin,
+                                bendDestinationSemitones:
+                                    bendDestination,
+                                tremoloPeriodQuarters: tremoloPeriod,
+                                trillFret: trillFret)
                 }
             }
             return nil
         }
         // File string 0 = lowest; model string 1 = highest.
-        let string = max(1, min(stringCount, stringCount - gpStringValue))
+        // gpStringValue is untrusted: stringCount - Int.min traps.
+        let clampedGpString = min(ScoreLimits.maxStrings,
+                                  max(-1, gpStringValue))
+        let string = max(1, min(stringCount,
+                                stringCount - clampedGpString))
         if fretValue < 0 {
             // Dead/muted note encoded as fret -1; draw x, not 0/?.
             techniques.insert(.deadNote)
         }
-        return Note(string: string, fret: fretValue,
+        return Note(string: string,
+                    fret: min(ScoreLimits.maxFret, max(0, fretValue)),
                     techniques: techniques, bendSemitones: bendSemitones,
-                    leftFinger: leftFinger, rightFinger: rightFinger)
+                    leftFinger: leftFinger, rightFinger: rightFinger,
+                    slideType: slideType, harmonicType: harmonicType,
+                    harmonicFret: harmonicFret,
+                    bendOriginSemitones: bendOrigin,
+                    bendDestinationSemitones: bendDestination,
+                    tremoloPeriodQuarters: tremoloPeriod,
+                    trillFret: trillFret)
     }
 
 
@@ -650,9 +927,14 @@ public enum GpifParser {
             let first = automation.childText("Value")
                 .split(separator: " ").first.map(String.init) ?? ""
             guard let bpm = Double(first), bpm > 0 else { continue }
-            points.append((bar: Int(automation.childText("Bar")) ?? 0,
-                           position: Double(automation.childText("Position")) ?? 0,
-                           bpm: bpm))
+            let bar = Int(automation.childText("Bar")) ?? 0
+            let position = Double(
+                automation.childText("Position")) ?? 0
+            points.append((
+                bar: min(ScoreLimits.maxMeasures, max(0, bar)),
+                position: min(1, max(0,
+                    ScoreLimits.finite(position))),
+                bpm: ScoreLimits.bpm(bpm)))
         }
         return points
     }
@@ -660,15 +942,15 @@ public enum GpifParser {
     private static func parseKeySignature(_ masterBar: XMLNode) -> Int {
         if let node = masterBar.child("KeySignature") {
             if let count = Int(node.childText("AccidentalCount")) {
-                return count
+                return min(7, max(-7, count))
             }
             if let count = Int(node.attributes["accidentalCount"] ?? "") {
-                return count
+                return min(7, max(-7, count))
             }
         }
         if let key = masterBar.child("Key"),
            let count = Int(key.childText("AccidentalCount")) {
-            return count
+            return min(7, max(-7, count))
         }
         return 0
     }
@@ -709,27 +991,81 @@ public enum GpifParser {
         return result
     }
 
-    private static func intList(_ text: String) -> [Int] {
-        text.split(whereSeparator: { $0 == " " || $0 == "\n" || $0 == "\t" })
-            .compactMap { Int($0) }
+    /// Parses a whitespace-separated int list, stopping at
+    /// `limit` entries so a hostile list cannot allocate without
+    /// bound (the XML text itself is already size-capped).
+    private static func intList(_ text: String,
+                                limit: Int = 100_000) -> [Int] {
+        var result: [Int] = []
+        result.reserveCapacity(min(limit, 64))
+        var value = 0
+        var sign = 1
+        var inNumber = false
+        var overflow = false
+        func flush() {
+            if inNumber, !overflow {
+                result.append(sign * value)
+            }
+            value = 0
+            sign = 1
+            inNumber = false
+            overflow = false
+        }
+        for character in text {
+            if result.count >= limit { break }
+            if character == " " || character == "\n"
+                || character == "\t" || character == "\r" {
+                flush()
+            } else if character == "-", !inNumber {
+                sign = -1
+                inNumber = true
+            } else if let digit = character.wholeNumberValue,
+                      digit <= 9 {
+                inNumber = true
+                let (product, mulOverflow) =
+                    value.multipliedReportingOverflow(by: 10)
+                let (sum, addOverflow) =
+                    product.addingReportingOverflow(digit)
+                if mulOverflow || addOverflow
+                    || sum > Int.max / 2 {
+                    overflow = true
+                } else {
+                    value = sum
+                }
+            } else {
+                flush()
+            }
+        }
+        if result.count < limit { flush() }
+        return result
     }
 
-    private static func parseTimeSignature(_ text: String) -> (Int, Int) {
+    private static func parseTimeSignature(_ text: String)
+        -> (Int, Int) {
         let parts = text.split(separator: "/")
         guard parts.count == 2,
-              let numerator = Int(parts[0]), let denominator = Int(parts[1]),
-              numerator > 0, denominator > 0 else {
+              let numerator = Int(parts[0]),
+              let denominator = Int(parts[1]),
+              numerator > 0,
+              ScoreLimits.validDenominators.contains(denominator)
+        else {
             return (4, 4)
         }
-        return (numerator, denominator)
+        return (ScoreLimits.numerator(numerator), denominator)
     }
 
-    private static func findProperty(in node: XMLNode, named name: String) -> XMLNode? {
+    private static func findProperty(in node: XMLNode,
+                                     named name: String,
+                                     depth: Int = 0) -> XMLNode? {
         if node.name == "Property", node.attributes["name"] == name {
             return node
         }
+        guard depth < 64 else { return nil }
         for child in node.children {
-            if let found = findProperty(in: child, named: name) { return found }
+            if let found = findProperty(in: child, named: name,
+                                        depth: depth + 1) {
+                return found
+            }
         }
         return nil
     }
@@ -769,26 +1105,67 @@ final class XMLNode {
 }
 
 enum XMLTree {
+    /// Caps for untrusted XML: GPIF nesting is shallow (< 20) and
+    /// even a dense 16-track score stays far below these counts;
+    /// past them the file is treated as hostile/corrupt instead
+    /// of exhausting memory or the stack in recursive walks.
+    static let maxDepth = 128
+    static let maxNodes = 4_000_000
+    static let maxAttributesPerElement = 64
+    static let maxTextBytes = 64 * 1024 * 1024
+
     static func parse(_ data: Data) throws -> XMLNode {
         let delegate = Delegate()
         let parser = XMLParser(data: data)
         parser.delegate = delegate
         parser.shouldProcessNamespaces = false
+        // Never resolve external entities (XXE / billion laughs).
+        parser.shouldResolveExternalEntities = false
         guard parser.parse(), let root = delegate.root else {
-            let detail = parser.parserError?.localizedDescription ?? "xml-parse-error"
+            if let limitError = delegate.limitError {
+                throw ScoreError.corrupted(limitError)
+            }
+            let detail = parser.parserError?.localizedDescription
+                ?? "xml-parse-error"
             throw ScoreError.corrupted("gpif-xml: \(detail)")
+        }
+        if let limitError = delegate.limitError {
+            throw ScoreError.corrupted(limitError)
         }
         return root
     }
 
     private final class Delegate: NSObject, XMLParserDelegate {
         var root: XMLNode?
+        var limitError: String?
         private var stack: [XMLNode] = []
+        private var nodeCount = 0
+        private var textBytes = 0
+
+        private func fail(_ parser: XMLParser, _ code: String) {
+            if limitError == nil { limitError = code }
+            parser.abortParsing()
+        }
 
         func parser(_ parser: XMLParser, didStartElement elementName: String,
                     namespaceURI: String?, qualifiedName qName: String?,
                     attributes attributeDict: [String: String]) {
-            let node = XMLNode(name: elementName, attributes: attributeDict)
+            nodeCount += 1
+            guard nodeCount <= XMLTree.maxNodes else {
+                fail(parser, "xml-too-many-nodes")
+                return
+            }
+            guard stack.count < XMLTree.maxDepth else {
+                fail(parser, "xml-too-deep")
+                return
+            }
+            guard attributeDict.count
+                    <= XMLTree.maxAttributesPerElement else {
+                fail(parser, "xml-too-many-attributes")
+                return
+            }
+            let node = XMLNode(name: elementName,
+                               attributes: attributeDict)
             if let parent = stack.last {
                 parent.children.append(node)
             } else {
@@ -798,6 +1175,11 @@ enum XMLTree {
         }
 
         func parser(_ parser: XMLParser, foundCharacters string: String) {
+            textBytes += string.utf8.count
+            guard textBytes <= XMLTree.maxTextBytes else {
+                fail(parser, "xml-text-too-large")
+                return
+            }
             stack.last?.textParts.append(string)
         }
 
