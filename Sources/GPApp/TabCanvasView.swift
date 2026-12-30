@@ -882,11 +882,11 @@ struct ScoreCanvasView: View, Equatable {
                 let signature = "\(measure.timeSignatureNumerator)/\(measure.timeSignatureDenominator)"
                 context.draw(
                     Text(signature)
-                        .font(.system(size: 11 * min(2.5, max(0.5, store.zoom)), weight: .bold,
+                        .font(.system(size: 11 * min(2.5, max(0.5, layout.stringSpacing / 15)), weight: .bold,
                                       design: .serif))
                         .foregroundColor(Theme.secondaryText),
                     at: CGPoint(x: placement.x
-                                    + (measure.repeatStart ? 18 : 6) * min(2.5, max(0.5, store.zoom)),
+                                    + (measure.repeatStart ? 18 : 6) * min(2.5, max(0.5, layout.stringSpacing / 15)),
                                 y: tabTop + CGFloat(stringCount - 1)
                                     * layout.stringSpacing / 2),
                     anchor: .leading)
