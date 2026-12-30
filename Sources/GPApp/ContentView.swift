@@ -610,7 +610,7 @@ struct ContentView: View {
                                                   : Theme.secondaryText)))
                 .frame(width: LayoutGrid.control,
                        height: LayoutGrid.control)
-                .background(isOn ? Theme.selectionBlue.opacity(0.38)
+                .background(isOn ? Theme.accentOrange.opacity(0.38)
                                  : Color.clear)
                 .cornerRadius(Theme.controlRadius)
                 .contentShape(Rectangle())
@@ -685,7 +685,7 @@ struct ContentView: View {
     /// instead of compressing or overlapping controls.
     private func topBars(width: CGFloat, wide: Bool) -> some View {
         VStack(spacing: 0) {
-            toolbarRow(width: width)
+            toolbarRow(width: width, wide: wide)
             hairline
             if width >= 920 {
                 transportRow(wide: wide, flexibleTitle: true)
@@ -699,7 +699,7 @@ struct ContentView: View {
         .background(Theme.controlBar)
     }
 
-    private func toolbarRow(width: CGFloat) -> some View {
+    private func toolbarRow(width: CGFloat, wide: Bool) -> some View {
         // Full LCD (405) + equal 212 pt side groups fit the 900 pt
         // minimum window; compact LCD only on narrow iPad widths,
         // where the language menu also drops its text label.
@@ -712,8 +712,8 @@ struct ContentView: View {
             LCDView(store: store, playback: store.playback,
                     compact: compactLCD)
             Spacer(minLength: 0)
-            languageSettingsGroup(showLabel: !narrow)
-                .frame(width: narrow ? nil : 212, alignment: .trailing)
+            languageSettingsGroup(showLabel: !narrow, wide: wide)
+                .frame(width: narrow ? nil : 380, alignment: .trailing)
         }
         .padding(.horizontal, LayoutGrid.edge)
         .padding(.vertical, LayoutGrid.gap)
@@ -748,8 +748,12 @@ struct ContentView: View {
         }
     }
 
-    private func languageSettingsGroup(showLabel: Bool) -> some View {
+    /// Top-right cluster: panel show/hide controls beside the
+    /// language menu and settings, all in the toolbar row.
+    private func languageSettingsGroup(showLabel: Bool,
+                                       wide: Bool) -> some View {
         HStack(spacing: LayoutGrid.tightGap) {
+            viewGroup(wide: wide)
             languageMenu(showLabel: showLabel)
             chromeButton(systemName: "gearshape",
                          label: language.t(.settingsTab),
@@ -824,8 +828,6 @@ struct ContentView: View {
             speedGroup
             groupDivider
             zoomFollowGroup
-            groupDivider
-            viewGroup(wide: wide)
             Spacer(minLength: LayoutGrid.edge)
             RenderingIndicator(playback: store.playback)
             scoreTitleBlock
@@ -921,11 +923,17 @@ struct ContentView: View {
                          help: language.t(.tipLoop),
                          isOn: store.loopEnabled) {
                 store.loopEnabled.toggle()
-                if store.loopEnabled {
-                    store.loopStartMeasure = store.selection.measureIndex
-                    store.loopEndMeasure = min(
-                        store.score.measureCount - 1,
-                        store.selection.measureIndex + 3)
+                store.scheduleRestartIfPlaying()
+            }
+            if store.loopEnabled {
+                Text("\(store.loopStartMeasure + 1)–\(store.loopEndMeasure + 1)")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(Theme.accentOrange)
+                chromeButton(systemName: "xmark",
+                             label: language.t(.clearLoop),
+                             help: language.t(.tipClearLoop),
+                             isOn: false) {
+                    store.clearLoop()
                 }
             }
             chromeButton(systemName: "music.note",
@@ -1012,6 +1020,14 @@ struct ContentView: View {
                          label: language.t(.follow),
                          isOn: store.followPlayback) {
                 store.followPlayback.toggle()
+            }
+            // Play-along judging toggle beside zoom, bound to the
+            // same feedback.isEnabled as the Play Along tab switch.
+            chromeButton(systemName: "scope",
+                         label: language.t(.followTab),
+                         help: language.t(.tipTabFollow),
+                         isOn: store.feedback.isEnabled) {
+                store.feedback.isEnabled.toggle()
             }
         }
     }
@@ -1323,7 +1339,7 @@ struct ContentView: View {
         }
         .padding(.horizontal, LayoutGrid.gap)
         .padding(.vertical, LayoutGrid.gap)
-        .background(selected ? Theme.selectionBlue.opacity(0.30)
+        .background(selected ? Theme.accentOrange.opacity(0.30)
                              : Color.clear)
         .cornerRadius(Theme.panelRadius)
         .contentShape(Rectangle())
@@ -1379,17 +1395,17 @@ struct ContentView: View {
             // stay in the bottom panel's Tone (Source) tab.
             ScrollView {
                 VStack(alignment: .leading, spacing: LayoutGrid.gap) {
-                    // Plugins above, library below, one scroll.
+                    // Library above, plugins below, one scroll.
                     inspectorSummary
                         .panelCard()
+                    sectionHeader(language.t(.library))
+                    LibraryPanelView(store: store)
                     sectionHeader(language.t(.pluginTab))
                     PluginPanelSection(store: store)
                     Text(language.t(.toneInBottomHint))
                         .font(.caption2)
                         .foregroundStyle(Theme.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
-                    sectionHeader(language.t(.library))
-                    LibraryPanelView(store: store)
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, LayoutGrid.gap)
@@ -1640,8 +1656,8 @@ struct ContentView: View {
         Group {
             if isDropTargeted {
                 RoundedRectangle(cornerRadius: 8)
-                    .stroke(Theme.selectionBlue, lineWidth: 3)
-                    .background(Theme.selectionBlue.opacity(0.08))
+                    .stroke(Theme.accentOrange, lineWidth: 3)
+                    .background(Theme.accentOrange.opacity(0.08))
                     .overlay {
                         Text(language.t(.dropHint))
                             .font(.headline)

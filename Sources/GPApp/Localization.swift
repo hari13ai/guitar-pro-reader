@@ -99,7 +99,7 @@ enum LKey: String, CaseIterable {
     case youtubeLater, cursorMode, cursorBeatLine
     case cursorMeasureHighlight, cursorScrollOnly, focusMode
     case exitFocusMode, keepAwake, displayScale
-    case backToPlayback, dragLoopHint, loopSet
+    case backToPlayback, dragLoopHint, loopSet, clearLoop, tipClearLoop
     case skipIntro, goToLoopStart, editKeyboard
     case editKeyboardHint, copySelection, cutSelection
     case pasteSelection, clipboardEmpty, selectionCopied
@@ -686,6 +686,8 @@ final class LanguageStore: ObservableObject {
         .keepAwake: ("播放时防休眠", "Keep screen awake while playing"),
         .displayScale: ("显示缩放", "Display scale"),
         .backToPlayback: ("回到播放位置", "Back to Playback Position"),
+        .clearLoop: ("清除循环区", "Clear Loop"),
+        .tipClearLoop: ("清除框选的循环区域", "Clear the selected loop region"),
         .dragLoopHint: ("在谱面上拖拽可框选小节并自动循环", "Drag across the score to select measures and loop them"),
         .loopSet: ("循环已设置", "Loop set"),
         .skipIntro: ("跳过前奏", "Skip Intro"),

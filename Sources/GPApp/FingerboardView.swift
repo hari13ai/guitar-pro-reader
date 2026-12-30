@@ -175,7 +175,7 @@ struct FingerboardView: View {
             .font(.caption)
             .padding(.horizontal, 8)
             .padding(.vertical, 2)
-            .background(active ? Theme.selectionBlue : Color.clear)
+            .background(active ? Theme.accentOrange : Color.clear)
             .foregroundColor(active ? .white : Theme.secondaryText)
             .cornerRadius(Theme.controlRadius)
             .hoverTip(language.t(tip))
@@ -333,7 +333,7 @@ struct FingerboardView: View {
             var path = Path()
             path.move(to: CGPoint(x: x, y: board.minY))
             path.addLine(to: CGPoint(x: x, y: board.maxY))
-            context.stroke(path, with: .color(Theme.selectionBlue), lineWidth: 4)
+            context.stroke(path, with: .color(Theme.accentOrange), lineWidth: 4)
         }
         // Strings + open names
         for index in 0..<min(track.stringCount, track.tuning.count) {
@@ -369,7 +369,7 @@ struct FingerboardView: View {
                         Path(ellipseIn: CGRect(x: x - 5, y: y - 5,
                                                width: 10, height: 10)),
                         with: .color((isRoot ? Theme.playGreen
-                                             : Theme.selectionBlue)
+                                             : Theme.accentOrange)
                             .opacity(0.55)))
                     context.draw(
                         Text(PitchName.name(pitchClass: pitch,
@@ -456,7 +456,7 @@ struct FingerboardView: View {
                         context.fill(
                             Path(ellipseIn: CGRect(x: x - 5, y: y - 5,
                                                    width: 10, height: 10)),
-                            with: .color(Theme.selectionBlue))
+                            with: .color(Theme.accentOrange))
                         context.stroke(
                             Path(ellipseIn: CGRect(x: x - 5, y: y - 5,
                                                    width: 10, height: 10)),
@@ -557,7 +557,7 @@ struct FingerboardView: View {
             if detectedPitch == pitch {
                 context.stroke(
                     Path(roundedRect: rect, cornerRadius: 2),
-                    with: .color(Theme.selectionBlue), lineWidth: 2)
+                    with: .color(Theme.accentOrange), lineWidth: 2)
             }
             if pitch % 12 == 0 {
                 context.draw(
@@ -583,7 +583,7 @@ struct FingerboardView: View {
             if detectedPitch == pitch {
                 context.stroke(
                     Path(roundedRect: rect, cornerRadius: 2),
-                    with: .color(Theme.selectionBlue), lineWidth: 2)
+                    with: .color(Theme.accentOrange), lineWidth: 2)
             }
         }
         // Scale overlay dots on piano
@@ -597,7 +597,7 @@ struct FingerboardView: View {
                 context.fill(
                     Path(ellipseIn: CGRect(x: x - 3, y: height - 22,
                                            width: 6, height: 6)),
-                    with: .color(degree == 0 ? Theme.playGreen : Theme.selectionBlue))
+                    with: .color(degree == 0 ? Theme.playGreen : Theme.accentOrange))
             }
         }
     }

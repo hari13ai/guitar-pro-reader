@@ -737,7 +737,7 @@ struct ScoreCanvasView: View, Equatable {
                     height: CGFloat(stringCount - 1)
                         * layout.stringSpacing + 12)
                 context.fill(Path(rect),
-                             with: .color(Theme.selectionBlue.opacity(0.16)))
+                             with: .color(Theme.accentOrange.opacity(0.16)))
             }
         }
 
@@ -1931,7 +1931,7 @@ final class TabLayoutBox {
 
 /// Logic-style dark chrome: layered neutral grays (#1e1e1e / #2c2c2c /
 /// #3a3a3a), hairline dividers, small radii, and exactly two accent
-/// colors — play green and selection blue. Everything else stays gray;
+/// colors — play green and selection orange. Everything else stays gray;
 /// chord/lyric labels use a desaturated warm gray only to remain
 /// distinguishable from note text.
 enum Theme {
@@ -1967,8 +1967,8 @@ enum Theme {
     static let secondaryText = Color(red: 0.60, green: 0.60, blue: 0.60)
     // The only two accents
     static let playGreen = Color(red: 0.20, green: 0.78, blue: 0.35)
-    static let selectionBlue = Color(red: 1.0, green: 0.55, blue: 0.10)  // orange accent on gray
-    static let accent = selectionBlue
+    static let accentOrange = Color(red: 1.0, green: 0.55, blue: 0.10)  // orange accent on gray
+    static let accent = accentOrange
     static let selection = Color(red: 1.0, green: 0.62, blue: 0.20)
     // LCD display
     static let lcdBackground = Color(red: 0.055, green: 0.065, blue: 0.055)
@@ -1982,7 +1982,7 @@ enum Theme {
     static let barLine = Color(red: 0.52, green: 0.52, blue: 0.52)
     static let measureNumber = Color(red: 0.46, green: 0.46, blue: 0.46)
     static let cursor = playGreen
-    static let loopShade = selectionBlue.opacity(0.12)
+    static let loopShade = accentOrange.opacity(0.12)
     static let rhythm = Color(red: 0.68, green: 0.68, blue: 0.68)
     // Note-feedback verdicts
     static let judgeRed = Color(red: 0.88, green: 0.32, blue: 0.30)
@@ -1994,14 +1994,14 @@ enum Theme {
     /// gray and only play/selection accents stand out.
     static func trackColor(_ index: Int) -> Color {
         let palette: [Color] = [
-            Color(red: 0.42, green: 0.55, blue: 0.72),
-            Color(red: 0.55, green: 0.65, blue: 0.48),
+            Color(red: 0.85, green: 0.52, blue: 0.24),
+            Color(red: 0.62, green: 0.62, blue: 0.62),
             Color(red: 0.72, green: 0.58, blue: 0.42),
-            Color(red: 0.62, green: 0.50, blue: 0.66),
-            Color(red: 0.48, green: 0.64, blue: 0.64),
+            Color(red: 0.78, green: 0.44, blue: 0.30),
+            Color(red: 0.55, green: 0.55, blue: 0.55),
             Color(red: 0.70, green: 0.50, blue: 0.50),
-            Color(red: 0.58, green: 0.58, blue: 0.42),
-            Color(red: 0.50, green: 0.56, blue: 0.68),
+            Color(red: 0.88, green: 0.66, blue: 0.34),
+            Color(red: 0.48, green: 0.48, blue: 0.48),
         ]
         return palette[((index % palette.count) + palette.count)
                        % palette.count]

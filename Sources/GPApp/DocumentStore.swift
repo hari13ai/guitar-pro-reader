@@ -1997,6 +1997,13 @@ final class DocumentStore: ObservableObject {
         play(fromQuarter: measureStarts[safe: clamped] ?? 0)
     }
 
+    func clearLoop() {
+        loopEnabled = false
+        rangeStartMeasure = nil
+        rangeEndMeasure = nil
+        scheduleRestartIfPlaying()
+    }
+
     func setLoopStartToSelection() {
         loopStartMeasure = selection.measureIndex
         if loopEndMeasure < loopStartMeasure {

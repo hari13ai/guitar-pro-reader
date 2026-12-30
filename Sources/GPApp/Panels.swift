@@ -1522,12 +1522,12 @@ struct EditPanel: View {
                 .frame(maxWidth: .infinity,
                        minHeight: LayoutGrid.smallControl)
                 .contentShape(Rectangle())
-                .background(active ? Theme.selectionBlue
+                .background(active ? Theme.accentOrange
                             : Theme.panelAlt)
                 .cornerRadius(Theme.controlRadius)
                 .overlay(RoundedRectangle(
                     cornerRadius: Theme.controlRadius)
-                    .stroke(active ? Theme.selectionBlue
+                    .stroke(active ? Theme.accentOrange
                             : Theme.hairline, lineWidth: 1))
         }
         .buttonStyle(.plain)
@@ -2636,7 +2636,7 @@ private struct ChannelStrip<Preset: View, PluginStatus: View,
         .background(selected || emphasized ? Theme.panelAlt : Theme.panel)
         .cornerRadius(Theme.panelRadius)
         .overlay(RoundedRectangle(cornerRadius: Theme.panelRadius)
-            .stroke(selected ? Theme.selectionBlue : Theme.hairline,
+            .stroke(selected ? Theme.accentOrange : Theme.hairline,
                     lineWidth: 1))
         .contentShape(Rectangle())
     }
@@ -3330,7 +3330,7 @@ struct ScalePanel: View {
                             }
                             .buttonStyle(.bordered)
                             .tint(store.scaleRoot < 0
-                                  ? Theme.selectionBlue
+                                  ? Theme.accentOrange
                                   : Theme.secondaryText)
                             ForEach(0..<12, id: \.self) { pitchClass in
                                 Button(PitchName.name(
@@ -3341,7 +3341,7 @@ struct ScalePanel: View {
                                 }
                                 .buttonStyle(.bordered)
                                 .tint(store.scaleRoot == pitchClass
-                                      ? Theme.selectionBlue
+                                      ? Theme.accentOrange
                                       : Theme.secondaryText)
                             }
                         }
@@ -3602,7 +3602,7 @@ struct PracticePanel: View {
                                 .buttonStyle(.bordered)
                                 .controlSize(.mini)
                                 .tint(abs(store.zoom - scale) < 0.01
-                                      ? Theme.selectionBlue
+                                      ? Theme.accentOrange
                                       : Theme.secondaryText)
                             }
                         }
