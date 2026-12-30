@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark">
 <link rel="icon" href="data:,">
-<title>GuitarProReader — Guitar Pro 谱子阅读器</title>
+<title>InstPro — Guitar Pro 谱子阅读器</title>
 <!--
-  GuitarProReader 单文件版
+  InstPro 单文件版
   使用说明：双击本文件即可在浏览器打开（无需联网、无需安装）。
   把 .gp / .gpx / .gp5 / .gp4 / .gp3 / .gtp 谱子文件拖进窗口，或点「打开谱子」选择文件，
   即可看六线谱、播放（默认开源采样 / 外置 GP 音色库双模式）、调音色、编辑音符、导出 MIDI、保存为 .gp。界面中英文可切换。
@@ -228,6 +228,40 @@ kbd{background:#3a3a3a;border:1px solid var(--line);border-radius:4px;padding:0 
 .libMain b,.libMain span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #tab-edit>.tabCol{max-width:780px}
 #tab-edit .techGrid{grid-template-columns:repeat(6,1fr)}
+/* 编辑页：8px 栅格卡片（GP 编辑面板式分组） */
+.editWrap{display:flex;flex-direction:column;gap:8px;max-width:1240px}
+.editStatus{display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:var(--card);
+  border:1px solid var(--line2);border-left:3px solid var(--blue);border-radius:6px;padding:8px}
+.editStatus #selInfo{margin:0;font-weight:650;flex:1 1 260px}
+.editStatus .undoState{color:var(--dim);font-size:12px;font-variant-numeric:tabular-nums}
+.dirtyDot{width:8px;height:8px;border-radius:50%;background:var(--faint);flex:none}
+.dirtyDot.on{background:#ffc400;box-shadow:0 0 6px rgba(255,196,0,.8)}
+.editCols{display:grid;grid-template-columns:repeat(auto-fit,minmax(288px,1fr));gap:8px;align-items:start}
+.editCard{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:8px;
+  display:flex;flex-direction:column;gap:8px;min-width:0}
+.editCard .sectionTitle{margin:0}
+.editCard .field{margin:0}
+.editGrid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.editGrid3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
+.editBtns{display:grid;grid-template-columns:repeat(auto-fit,minmax(88px,1fr));gap:8px}
+.segRow{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}
+.segRow button{padding:4px 0;font-variant-numeric:tabular-nums}
+button.on{box-shadow:inset 0 0 0 1px var(--blue);font-weight:700}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
+.techGroup{display:flex;flex-direction:column;gap:4px}
+.techGroup>span{color:var(--faint);font-size:11px;font-weight:600;letter-spacing:.04em}
+#tab-edit .techGrid{display:flex;flex-direction:column;gap:8px}
+#tab-edit .techGrid .techBtns{display:grid;grid-template-columns:repeat(auto-fill,minmax(76px,1fr));gap:4px}
+#tab-edit .techGrid button{padding:4px 2px;font-size:12px}
+.velRow{display:grid;grid-template-columns:1fr 64px;gap:8px;align-items:center}
+#pianoRoll{width:100%;height:104px;display:block;background:#1c1c1c;border:1px solid var(--line);
+  border-radius:6px;cursor:crosshair;touch-action:none}
+.kbdHints{color:var(--dim);font-size:12px;line-height:1.9;margin:0}
+.stepFlow{color:var(--dim);font-size:12px;margin:0;line-height:1.7}
+.stepFlow b{color:#cfe6ff}
+body.edit-mode #tabCanvas{cursor:cell}
+#measureErrInfo{color:#ff9d97;font-size:12px}
+#measureErrInfo:empty{display:none}
 @media (max-width:1560px){
   .lcdSeg{padding:0 8px}
   #scoreMeta{display:none}
@@ -367,25 +401,177 @@ header{grid-template-columns:minmax(430px,1.3fr) auto minmax(410px,1fr)} .ctrlLe
 #judgeHud[hidden]{display:none}
 #judgeStats{color:var(--text);font-size:13px}
 #judgePerMeasure{word-break:break-all}
+
+/* ===== UI 重排（2026-12-30）：两行顶栏 + 混音台通道条/检查器，8px 栅格 =====
+   原则：控件统一高 32px（走带 32 / LCD 48），分组 + 分割线，不换行挤压；
+   窄屏两行各自横向滚动，控件永不重叠/裁切。 */
+#topShell{display:flex;flex-direction:column;flex:none;padding:0;gap:0;width:100%;align-self:stretch;
+  background:var(--bar);border-bottom:1px solid var(--line)}
+#topShell .topRow{display:flex;flex-direction:row;align-items:center;flex-wrap:nowrap;min-width:0;width:100%;
+  gap:10px;padding:6px 12px;overflow-x:auto;overflow-y:hidden;scrollbar-width:thin}
+#topShell .topRow::-webkit-scrollbar{height:6px}
+#topShell .topRow1{min-height:60px}
+#topShell .transportBar{min-height:44px;gap:6px;padding-top:5px;padding-bottom:6px;
+  border-top:1px solid rgba(255,255,255,.06);background:linear-gradient(#2e2e2e,#282828)}
+#topShell button,#topShell select,#topShell .toggleLabel{height:32px;min-height:32px;
+  padding:0 8px;font-size:12.5px;border-radius:6px}
+#topShell .toggleLabel{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+#topShell .tbGroup{display:flex;align-items:center;gap:6px;flex:none}
+#topShell .tbSep{width:1px;height:24px;flex:none;background:var(--line2);opacity:.5;margin:0 2px}
+#topShell .segGroup{display:inline-flex;flex:none}
+#topShell .segGroup>button{border-radius:0;margin-left:-1px}
+#topShell .segGroup>button:first-child{border-radius:6px 0 0 6px;margin-left:0}
+#topShell .segGroup>button:last-child{border-radius:0 6px 6px 0}
+#topShell .transportBar .tbGroup+.tbGroup{border-left:1px solid rgba(255,255,255,.09);padding-left:6px}
+#topShell #exportSelect{width:92px;max-width:92px}
+#topShell #soundSourceGlobal{width:124px;max-width:124px}
+#topShell #langSelect{width:80px;max-width:80px}
+#topShell #cursorModeSelect{width:88px;max-width:88px}
+#topShell #zoomStepSelect{width:82px;max-width:82px}
+/* 曲名：文件组与 LCD 之间弹性截断，不再单独占一行 */
+#topShell #scoreInfo{display:flex;flex-direction:column;justify-content:center;gap:1px;
+  flex:1 1 140px;min-width:72px;overflow:hidden}
+#topShell #scoreTitle{font-size:13px;font-weight:650;line-height:1.25;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#topShell #scoreMeta{color:var(--faint);font-size:11px;line-height:1.25;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@media (max-width:1280px){#topShell #scoreMeta{display:none}}
+/* LCD：紧凑 48px，段间分割线 */
+#topShell #lcd{flex:none;height:48px;min-height:48px;padding:2px 10px;align-items:stretch}
+#topShell .lcdSeg{padding:0 10px;justify-content:center;gap:0;overflow:hidden}
+#topShell .lcdSeg:first-child{padding-left:2px}
+#topShell .lcdSeg:last-child{padding-right:2px}
+#topShell .lcdLabel{font-size:8.5px;line-height:1.3}
+#topShell .lcdVal{font-size:20px;line-height:1.1}
+#topShell .lcdVal.small{font-size:15px}
+#topShell #posInfo{font-size:10.5px;line-height:1.3}
+#topShell #proSection{height:24px;min-height:24px;width:104px;max-width:104px;font-size:12px;padding:0 4px}
+#topShell #proLyric{font-size:12.5px;line-height:1.25;min-width:0;max-width:104px}
+/* 走带 */
+#topShell #playBtn{min-width:80px;font-size:13.5px}
+#topShell #rewindBtn,#topShell #stopBtn{min-width:0}
+#topShell .loopRange{display:inline-flex;align-items:center;gap:4px;color:var(--faint)}
+#topShell .loopRange input{width:36px;height:32px;min-height:32px;padding:0 4px;text-align:center;
+  font-variant-numeric:tabular-nums}
+#topShell .loopRange input::-webkit-outer-spin-button,
+#topShell .loopRange input::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
+#topShell .loopRange input{-moz-appearance:textfield;appearance:textfield}
+#topShell .sliderGlyph{font-size:0;color:var(--dim);flex:none;line-height:1}
+#topShell .sliderGlyph::before{font-size:14px}
+#topShell .speedGlyph::before{content:"♩"}
+#topShell .zoomGlyph::before{content:"🔍";font-size:12px}
+#topShell #speedRange{width:60px;min-height:24px}
+#topShell #zoomRange{width:54px;min-height:24px}
+#topShell #speedLabel{min-width:36px;text-align:right;font-size:12px}
+/* 英文标签更长：窄于 1560 时五线谱/节拍器收为图标（title 保留），保证 1440 不溢出 */
+@media (max-width:1560px){
+  html[lang="en"] #topShell .staffToggle{font-size:0;gap:4px}
+  html[lang="en"] #topShell .staffToggle::after{content:"𝄞";font-size:16px;line-height:1}
+  html[lang="en"] #topShell #metronomeBtn{font-size:0;min-width:36px}
+  html[lang="en"] #topShell #metronomeBtn::before{content:"♩";font-size:15px}
+  html[lang="en"] #topShell .viewGroup button{padding:0 7px}
+}
+/* 专注模式：只留走带行 */
+body.focus-mode #topShell .topRow1{display:none}
+body.focus-mode #topShell .transportBar{justify-content:center}
+/* ---------- 底部面板 / 混音台 ---------- */
+#bottomBody{height:min(42dvh,368px);min-height:280px;padding:12px}
+#bottomBar{padding:6px 12px}
+#tab-mixer{height:100%}
+.mixerLayout{display:flex;gap:16px;height:100%;align-items:stretch;min-width:0}
+.mixerMain{flex:1;min-width:0;display:flex;flex-direction:column}
+.mixerDeck{flex:1;min-height:0;display:flex;gap:8px}
+#mixerPanel{flex:1;min-width:0;display:flex;gap:8px;overflow-x:auto;overflow-y:hidden;
+  padding:2px 2px 8px;align-items:stretch;scrollbar-width:thin}
+#mixerMaster{flex:none;display:flex;padding:2px 0 8px 8px;
+  border-left:1px solid var(--line2)}
+/* 通道条：统一 104px，结构 色条/轨名两行/预设/插件/声像/推子/数值/M·S */
+.mixStrip{flex:none;width:104px;background:linear-gradient(#303030,#2a2a2a);
+  border:1px solid var(--line);border-radius:var(--radius);padding:8px;
+  display:flex;flex-direction:column;align-items:stretch;gap:6px}
+.mixStrip.current{border-color:rgba(74,158,255,.65);background:linear-gradient(#35414d,#2b333c)}
+.mixStrip.master{background:linear-gradient(#383838,#2e2e2e)}
+.mixColor{width:100%;height:5px;border-radius:2px;flex:none}
+.mixStrip .mixName{width:100%;min-height:30px;font-size:11.5px;line-height:1.3;font-weight:600;
+  text-align:center;cursor:pointer;display:-webkit-box;-webkit-line-clamp:2;
+  -webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.mixStrip.master .mixName{cursor:default}
+.mixPreset{width:100%;height:28px;min-height:28px;padding:0 4px;font-size:11px}
+.mixPlugin{width:100%;height:28px;margin:0;padding:0 4px;display:flex;align-items:center;
+  justify-content:center;border:1px solid #444;border-radius:6px;background:#1c1c1c;
+  font-size:11px;color:#ccc;white-space:nowrap;overflow:hidden}
+.mixPan{width:100%;display:flex;align-items:center;gap:4px;font-size:10.5px;height:24px}
+.mixPan input{flex:1;min-width:0;min-height:16px;height:16px;width:auto}
+.mixFaderWrap{display:flex;gap:8px;align-items:stretch;justify-content:center;
+  height:64px;flex:none}
+.mixMeter{width:7px}
+.mixFader{width:26px;height:64px}
+.mixLatency{font-size:9.5px;line-height:1.35;color:var(--faint);text-align:center;
+  font-variant-numeric:tabular-nums;white-space:nowrap}
+.mixVolVal{text-align:center;font-size:11px;line-height:1.3;color:var(--dim);
+  font-variant-numeric:tabular-nums}
+.mixMS{display:flex;gap:6px}
+.mixMS button{flex:1;min-width:0;height:28px;min-height:28px;padding:0}
+/* 音色检查器：右侧列，滑杆 标签/滑杆/数值 栅格对齐 */
+.toneInspector{flex:none;width:292px;border-left:1px solid var(--line);
+  padding-left:16px;overflow-y:auto;scrollbar-width:thin}
+.toneInspector .inspStack{display:grid;grid-template-columns:84px 1fr;align-items:center;gap:8px;margin-bottom:6px}
+.toneInspector .inspStack label{display:block;margin:0;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.toneInspector .inspStack select{width:100%;height:32px;min-height:32px}
+.toneRows{display:flex;flex-direction:column;gap:2px;margin-top:4px}
+.toneInspector .toneRow{display:grid;grid-template-columns:84px 1fr 42px;
+  align-items:center;gap:8px;margin:0;min-height:28px}
+.toneInspector .toneRow label{margin:0;font-size:12px;white-space:nowrap;
+  overflow:hidden;text-overflow:ellipsis}
+.toneInspector .toneRow input[type=range]{width:100%;min-width:0;min-height:24px;margin:0}
+.toneInspector .toneRow output{text-align:right;color:var(--text);font-size:12px;
+  font-family:ui-monospace,Menlo,monospace;font-variant-numeric:tabular-nums}
+.toneInspector .helpText{font-size:11.5px;margin:10px 0 0}
+@media (max-width:1100px){.toneInspector{width:248px}}
+@media (max-width:860px){
+  .toneInspector{width:216px;padding-left:12px}
+  .toneInspector .toneRow{grid-template-columns:60px 1fr 38px;gap:6px}
+  #bottomBody{height:min(42dvh,340px);min-height:260px}
+}
+
+/* ===== 设置页分组卡片 + 主题 ===== */
+body[data-theme="darker"]{--bg:#161616;--panel:#222222;--panel3:#1b1b1b;
+  --score:#1e1e1e;--card:#1c1c1c;--bar:linear-gradient(#282828,#202020)}
+body[data-theme="slate"]{--bg:#1b2027;--panel:#262d36;--panel3:#20262f;
+  --score:#222933;--card:#20262f;--bar:linear-gradient(#2e3642,#262d36)}
+.settingsGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(272px,1fr));
+  gap:12px;align-items:start}
+.settingsCard{background:var(--card);border:1px solid var(--line);
+  border-radius:8px;padding:12px 14px}
+.settingsCard .sectionTitle{margin-bottom:10px}
+.settingsCard .field{margin-bottom:8px}
+.settingsCard .field>label{display:flex;justify-content:space-between;gap:8px}
+.settingsCard select{width:100%;height:32px;min-height:32px}
+.settingsCard input[type=range]{width:100%}
+.settingsCard .helpText{font-size:11.5px;margin:6px 0 0}
+.settingsCard .toggleLabel{white-space:nowrap}
+.settingsCard .row{flex-wrap:wrap}
+.settingsCard details summary{cursor:pointer;color:var(--dim);font-size:12.5px}
+.shortcutTable{width:100%;border-collapse:collapse;font-size:12px}
+.shortcutTable td{padding:3px 4px;border-bottom:1px solid rgba(255,255,255,.05);
+  color:var(--dim)}
+.shortcutTable td:first-child{white-space:nowrap;width:44%}
 </style>
 </head>
 <body>
-<header>
-  <div class="ctrlLeft">
-    <div class="btnRow">
-      <span class="btnGroup">
-        <button id="trackToggleBtn" title="音轨列表" aria-pressed="true">音轨</button>
-        <button id="mixerBtn" title="混音台">混音台</button>
+<header id="topShell">
+  <div class="topRow topRow1">
+    <div class="tbGroup fileGroup" role="group" aria-label="文件">
+      <span class="segGroup">
+        <button id="openBtn" class="primary" title="打开 Guitar Pro 谱子文件（也可拖进窗口）">打开谱子</button>
+        <button id="libraryBtn" title="曲库：搜索 / 收藏 / 最近打开 / 批量导入">曲库</button>
       </span>
-      <button id="libraryBtn" title="曲库：搜索 / 收藏 / 最近打开 / 批量导入">曲库</button>
-      <button id="openBtn" class="primary" title="打开 Guitar Pro 谱子文件（也可拖进窗口）">打开谱子</button>
       <input id="fileInput" type="file" multiple accept=".gp,.gpx,.gp5,.gp4,.gp3,.gtp,.gpif,.mp3,.wav,.m4a,.ogg,.flac" hidden>
-      <span class="btnGroup">
-        <button id="undoBtn" title="撤销 (⌘Z)">撤销</button>
-        <button id="redoBtn" title="重做 (⇧⌘Z)">重做</button>
+      <span class="tbSep" aria-hidden="true"></span>
+      <span class="segGroup">
+        <button id="saveGpBtn" title="保存为 .gp 文件">保存 .gp</button>
+        <button id="exportMidiBtn" title="导出 MIDI 文件">导出 MIDI</button>
       </span>
-      <button id="saveGpBtn" title="保存为 .gp 文件">保存 .gp</button>
-      <button id="exportMidiBtn" title="导出 MIDI 文件">导出 MIDI</button>
       <select id="exportSelect" aria-label="导出" title="导出 WAV / 分轨 / PDF / MusicXML">
         <option value="">导出…</option>
         <option value="wav">WAV 整曲</option>
@@ -394,103 +580,100 @@ header{grid-template-columns:minmax(430px,1.3fr) auto minmax(410px,1fr)} .ctrlLe
         <option value="pdfAll">PDF 打印（全部轨）</option>
         <option value="musicxml">MusicXML</option>
       </select>
+      <span class="tbSep" aria-hidden="true"></span>
+      <span class="segGroup">
+        <button id="undoBtn" title="撤销 (⌘Z)">撤销</button>
+        <button id="redoBtn" title="重做 (⇧⌘Z)">重做</button>
+      </span>
     </div>
-    <div class="btnRow">
-      <div id="scoreInfo">
-        <span id="scoreTitle">GuitarProReader</span>
-        <span id="scoreMeta">把谱子文件拖进来，或点「打开谱子」</span>
+    <div id="scoreInfo">
+      <span id="scoreTitle">InstPro</span>
+      <span id="scoreMeta">把谱子文件拖进来，或点「打开谱子」</span>
+    </div>
+    <div id="lcd" aria-label="显示屏">
+      <div class="lcdSeg">
+        <span class="lcdLabel">小节.拍</span>
+        <span class="lcdVal" id="lcdBarBeat">1.1</span>
+        <span id="posInfo">小节 1 / 1</span>
+      </div>
+      <div class="lcdSeg">
+        <span class="lcdLabel">♩ 速度</span>
+        <span class="lcdVal" id="lcdTempo">120</span>
+        <span class="lcdLabel">BPM</span>
+      </div>
+      <div class="lcdSeg">
+        <span class="lcdLabel">拍号 / 调号</span>
+        <span class="lcdVal small"><span id="lcdTimeSig">4/4</span> · <span id="lcdKey">—</span></span>
+        <span class="lcdLabel">&nbsp;</span>
+      </div>
+      <div class="lcdSeg">
+        <span class="lcdLabel">段落</span>
+        <select id="proSection" aria-label="段落"><option value="">跳转…</option></select>
+        <span id="proLyric"></span>
       </div>
     </div>
-    <div class="btnRow">
-      <label class="toggleLabel"><input type="checkbox" id="proStaff">五线谱</label>
-      <label class="topSelect">音色来源
-        <select id="soundSourceGlobal" aria-label="音色来源">
-          <option value="default">默认音色</option>
-          <option value="gp">外置 GP 音色库</option>
-        </select>
-      </label>
-      <label class="topSelect">语言 / Language
-        <select id="langSelect" aria-label="语言 / Language">
-          <option value="zh">中文</option>
-          <option value="en">English</option>
-        </select>
-      </label>
-        <label class="topSelect">光标
-          <select id="cursorModeSelect" aria-label="光标模式">
-            <option value="line">节拍线</option>
-            <option value="measure">小节高亮</option>
-            <option value="scroll">只滚动</option>
-          </select>
-        </label>
-        <label class="topSelect">显示缩放
-          <select id="zoomStepSelect" aria-label="显示缩放档位">
-            <option value="">自定义</option>
-            <option value="0.75">75%</option>
-            <option value="1">100%</option>
-            <option value="1.25">125%</option>
-            <option value="1.5">150%</option>
-            <option value="2">200%</option>
-          </select>
-        </label>
-        <button id="backToPlayBtn" title="回到播放位置">⌖</button>
-        <button id="editModeBtn" aria-pressed="false" title="键盘优先编辑（E）">编辑模式</button>
-        <button id="accompBtn" title="原曲伴奏：本地音频 / YouTube 同步">伴奏</button>
-        <button id="focusBtn" title="专注模式（F）：只留谱面与走带">专注模式</button>
-      </div>
+    <div class="tbGroup sysGroup" role="group" aria-label="语言与设置">
+      <select id="langSelect" aria-label="语言 / Language" title="语言 / Language">
+        <option value="zh">中文</option>
+        <option value="en">English</option>
+      </select>
+      <button id="settingsBtn" title="设置：音色库与播放设置">设置</button>
     </div>
   </div>
-
-  <div id="lcd" aria-label="显示屏">
-    <div class="lcdSeg">
-      <span class="lcdLabel">小节.拍</span>
-      <span class="lcdVal" id="lcdBarBeat">1.1</span>
-      <span id="posInfo">小节 1 / 1</span>
-    </div>
-    <div class="lcdSeg">
-      <span class="lcdLabel">♩ 速度</span>
-      <span class="lcdVal" id="lcdTempo">120</span>
-      <span class="lcdLabel">BPM</span>
-    </div>
-    <div class="lcdSeg">
-      <span class="lcdLabel">拍号 / 调号</span>
-      <span class="lcdVal small"><span id="lcdTimeSig">4/4</span> · <span id="lcdKey">—</span></span>
-      <span class="lcdLabel">&nbsp;</span>
-    </div>
-    <div class="lcdSeg">
-      <span class="lcdLabel">段落</span>
-      <select id="proSection" aria-label="段落"><option value="">跳转…</option></select>
-      <span id="proLyric"></span>
-    </div>
-  </div>
-
-  <div class="ctrlRight">
-    <div id="transport">
-      <div class="btnRow">
+  <div class="topRow transportBar" id="transport">
+    <div class="tbGroup playGroup" role="group" aria-label="播放控制">
+      <span class="segGroup">
         <button id="rewindBtn" title="倒回开头" aria-label="倒回开头">⏮</button>
         <button id="playBtn" class="primary" title="播放/暂停（空格：暂停回起点，再按从起点重播；Shift+空格：暂停处续播）">▶ 播放</button>
         <button id="stopBtn" title="停止并回到选拍位置">■ 停止</button>
-        <button id="loopBtn" aria-pressed="false" title="循环播放选定小节">循环</button>
-        <button id="metronomeBtn" aria-pressed="false" title="节拍器开关">节拍器</button>
-        <label class="toggleLabel"><input type="checkbox" id="proCountIn">预备拍</label>
-      </div>
-      <div class="btnRow">
-        <div class="transportGroup">
-          <label for="speedRange">速度</label>
-          <input type="range" id="speedRange" min="0.25" max="1.5" step="0.05" value="1">
-          <span id="speedLabel">100%</span>
-        </div>
-        <div class="transportGroup">
-          <input type="number" id="loopStart" min="1" step="1" value="1" aria-label="循环起始小节">
-          <span>–</span>
-          <input type="number" id="loopEnd" min="1" step="1" value="4" aria-label="循环结束小节">
-        </div>
-        <button id="followBtn" class="on" aria-pressed="true" title="播放时自动滚动跟随光标">跟随</button>
-        <div class="transportGroup">
-          <label for="zoomRange">缩放</label>
-          <input type="range" id="zoomRange" min="0.6" max="2" step="0.05" value="1">
-        </div>
-        <button id="layoutBtn" title="切换换行排版 / 横向滚动">横向滚动</button>
-      </div>
+      </span>
+    </div>
+    <div class="tbGroup loopGroup" role="group" aria-label="循环与节拍器">
+      <button id="loopBtn" aria-pressed="false" title="循环播放选定小节">循环</button>
+      <span class="loopRange">
+        <input type="number" id="loopStart" min="1" step="1" value="1" aria-label="循环起始小节" title="循环起始小节">
+        <span aria-hidden="true">–</span>
+        <input type="number" id="loopEnd" min="1" step="1" value="4" aria-label="循环结束小节" title="循环结束小节">
+      </span>
+      <button id="metronomeBtn" aria-pressed="false" title="节拍器开关">节拍器</button>
+      <label class="toggleLabel" title="预备拍"><input type="checkbox" id="proCountIn">预备拍</label>
+    </div>
+    <div class="tbGroup speedGroup" role="group" aria-label="速度">
+      <label class="sliderGlyph speedGlyph" for="speedRange" title="速度">速度</label>
+      <input type="range" id="speedRange" min="0.25" max="1.5" step="0.05" value="1" title="播放速度" aria-label="播放速度">
+      <span id="speedLabel">100%</span>
+    </div>
+    <div class="tbGroup zoomGroup" role="group" aria-label="缩放与跟随">
+      <button id="followBtn" class="on" aria-pressed="true" title="播放时自动滚动跟随光标">跟随</button>
+      <button id="backToPlayBtn" title="回到播放位置" aria-label="回到播放位置">⌖</button>
+      <label class="sliderGlyph zoomGlyph" for="zoomRange" title="缩放">缩放</label>
+      <input type="range" id="zoomRange" min="0.6" max="2" step="0.05" value="1" title="显示缩放" aria-label="显示缩放">
+      <select id="zoomStepSelect" aria-label="显示缩放档位" title="显示缩放档位">
+        <option value="">自定义</option>
+        <option value="0.75">75%</option>
+        <option value="1">100%</option>
+        <option value="1.25">125%</option>
+        <option value="1.5">150%</option>
+        <option value="2">200%</option>
+      </select>
+      <button id="layoutBtn" title="切换换行排版 / 横向滚动">横向滚动</button>
+    </div>
+    <div class="tbGroup viewGroup" role="group" aria-label="视图开关">
+      <span class="segGroup">
+        <button id="trackToggleBtn" title="音轨列表" aria-pressed="true">音轨</button>
+        <button id="mixerBtn" title="混音台">混音台</button>
+      </span>
+      <label class="toggleLabel staffToggle" title="五线谱"><input type="checkbox" id="proStaff">五线谱</label>
+      <select id="cursorModeSelect" aria-label="光标模式" title="光标模式">
+        <option value="line">节拍线</option>
+        <option value="measure">小节高亮</option>
+        <option value="scroll">只滚动</option>
+      </select>
+      <span class="segGroup">
+        <button id="editModeBtn" aria-pressed="false" title="键盘优先编辑（E）">编辑模式</button>
+        <button id="accompBtn" title="原曲伴奏：本地音频 / YouTube 同步">伴奏</button>
+        <button id="focusBtn" title="专注模式（F）：只留谱面与走带">专注模式</button>
+      </span>
     </div>
   </div>
 </header>
@@ -530,124 +713,228 @@ header{grid-template-columns:minmax(430px,1.3fr) auto minmax(410px,1fr)} .ctrlLe
   <div id="bottomBar">
     <div class="tabs">
       <button data-tab="mixer" title="混音台与当前音轨音色">混音台</button>
+      <button data-tab="tone" title="音色与音源：默认采样 / 外置 GP 音色库">音色</button>
+      <button data-tab="live" title="声卡监听、调音器、速度训练与跟弹判定">乐器</button>
       <button data-tab="edit" title="编辑音符与技巧">编辑</button>
-      <button data-tab="chord" title="当前和弦与和弦库">和弦</button>
-      <button data-tab="scale" title="音阶指板叠加">音阶</button>
-      <button data-tab="live" title="声卡监听、调音器与速度训练">乐器</button>
-      <button data-tab="settings" title="音色库与播放设置">设置</button>
+      <button data-tab="chord" title="当前和弦、和弦库与音阶指板">和弦</button>
+      <button data-tab="settings" title="音频 / 播放 / 谱面 / 练习 / 外观设置">设置</button>
     </div>
     <button id="bottomToggleBtn" aria-expanded="false" title="展开 / 收起底部面板">展开面板</button>
   </div>
   <div id="bottomBody">
     <div id="tab-mixer" class="tabPage">
-      <div class="tabCols">
-        <div class="tabCol wide">
+      <div class="mixerLayout">
+        <div class="mixerMain">
           <p class="sectionTitle">混音台</p>
-          <section id="mixerPanel" aria-label="混音台"></section>
+          <div class="mixerDeck">
+            <section id="mixerPanel" aria-label="混音台"></section>
+            <div id="mixerMaster" aria-label="主输出"></div>
+          </div>
         </div>
-        <div class="tabCol">
+        <aside class="toneInspector" aria-label="当前音轨音色">
           <p class="sectionTitle">当前音轨音色</p>
+          <div class="field inspStack">
+            <label for="presetSelect" title="当前音轨预设">当前音轨预设</label>
+            <select id="presetSelect"></select>
+          </div>
+          <div class="field inspStack">
+            <label for="pickupSelect" title="拾音器（电吉他/贝斯）">拾音器（电吉他/贝斯）</label>
+            <select id="pickupSelect">
+              <option value="neck">琴颈（暖、圆）</option>
+              <option value="middle">中间（均衡）</option>
+              <option value="bridge">琴桥（亮、冲）</option>
+            </select>
+          </div>
+          <div class="toneRows">
+        <div class="field toneRow"><label for="t-gain">增益</label><input type="range" id="t-gain" min="0" max="2" step="0.01"><output id="o-gain"></output></div>
+        <div class="field toneRow"><label for="t-brightness">亮度</label><input type="range" id="t-brightness" min="0" max="1" step="0.01"><output id="o-brightness"></output></div>
+        <div class="field toneRow"><label for="t-decay">衰减</label><input type="range" id="t-decay" min="0.2" max="3" step="0.01"><output id="o-decay"></output></div>
+        <div class="field toneRow"><label for="t-drive">失真</label><input type="range" id="t-drive" min="0" max="1" step="0.01"><output id="o-drive"></output></div>
+        <div class="field toneRow"><label for="t-reverb">混响</label><input type="range" id="t-reverb" min="0" max="1" step="0.01"><output id="o-reverb"></output></div>
+        <div class="field toneRow"><label for="t-delayMix">延迟混合</label><input type="range" id="t-delayMix" min="0" max="1" step="0.01"><output id="o-delayMix"></output></div>
+        <div class="field toneRow"><label for="t-delayTime">延迟时间（秒）</label><input type="range" id="t-delayTime" min="0.05" max="0.8" step="0.01"><output id="o-delayTime"></output></div>
+        <div class="field toneRow"><label for="t-volume">音轨音量</label><input type="range" id="t-volume" min="0" max="1" step="0.01"><output id="o-volume"></output></div>
+          </div>
+          <p class="helpText">音色按音轨保存于本次打开期间；播放中调整增益/混响/延迟立即生效，亮度/衰减/失真对之后触发的音符生效。</p>
+          <p class="helpText pluginNote">外部插件（AU/VST）无法在网页版中加载；如需使用 AU 插件，请使用 Mac 原生版。</p>
+        </aside>
+      </div>
+    </div>
 
-      <div class="toneGrid">
-      <div class="field">
-        <label>当前音轨预设</label>
-        <select id="presetSelect"></select>
-      </div>
-      <div class="field">
-        <label>拾音器（电吉他/贝斯）</label>
-        <select id="pickupSelect">
-          <option value="neck">琴颈（暖、圆）</option>
-          <option value="middle">中间（均衡）</option>
-          <option value="bridge">琴桥（亮、冲）</option>
-        </select>
-      </div>
-      </div>
-      <div class="toneGrid">
-      <div class="field"><label>增益 <output id="o-gain"></output></label>
-        <input type="range" id="t-gain" min="0" max="2" step="0.01"></div>
-      <div class="field"><label>亮度 <output id="o-brightness"></output></label>
-        <input type="range" id="t-brightness" min="0" max="1" step="0.01"></div>
-      <div class="field"><label>衰减 <output id="o-decay"></output></label>
-        <input type="range" id="t-decay" min="0.2" max="3" step="0.01"></div>
-      <div class="field"><label>失真 <output id="o-drive"></output></label>
-        <input type="range" id="t-drive" min="0" max="1" step="0.01"></div>
-      <div class="field"><label>混响 <output id="o-reverb"></output></label>
-        <input type="range" id="t-reverb" min="0" max="1" step="0.01"></div>
-      <div class="field"><label>延迟混合 <output id="o-delayMix"></output></label>
-        <input type="range" id="t-delayMix" min="0" max="1" step="0.01"></div>
-      <div class="field"><label>延迟时间（秒）<output id="o-delayTime"></output></label>
-        <input type="range" id="t-delayTime" min="0.05" max="0.8" step="0.01"></div>
-      <div class="field"><label>音轨音量 <output id="o-volume"></output></label>
-        <input type="range" id="t-volume" min="0" max="1" step="0.01"></div>
-      </div>
-      <p class="helpText">音色按音轨保存于本次打开期间；播放中调整增益/混响/延迟立即生效，亮度/衰减/失真对之后触发的音符生效。</p>
-      <p class="helpText pluginNote">外部插件（AU/VST）无法在网页版中加载；如需使用 AU 插件，请使用 Mac 原生版。</p>
-    
-        </div>
+    <div id="tab-tone" class="tabPage" hidden>
+      <div class="settingsGrid">
+        <section class="settingsCard" aria-label="音源选择">
+          <p class="sectionTitle">音源</p>
+          <div class="field"><label for="soundSourceGlobal" title="全局音色来源：默认开源采样，或外置 GP 音色库（需在右侧加载）。每轨也可在左侧音轨栏单独选跟随全局/默认/外置">全局音色来源</label>
+            <select id="soundSourceGlobal" aria-label="音色来源" title="音色来源">
+              <option value="default">默认音色（开源采样）</option>
+              <option value="gp">外置 GP 音色库</option>
+            </select></div>
+          <p class="helpText">音源选项统一收在底部「音色」页签，不再散在顶部。左侧音轨栏每轨可单独选来源（跟随全局 / 默认 / 外置）。</p>
+          <div class="row" style="margin-top:8px">
+            <button id="toneOpenMixerBtn" title="在混音台右侧检查器调当前轨预设与音色参数">调当前轨音色（混音台）</button>
+            <button id="toneOpenLiveBtn" title="外接乐器监听音色在乐器页签，默认 Flat 直通">监听音色（乐器）</button>
+          </div>
+        </section>
+        <section class="settingsCard" aria-label="外置 GP 音色库">
+          <p class="sectionTitle">外置 GP 音色库</p>
+          <div class="field">
+            <button id="gpLoadBtn" class="primary" title="加载本地 GP 音色库文件夹">加载 GP 音色库</button>
+            <input id="gpDirInput" type="file" webkitdirectory multiple hidden>
+          </div>
+          <div class="field"><label for="gpInstSelect" title="当前轨使用的外置音色库乐器">当前轨乐器</label>
+            <select id="gpInstSelect"><option value="">（内嵌采样）</option></select></div>
+          <p><span id="soundStatus" role="status"></span></p>
+          <p class="helpText pluginNote">外部插件（AU/VST）无法在网页版中加载；如需使用 AU 插件，请使用 Mac 原生版。</p>
+          <p class="helpText">Mac 音色库路径：/Library/Application Support/Arobas Music/Soundbanks，点「加载 GP 音色库」选该文件夹；采样只在本地浏览器使用、不上传。</p>
+        </section>
+        <section class="settingsCard" aria-label="默认音色说明">
+          <p class="sectionTitle">默认音色（开源采样）</p>
+          <p class="helpText">电吉他 Karoryfer Shinyguitar（CC0，过载/失真为 DI 采样经箱头模拟）、钢弦/尼龙/贝斯 Meta Open Sound（CC0）、钢琴 Salamander Grand Piano V3（CC BY 3.0）、电钢/合唱/人声/风琴 MuseScore_General（MIT）、弦乐/铜管/长笛 VSCO 2 CE（CC0）、萨克斯 VCSL（CC0）、鼓组 MuldjordKit/DrumGizmo（CC BY 4.0）。</p>
+          <p class="helpText">每轨预设与增益/亮度/混响等参数在混音台通道条与右侧检查器调整。</p>
+        </section>
       </div>
     </div>
 
     <div id="tab-edit" class="tabPage" hidden>
-      <div class="tabCol wide">
-
-      <div id="selInfo">点选谱面上的音符进行编辑</div>
-      <div class="row" style="margin-bottom:8px">
-        <button id="copySelBtn" title="复制拖选的小节（⌘C）">复制选区小节 (⌘C)</button>
-        <button id="pasteSelBtn" title="粘贴到当前小节（⌘V）">粘贴到当前小节 (⌘V)</button>
-        <button id="fixRestsBtn" title="时值不足的小节自动补休止符">时值不足小节补休止</button>
+      <div class="editWrap">
+      <div class="editStatus">
+        <span class="dirtyDot" id="dirtyDot" title="未保存修改指示 · Unsaved-changes indicator"></span>
+        <div id="selInfo">点选谱面上的音符进行编辑</div>
+        <span class="undoState" id="undoState"></span>
+        <button id="editUndoBtn" title="撤销上一步编辑（⌘Z）· Undo last edit (Cmd+Z)">撤销 ⌘Z</button>
+        <button id="editRedoBtn" title="重做刚撤销的编辑（⇧⌘Z）· Redo (Shift+Cmd+Z)">重做 ⇧⌘Z</button>
+        <button id="editSaveBtn" class="primary" title="保存为 .gp 文件 · Save as .gp file">保存 .gp</button>
       </div>
       <div id="measureErrInfo"></div>
-      <div class="grid2">
-        <div class="field"><label>品位</label>
-          <div class="row">
-            <button id="fretMinus" class="narrow" aria-label="品位减一" title="品位减一">−</button>
-            <input type="number" id="fretInput" min="0" max="36" step="1">
-            <button id="fretPlus" class="narrow" aria-label="品位加一" title="品位加一">+</button>
-          </div></div>
-        <div class="field"><label>弦（1 = 最细）</label>
-          <select id="stringSelect"></select></div>
+      <div class="editCols">
+        <section class="editCard" aria-label="新建空白谱">
+          <p class="sectionTitle">新建空白谱 · New score</p>
+          <div class="field"><label>标题</label><input type="text" id="newTitle" value="未命名" title="新谱标题 · New score title"></div>
+          <div class="editGrid2">
+            <div class="field"><label>乐器</label>
+              <select id="newInstrument" title="乐器 · Instrument">
+                <option value="electric">电吉他</option><option value="acoustic">钢弦木吉他</option>
+                <option value="nylon">尼龙吉他</option><option value="bass4">贝斯（4弦）</option>
+                <option value="bass5">贝斯（5弦）</option><option value="ukulele">尤克里里</option>
+              </select></div>
+            <div class="field"><label>调弦</label><select id="newTuning" title="调弦 · Tuning"></select></div>
+          </div>
+          <div class="editGrid3">
+            <div class="field"><label>拍号</label>
+              <div class="row"><select id="newNum" title="每小节拍数 · Beats per bar">
+                <option>2</option><option>3</option><option selected>4</option><option>5</option><option>6</option><option>7</option><option>9</option><option>12</option></select>
+              <select id="newDen" title="拍号分母 · Beat unit"><option>2</option><option selected>4</option><option>8</option><option>16</option></select></div></div>
+            <div class="field"><label>速度 BPM</label><input type="number" id="newTempo" min="20" max="400" value="120" title="速度 · Tempo (BPM)"></div>
+            <div class="field"><label>小节数</label><input type="number" id="newMeasures" min="1" max="256" value="8" title="初始小节数 · Initial bars"></div>
+          </div>
+          <button id="newScoreBtn" class="primary" title="按上方乐器/调弦/拍号/速度新建空白谱并进入打谱 · Create a blank score and start step entry">新建空白谱并开始打谱</button>
+          <p class="stepFlow"><b>逐音打谱：</b>① 选时值 → ② 敲数字写品位 / 点谱面空弦位写音 / 点指板或钢琴卷帘写音 → ③ 自动前进到下一拍（写满自动加小节）→ ④ 保存 .gp。</p>
+          <label class="toggleLabel" title="写音后自动前进到下一拍 · Advance to next beat after writing"><input type="checkbox" id="advanceChk" checked>写音后自动前进</label>
+        </section>
+
+        <section class="editCard" aria-label="音符与时值">
+          <p class="sectionTitle">音符 / 时值 · Note &amp; duration</p>
+          <div class="editGrid2">
+            <div class="field"><label>品位</label>
+              <div class="row">
+                <button id="fretMinus" class="narrow" aria-label="品位减一" title="品位减一 · Fret -1">−</button>
+                <input type="number" id="fretInput" min="0" max="36" step="1" title="品位（0=空弦）· Fret (0 = open)">
+                <button id="fretPlus" class="narrow" aria-label="品位加一" title="品位加一 · Fret +1">+</button>
+              </div></div>
+            <div class="field"><label>弦（1 = 最细）</label>
+              <select id="stringSelect" title="弦（1 = 最细）· String (1 = thinnest)"></select></div>
+          </div>
+          <div class="field"><label>时值（, / . 增减）</label>
+            <div class="segRow" id="durationSeg" role="group" aria-label="时值"></div>
+            <select id="durationSelect" hidden aria-hidden="true" tabindex="-1">
+              <option value="1">全音符</option><option value="2">二分</option>
+              <option value="4">四分</option><option value="8">八分</option>
+              <option value="16">十六分</option><option value="32">三十二分</option>
+              <option value="64">六十四分</option>
+            </select></div>
+          <div class="editGrid3">
+            <div class="field"><label>附点（;）</label>
+              <button id="dotsBtn" title="切换附点数量（;）· Cycle dots (;)">附点 0</button></div>
+            <div class="field"><label>连音</label>
+              <select id="tupletSelect" title="连音：三连音等（' 循环）· Tuplet (' cycles)">
+                <option value="0">无连音</option><option value="3:2">三连音 3:2</option>
+                <option value="5:4">五连音 5:4</option><option value="6:4">六连音 6:4</option>
+                <option value="7:4">七连音 7:4</option><option value="9:8">九连音 9:8</option>
+              </select></div>
+            <div class="field"><label>休止（R）</label>
+              <button id="restBtn" title="把当前拍改为休止（R）· Toggle rest (R)">休止</button></div>
+          </div>
+          <div class="field"><label>力度 Velocity（Shift+↑/↓）<output id="velocityOut"></output></label>
+            <div class="velRow">
+              <input type="range" id="velocityRange" min="1" max="127" step="1" title="选中音符力度 1–127 · Note velocity 1-127">
+              <input type="number" id="velocityInput" min="1" max="127" step="1" title="力度数值 · Velocity value">
+            </div></div>
+          <div class="editGrid2">
+            <div class="field"><label>推弦幅度（半音）</label>
+              <input type="number" id="bendInput" min="0" max="4" step="0.5" title="推弦幅度（半音）· Bend amount (semitones)"></div>
+            <div class="field"><label>移调（Alt+↑/↓）</label>
+              <div class="row"><button id="transposeDownBtn" title="选中音符降半音（Alt+↓）· Transpose down (Alt+Down)">−半音</button>
+              <button id="transposeUpBtn" title="选中音符升半音（Alt+↑）· Transpose up (Alt+Up)">+半音</button></div></div>
+          </div>
+          <div class="editBtns">
+            <button id="addNoteBtn" title="在当前拍添加音符（N）· Add note at current beat (N)">添加音符 N</button>
+            <button id="deleteNoteBtn" title="删除选中音符（Delete）· Delete selected note (Delete)">删除音符</button>
+          </div>
+        </section>
+
+        <section class="editCard" aria-label="演奏技法">
+          <p class="sectionTitle">技法 · Techniques</p>
+          <div class="techGrid" id="techGrid"></div>
+        </section>
+
+        <section class="editCard" aria-label="小节与选区操作">
+          <p class="sectionTitle">小节 / 选区 · Bars &amp; selection</p>
+          <div class="editBtns">
+            <button id="insertBeatBtn" title="在当前拍后插入一拍 · Insert beat after current">插入一拍</button>
+            <button id="deleteBeatBtn" title="删除当前拍 · Delete current beat">删除本拍</button>
+            <button id="insertMeasureBtn" title="在当前小节后插入小节 · Insert bar after current">插入小节</button>
+            <button id="dupMeasureBtn" title="复制当前小节到其后（D）· Duplicate current bar (D)">复制小节 D</button>
+            <button id="deleteMeasureBtn" title="删除当前小节 · Delete current bar">删除小节</button>
+          </div>
+          <div class="editBtns">
+            <button id="copySelBtn" title="复制拖选/框选的小节或音符（⌘C）· Copy selected bars/notes (Cmd+C)">复制 ⌘C</button>
+            <button id="cutSelBtn" title="剪切选区（⌘X）· Cut selection (Cmd+X)">剪切 ⌘X</button>
+            <button id="pasteSelBtn" title="粘贴到当前小节/拍（⌘V）· Paste at current bar/beat (Cmd+V)">粘贴 ⌘V</button>
+            <button id="fixRestsBtn" title="时值不足的小节自动补休止符 · Pad short bars with rests">补休止</button>
+          </div>
+          <div class="editGrid2">
+            <div class="field"><label>量化网格（Q）</label>
+              <select id="quantizeSelect" title="量化网格 · Quantize grid">
+                <option value="4">四分</option><option value="8" selected>八分</option>
+                <option value="16">十六分</option><option value="32">三十二分</option>
+              </select></div>
+            <div class="field"><label>量化选区/当前小节</label>
+              <button id="quantizeBtn" title="把选区或当前小节的音符对齐到量化网格（Q）· Quantize selection/current bar to grid (Q)">量化 Q</button></div>
+          </div>
+          <p class="stepFlow" id="multiSelInfo">框选：编辑模式下 Shift+拖拽框选多音；拖拽音符移拍/换弦，Alt+拖拽改时值。</p>
+          <div class="editGrid2">
+            <div class="field"><label>标题</label><input type="text" id="titleInput" title="乐谱标题 · Score title"></div>
+            <div class="field"><label>速度 BPM</label><input type="number" id="tempoInput" min="20" max="400" step="1" title="乐谱速度 · Score tempo"></div>
+          </div>
+        </section>
+
+        <section class="editCard" aria-label="钢琴卷帘辅助">
+          <p class="sectionTitle">钢琴卷帘（当前小节）· Piano roll</p>
+          <canvas id="pianoRoll" title="钢琴卷帘：点空格写音、拖音条移拍/改音高 · Piano roll: click empty to write, drag notes to move/transpose"></canvas>
+          <p class="stepFlow" id="rollInfo">横轴=拍位，纵轴=音高；点空格写音，拖音条左右移拍、上下改音高。</p>
+        </section>
+
+        <section class="editCard" aria-label="键盘输入提示">
+          <p class="sectionTitle">键盘 · Keyboard</p>
+          <p class="kbdHints">
+          <kbd>E</kbd> 编辑模式 · 数字写品位（连打两位）· <kbd>←</kbd><kbd>→</kbd> 移拍（编辑）/跳小节 · <kbd>↑</kbd><kbd>↓</kbd> 换弦<br>
+          <kbd>,</kbd><kbd>.</kbd> 时值增减 · <kbd>;</kbd> 附点 · <kbd>'</kbd> 连音 · <kbd>R</kbd> 休止 · <kbd>N</kbd> 加音 · <kbd>Delete</kbd> 删音<br>
+          <kbd>B</kbd>推弦 <kbd>H</kbd>击勾 <kbd>S</kbd>滑音 <kbd>V</kbd>颤音 <kbd>X</kbd>死音 <kbd>P</kbd>闷音 <kbd>G</kbd>泛音 <kbd>L</kbd>延音 <kbd>T</kbd>延音线<br>
+          <kbd>Alt</kbd>+<kbd>↑</kbd><kbd>↓</kbd> 移调 · <kbd>Shift</kbd>+<kbd>↑</kbd><kbd>↓</kbd> 力度 · <kbd>Q</kbd> 量化 · <kbd>D</kbd> 复制小节<br>
+          <kbd>⌘C</kbd>/<kbd>⌘X</kbd>/<kbd>⌘V</kbd> 复制剪切粘贴 · <kbd>⌘A</kbd> 选本小节全部音 · <kbd>⌘Z</kbd>/<kbd>⇧⌘Z</kbd> 撤销重做 · <kbd>空格</kbd> 播放</p>
+        </section>
       </div>
-      <div class="grid2">
-        <div class="field"><label>时值</label>
-          <select id="durationSelect">
-            <option value="1">全音符</option><option value="2">二分</option>
-            <option value="4">四分</option><option value="8">八分</option>
-            <option value="16">十六分</option><option value="32">三十二分</option>
-            <option value="64">六十四分</option>
-          </select></div>
-        <div class="field"><label>附点 / 休止</label>
-          <div class="row">
-            <button id="dotsBtn" title="切换附点数量">附点 0</button>
-            <button id="restBtn" title="把当前拍改为休止">休止</button>
-          </div></div>
-      </div>
-      <div class="field"><label>技巧（点选开关）</label>
-        <div class="techGrid" id="techGrid"></div></div>
-      <div class="field"><label>推弦幅度（半音）</label>
-        <input type="number" id="bendInput" min="0" max="4" step="0.5"></div>
-      <div class="grid2">
-        <button id="addNoteBtn" title="在当前拍添加音符">添加音符</button>
-        <button id="deleteNoteBtn" title="删除选中音符">删除音符</button>
-        <button id="insertBeatBtn" title="在当前拍前插入一拍">插入一拍</button>
-        <button id="deleteBeatBtn" title="删除当前拍">删除本拍</button>
-        <button id="insertMeasureBtn" title="在当前小节后插入小节">插入小节</button>
-        <button id="deleteMeasureBtn" title="删除当前小节">删除小节</button>
-      </div>
-      <div class="field" style="margin-top:12px"><label>标题</label>
-        <input type="text" id="titleInput"></div>
-      <div class="field"><label>速度 BPM</label>
-        <input type="number" id="tempoInput" min="20" max="400" step="1"></div>
-      <p class="helpText">键盘：<kbd>←</kbd><kbd>→</kbd> 移动选拍，<kbd>↑</kbd><kbd>↓</kbd> 换弦，
-      直接敲数字改品位，<kbd>Delete</kbd> 删音符，<kbd>空格</kbd> 播放/暂停，
-      <kbd>⌘Z</kbd> 撤销、<kbd>⇧⌘Z</kbd> 重做。<br>
-      编辑模式（<kbd>E</kbd> 或顶部按钮，打开本页签自动开启）：数字写品位（连打两位）、
-      <kbd>←</kbd><kbd>→</kbd> 移拍、<kbd>↑</kbd><kbd>↓</kbd> 移弦，
-      <kbd>B</kbd> 推弦 <kbd>H</kbd> 击勾 <kbd>S</kbd> 滑音 <kbd>V</kbd> 颤音
-      <kbd>X</kbd> 死音 <kbd>P</kbd> 闷音，指板/琴键点选直接写音；
-      谱面拖选小节即设循环并成为复制选区，时值错误小节红线标记。<br>
-      非编辑模式：<kbd>↑</kbd> 回段首/循环头，<kbd>S</kbd> 跳过空白前奏，
-      <kbd>[</kbd> <kbd>]</kbd> 设循环起止小节，<kbd>F</kbd> 专注模式。</p>
-    
       </div>
     </div>
 
@@ -667,21 +954,18 @@ header{grid-template-columns:minmax(430px,1.3fr) auto minmax(410px,1fr)} .ctrlLe
             <select id="proChordLib"><option value="">查询…</option></select></div>
           <p class="helpText">选择和弦查看指法图并试听；谱面上的和弦名也可点选查看。</p>
         </div>
-      </div>
-    </div>
-
-    <div id="tab-scale" class="tabPage" hidden>
-      <div class="tabCol">
-        <p class="sectionTitle">音阶指板</p>
-        <div class="field"><label>音阶指板</label>
-          <select id="proScaleRoot"><option value="-1">关</option></select></div>
-        <div class="field"><label>音阶</label>
-          <select id="proScaleMode">
-            <option value="major">大调</option><option value="minor">小调</option>
-            <option value="pentMaj">大调五声</option><option value="pentMin">小调五声</option>
-            <option value="blues">布鲁斯</option>
-          </select></div>
-        <p class="helpText">开启后在上方指法区的指板上叠加音阶音，根音高亮显示。</p>
+        <div class="tabCol">
+          <p class="sectionTitle">音阶指板</p>
+          <div class="field"><label for="proScaleRoot" title="在指板上叠加音阶音，根音高亮">音阶指板</label>
+            <select id="proScaleRoot"><option value="-1">关</option></select></div>
+          <div class="field"><label for="proScaleMode">音阶</label>
+            <select id="proScaleMode">
+              <option value="major">大调</option><option value="minor">小调</option>
+              <option value="pentMaj">大调五声</option><option value="pentMin">小调五声</option>
+              <option value="blues">布鲁斯</option>
+            </select></div>
+          <p class="helpText">开启后在上方指法区的指板上叠加音阶音，根音高亮显示。</p>
+        </div>
       </div>
     </div>
 
@@ -712,6 +996,31 @@ header{grid-template-columns:minmax(430px,1.3fr) auto minmax(410px,1fr)} .ctrlLe
       <div class="field"><label>输出设备</label>
         <select id="outputDeviceSelect"><option value="">系统默认输出</option></select></div>
       <p class="helpText" id="outputHint"></p>
+      <div class="audioSettings" aria-label="声卡低延迟设置">
+        <p class="sectionTitle" style="margin:10px 0 6px">声卡 / 低延迟</p>
+        <div class="grid2">
+          <div class="field"><label for="bufferSizeSelect" title="缓冲区越小延迟越低、CPU 负载越高。Web Audio 无法直接设声卡 buffer，这里映射到 AudioContext latencyHint：64/128→interactive，256→balanced（默认平衡档），512/1024→playback；实际 buffer 由浏览器与声卡驱动决定。">缓冲区大小（采样）</label>
+            <select id="bufferSizeSelect" title="64/128→interactive（低延迟），256→balanced（默认平衡），512/1024→playback（省 CPU）；实际 buffer 由浏览器/声卡决定">
+              <option value="64">64（最低延迟）</option>
+              <option value="128">128</option>
+              <option value="256" selected>256（平衡，默认）</option>
+              <option value="512">512</option>
+              <option value="1024">1024（最省 CPU）</option>
+            </select></div>
+          <div class="field"><label for="sampleRateSelect" title="跟随设备：使用声卡/系统当前采样率（推荐，避免重采样）。选 44.1/48/96k 是向浏览器请求该采样率，声卡硬件采样率仍由系统与驱动决定，浏览器可能重采样；实际值见下方延迟信息。">采样率</label>
+            <select id="sampleRateSelect" title="跟随设备为推荐；44.1/48/96k 为向浏览器请求的采样率，实际以声卡/系统为准">
+              <option value="device" selected>跟随设备（推荐）</option>
+              <option value="44100">44.1 kHz</option>
+              <option value="48000">48 kHz</option>
+              <option value="96000">96 kHz</option>
+            </select></div>
+        </div>
+        <div class="row" style="margin:2px 0 4px">
+          <label class="toggleLabel" title="低延迟模式：latencyHint=interactive 并把缓冲区压到不超过 128，监听延迟最低但 CPU 负载最高；掉音/爆音时请关掉或加大缓冲区"><input type="checkbox" id="lowLatencyToggle">低延迟模式</label>
+          <label class="toggleLabel" title="CPU 过载保护：播放/监听中检测持续掉帧与长任务，自动把缓冲区升一档并提示，避免爆音与卡死；新缓冲区在停止播放/监听后生效"><input type="checkbox" id="cpuProtectToggle" checked>CPU 过载保护</label>
+        </div>
+        <p class="helpText" id="audioSettingsStatus" style="margin:2px 0 6px">默认平衡档：256 采样 / balanced。改动在停止播放与监听后自动应用（重建音频引擎）。</p>
+      </div>
       <div class="grid2">
         <button id="authorizeBtn" class="primary" title="授权麦克风/声卡并列出设备">授权并列出设备</button>
         <button id="monitorBtn" aria-pressed="false" title="开启 / 关闭吉他监听">开启吉他监听</button>
@@ -720,7 +1029,8 @@ header{grid-template-columns:minmax(430px,1.3fr) auto minmax(410px,1fr)} .ctrlLe
       <div class="field"><label>输入电平</label>
         <div class="meter"><div id="levelBar"></div></div></div>
       <div class="field"><label>监听音色</label>
-        <select id="livePresetSelect">
+        <select id="livePresetSelect" title="默认 Flat 直通：无音箱模拟、无染色，混响/延迟默认关；手动选清音/过载/失真或拉起混响延迟才生效">
+          <option value="flat" selected>Flat 直通（无染色，默认）</option>
           <option value="clean">清音</option>
           <option value="crunch">过载</option>
           <option value="lead">失真主音</option>
@@ -735,7 +1045,7 @@ header{grid-template-columns:minmax(430px,1.3fr) auto minmax(410px,1fr)} .ctrlLe
       <div class="field"><label>伴奏音量 <output id="o-accompVol"></output></label>
         <input type="range" id="accompVol" min="0" max="1.5" step="0.01" value="0.85"></div>
       <div class="field"><label>混响 <output id="o-liveReverb"></output></label>
-        <input type="range" id="liveReverb" min="0" max="1" step="0.01" value="0.07"></div>
+        <input type="range" id="liveReverb" min="0" max="1" step="0.01" value="0"></div>
       <div class="field"><label>延迟混合 <output id="o-liveDelay"></output></label>
         <input type="range" id="liveDelay" min="0" max="1" step="0.01" value="0"></div>
       <div class="tunerBox">
@@ -753,50 +1063,173 @@ header{grid-template-columns:minmax(430px,1.3fr) auto minmax(410px,1fr)} .ctrlLe
     </div>
 
     <div id="tab-settings" class="tabPage" hidden>
-      <div class="tabCols">
-        <div class="tabCol">
-          <p class="sectionTitle">音色库</p>
-          <div class="field">
-            <button id="gpLoadBtn" class="primary" title="加载本地 GP 音色库文件夹">加载 GP 音色库</button>
-            <input id="gpDirInput" type="file" webkitdirectory multiple hidden>
+      <div class="settingsGrid">
+        <section class="settingsCard" aria-label="音频设置">
+          <p class="sectionTitle">音频</p>
+          <div class="field"><label for="setInputDeviceSelect" title="外接声卡/麦克风输入设备，与乐器页签同步；先在乐器页签授权才能看到设备名">输入设备</label>
+            <select id="setInputDeviceSelect" title="与乐器页签输入设备同步"><option value="">先在乐器页签授权</option></select></div>
+          <div class="field"><label for="setOutputDeviceSelect" title="输出设备，与乐器页签同步（Chrome/Edge 可切换）">输出设备</label>
+            <select id="setOutputDeviceSelect" title="与乐器页签输出设备同步"><option value="">系统默认输出</option></select></div>
+          <div class="grid2">
+            <div class="field"><label for="setBufferSizeSelect" title="缓冲区越小延迟越低、CPU 越高。映射 latencyHint：64/128→interactive，256→balanced（默认平衡），512/1024→playback；实际 buffer 由浏览器/声卡决定">缓冲区（采样）</label>
+              <select id="setBufferSizeSelect" title="64/128 低延迟，256 平衡（默认），512/1024 省 CPU">
+                <option value="64">64（最低延迟）</option><option value="128">128</option>
+                <option value="256">256（平衡，默认）</option><option value="512">512</option>
+                <option value="1024">1024（最省 CPU）</option></select></div>
+            <div class="field"><label for="setSampleRateSelect" title="跟随设备为推荐，避免重采样；44.1/48/96k 为向浏览器请求的采样率，硬件采样率由声卡/系统决定">采样率</label>
+              <select id="setSampleRateSelect" title="跟随设备（推荐）或请求 44.1/48/96 kHz">
+                <option value="device">跟随设备（推荐）</option><option value="44100">44.1 kHz</option>
+                <option value="48000">48 kHz</option><option value="96000">96 kHz</option></select></div>
           </div>
-          <div class="field"><label>当前轨乐器</label>
-            <select id="gpInstSelect"><option value="">（内嵌采样）</option></select></div>
-          <p><span id="soundStatus" role="status"></span></p>
-          <p class="helpText pluginNote">外部插件（AU/VST）无法在网页版中加载；如需使用 AU 插件，请使用 Mac 原生版。</p>
-          <p class="helpText">Mac 音色库路径：/Library/Application Support/Arobas Music/Soundbanks，点「加载 GP 音色库」选该文件夹；采样只在本地浏览器使用、不上传。快捷键：空格播放/暂停 ←→移动光标 +/−变速</p>
-        </div>
-        <div class="tabCol">
-          <p class="sectionTitle">谱面与播放</p>
-          <div class="field"><label><input type="checkbox" id="proRepeat"> 反复展开</label></div>
-          <div class="field"><label>移调</label>
-            <div class="row">
-              <button id="proTransDown" class="narrow" aria-label="移调减一" title="移调减一半音">−</button>
-              <span id="proTransVal" style="text-align:center">0</span>
-              <button id="proTransUp" class="narrow" aria-label="移调加一" title="移调加一半音">+</button>
-            </div></div>
-          <div class="field"><label>变调夹模拟</label>
-            <select id="proCapo"><option value="0">无</option></select></div>
-        </div>
-        <div class="tabCol wide">
+          <div class="row">
+            <label class="toggleLabel" title="低延迟模式：latencyHint=interactive，缓冲区压到不超过 128；爆音时关掉"><input type="checkbox" id="setLowLatencyToggle">低延迟模式</label>
+            <label class="toggleLabel" title="CPU 过载保护：持续掉帧/长任务时自动升一档缓冲区并提示"><input type="checkbox" id="setCpuProtectToggle" checked>CPU 过载保护</label>
+          </div>
+          <div class="field" style="margin-top:8px"><label for="setLivePresetSelect" title="外接乐器监听音色，默认 Flat 直通无染色；手动选其他音色才加音箱模拟/效果">监听音色</label>
+            <select id="setLivePresetSelect" title="默认 Flat 直通（无染色）">
+              <option value="flat">Flat 直通（无染色，默认）</option><option value="clean">清音</option>
+              <option value="crunch">过载</option><option value="lead">失真主音</option>
+              <option value="acoustic">原声直通（木吉他拾音）</option></select></div>
+          <p class="helpText">默认平衡档：256 采样 / balanced / 跟随设备。改动停止播放与监听后自动应用。</p>
+        </section>
 
-      <div class="helpText">
-        <p><b>使用说明</b></p>
-        <ul>
-          <li>本文件双击即可在浏览器打开，离线可用，不联网、不安装。</li>
-          <li>默认音色为开源采样内嵌：电吉他 Karoryfer Shinyguitar（CC0，过载/失真为 DI 采样经箱头模拟）、钢弦/尼龙/贝斯 Meta Open Sound（CC0）、钢琴 Salamander Grand Piano V3（CC BY 3.0，Alexander Holm）、电钢/合唱/人声/风琴 MuseScore_General（MIT）、弦乐/铜管/长笛 VSCO 2 CE（CC0）、萨克斯 VCSL（CC0）、鼓组 MuldjordKit/DrumGizmo（CC BY 4.0）。外置 GP 音色库由你本地加载、不上传；顶部可全局切换默认/外置，每轨也可单独选来源。</li>
-          <li>把谱子文件<b>拖进窗口</b>，或点左上角「打开谱子」选择文件。</li>
-          <li>支持 <b>.gp</b>（GP7/8）、<b>.gpx</b>（GP6）、<b>.gp5 / .gp4 / .gp3</b>，
-              以及老格式 <b>.gtp</b>（GP1 仅部分解析：标题/音轨/调弦，音符未解码）。</li>
-          <li>左侧音轨栏切换音轨，M 静音、S 独奏；顶部控制栏播放、变速、选段循环、节拍器与缩放，中间显示屏显示小节.拍、速度与拍号；底部页签切换混音台、编辑、和弦、音阶、练琴与设置，可收起。</li>
-          <li>点选音符后在底部「编辑」页改品位/弦/时值/技巧，可撤销重做；
-              「保存 .gp」与「导出 MIDI」会下载到电脑。</li>
-          <li>保存的 .gp 本软件可回读，未经 Guitar Pro 本体验证。</li>
-          <li><b>曲库</b>：批量导入/拖入文件夹，搜索、收藏、最近打开；每首歌的速度/循环/混音/选中轨按文件内容记住。<b>伴奏</b>：拖入 mp3/wav 或粘贴 YouTube 链接与谱同步，偏移毫秒/打点对齐，可静音合成轨只跟原曲。<b>导出</b>：顶部「导出…」可导 WAV 整曲、逐轨 stems、PDF 打印、MusicXML（附丢失内容提示）。</li>
-        </ul>
-      </div>
-    
-        </div>
+        <section class="settingsCard" aria-label="播放设置">
+          <p class="sectionTitle">播放</p>
+          <div class="field"><label for="setCursorModeSelect" title="播放光标样式：节拍线、小节高亮或只滚动跟随">光标模式</label>
+            <select id="setCursorModeSelect" title="播放光标样式">
+              <option value="line">节拍线</option><option value="measure">小节高亮</option>
+              <option value="scroll">只滚动</option></select></div>
+          <div class="row">
+            <label class="toggleLabel" title="播放时谱面自动滚动跟随光标"><input type="checkbox" id="setFollowToggle" checked>滚动跟随</label>
+            <label class="toggleLabel" title="播放前打一小节预备拍"><input type="checkbox" id="setCountInToggle">预备拍</label>
+            <label class="toggleLabel" title="节拍器开关"><input type="checkbox" id="setMetronomeToggle">节拍器</label>
+          </div>
+          <div class="field" style="margin-top:8px"><label title="打开谱子时的默认播放速度，顶部速度滑杆可随时改">默认速度 <output id="o-setDefaultSpeed">100%</output></label>
+            <input type="range" id="setDefaultSpeed" min="0.25" max="1.5" step="0.05" value="1" title="默认播放速度（25%–150%）"></div>
+          <div class="field"><label title="把反复段落展开成线性播放顺序"><input type="checkbox" id="proRepeat"> 反复展开</label></div>
+          <div class="grid2">
+            <div class="field"><label>移调</label>
+              <div class="row">
+                <button id="proTransDown" class="narrow" aria-label="移调减一" title="移调减一半音">−</button>
+                <span id="proTransVal" style="text-align:center">0</span>
+                <button id="proTransUp" class="narrow" aria-label="移调加一" title="移调加一半音">+</button>
+              </div></div>
+            <div class="field"><label for="proCapo" title="变调夹模拟：整体升调但指法不变">变调夹模拟</label>
+              <select id="proCapo"><option value="0">无</option></select></div>
+          </div>
+        </section>
+
+        <section class="settingsCard" aria-label="谱面设置">
+          <p class="sectionTitle">谱面</p>
+          <div class="grid2">
+            <div class="field"><label for="setBarsPerRowSelect" title="每行小节数。自动：按拍号定（4/4 为 4 小节/行，极密小节自动降为 2）；手动指定后固定该行数">每行小节数</label>
+              <select id="setBarsPerRowSelect" title="自动（4/4 默认 4 小节/行）或固定 2–6">
+                <option value="0">自动（默认）</option><option value="2">2</option>
+                <option value="3">3</option><option value="4">4</option>
+                <option value="5">5</option><option value="6">6</option></select></div>
+            <div class="field"><label for="setZoomStepSelect" title="谱面显示缩放档位，与顶部缩放同步">显示缩放</label>
+              <select id="setZoomStepSelect" title="谱面显示缩放">
+                <option value="">自定义</option><option value="0.75">75%</option>
+                <option value="1">100%</option><option value="1.25">125%</option>
+                <option value="1.5">150%</option><option value="2">200%</option></select></div>
+          </div>
+          <div class="field"><label for="setTechDisplaySelect" title="技法标记显示：全部（P.M./let ring/重音/跳音/hairpin 等）、精简（只留推弦滑音击勾死音泛音等核心）、关闭（只留品位与死音 x）">技法标记显示</label>
+            <select id="setTechDisplaySelect" title="全部 / 精简 / 关闭">
+              <option value="full">全部显示（默认）</option>
+              <option value="essential">精简（核心技法）</option>
+              <option value="off">关闭</option></select></div>
+          <div class="row">
+            <label class="toggleLabel" title="在六线谱上方同时显示五线谱"><input type="checkbox" id="setStaffToggle">五线谱</label>
+            <label class="toggleLabel" title="谱面上方显示和弦名"><input type="checkbox" id="setChordsToggle" checked>和弦名</label>
+          </div>
+          <p class="helpText">死音/制音统一显示 x；延音 let ring、闷音 P.M.、重音、跳音、渐强弱等标记在谱表上下分区显示并自动避让。</p>
+        </section>
+
+        <section class="settingsCard" aria-label="练习设置">
+          <p class="sectionTitle">练习（跟弹判定）</p>
+          <div class="field"><label for="setJudgeModeSelect" title="跟随播放：正常播放中判定；Wait mode：光标等你弹对再前进（Yousician 式）">判定模式</label>
+            <select id="setJudgeModeSelect" title="跟随播放判定 / Wait mode 等弹对">
+              <option value="play">跟随播放判定</option>
+              <option value="wait">Wait mode（等弹对）</option></select></div>
+          <div class="field"><label title="音高容差：弹的音与期望音相差在此 cents 内算对（50 为默认，越大越宽容）">判定容差（cents） <output id="o-setJudgeTol">50</output></label>
+            <input type="range" id="setJudgeTol" min="10" max="100" step="5" value="50" title="音高判定容差，默认 50 cents"></div>
+          <div class="field"><label title="时间窗：在期望拍点前后此毫秒内弹对算命中（350 为默认）">判定时间窗（ms） <output id="o-setJudgeWin">350</output></label>
+            <input type="range" id="setJudgeWin" min="100" max="800" step="50" value="350" title="判定时间窗，默认 350 ms"></div>
+          <p class="helpText">与跟弹页签同步；输入用乐器页签选的声卡/通道。建议戴耳机防串音误判。</p>
+        </section>
+
+        <section class="settingsCard" aria-label="外观设置">
+          <p class="sectionTitle">外观</p>
+          <div class="grid2">
+            <div class="field"><label for="setThemeSelect" title="深色主题：默认深灰、更暗（夜间护眼）、深蓝灰">主题</label>
+              <select id="setThemeSelect" title="深色（默认）/ 更暗 / 深蓝灰">
+                <option value="dark">深色（默认）</option><option value="darker">更暗</option>
+                <option value="slate">深蓝灰</option></select></div>
+            <div class="field"><label for="setFontSizeSelect" title="界面与谱面品位数字字号">字体大小</label>
+              <select id="setFontSizeSelect" title="紧凑 / 标准（默认）/ 大">
+                <option value="compact">紧凑</option><option value="standard">标准（默认）</option>
+                <option value="large">大</option></select></div>
+          </div>
+          <div class="field"><label for="setLangSelect" title="界面语言 / Language，与顶部语言选择同步">语言 / Language</label>
+            <select id="setLangSelect" title="语言 / Language">
+              <option value="zh">中文</option><option value="en">English</option></select></div>
+          <div class="field"><label for="setSoundSourceSelect" title="全局音色来源：默认开源采样或外置 GP 音色库（需在下方加载）">音色来源</label>
+            <select id="setSoundSourceSelect" title="默认音色 / 外置 GP 音色库">
+              <option value="default">默认音色</option><option value="gp">外置 GP 音色库</option></select></div>
+        </section>
+
+        <section class="settingsCard" aria-label="音色库设置">
+          <p class="sectionTitle">音色库</p>
+          <p class="helpText">音源选择与外置 GP 音色库加载已统一收到底部「音色」页签。</p>
+          <div class="row" style="margin-top:8px">
+            <button id="setToneTabBtn" title="打开底部音色（音源）页签">打开音色页签</button>
+          </div>
+        </section>
+
+        <section class="settingsCard" aria-label="曲库设置">
+          <p class="sectionTitle">曲库</p>
+          <div class="row">
+            <button id="setLibraryBtn" title="打开曲库：搜索 / 收藏 / 最近打开">打开曲库</button>
+            <button id="setLibraryImportBtn" title="批量导入谱子文件到曲库">批量导入文件</button>
+          </div>
+          <p class="helpText">每首歌的速度 / 循环 / 混音 / 选中轨按文件内容记住，改名移动不丢；也可以把谱子或整个文件夹直接拖进窗口。曲库数据只存本地浏览器。</p>
+        </section>
+
+        <section class="settingsCard" aria-label="快捷键">
+          <p class="sectionTitle">快捷键</p>
+          <table class="shortcutTable">
+            <tr><td><kbd>空格</kbd></td><td>播放/暂停（回起点）</td></tr>
+            <tr><td><kbd>Shift</kbd>+<kbd>空格</kbd></td><td>暂停处续播</td></tr>
+            <tr><td><kbd>←</kbd><kbd>→</kbd></td><td>移动选拍</td></tr>
+            <tr><td><kbd>↑</kbd><kbd>↓</kbd></td><td>换弦（编辑）/ 回段首（非编辑 ↑）</td></tr>
+            <tr><td><kbd>+</kbd><kbd>−</kbd></td><td>变速</td></tr>
+            <tr><td><kbd>[</kbd><kbd>]</kbd></td><td>设循环起止小节</td></tr>
+            <tr><td><kbd>E</kbd></td><td>编辑模式</td></tr>
+            <tr><td><kbd>F</kbd></td><td>专注模式</td></tr>
+            <tr><td><kbd>S</kbd></td><td>跳过空白前奏（非编辑）</td></tr>
+            <tr><td><kbd>⌘Z</kbd> / <kbd>⇧⌘Z</kbd></td><td>撤销 / 重做</td></tr>
+            <tr><td><kbd>⌘C</kbd> / <kbd>⌘V</kbd></td><td>复制 / 粘贴选区小节</td></tr>
+            <tr><td>数字键</td><td>编辑模式写品位</td></tr>
+            <tr><td><kbd>B</kbd><kbd>H</kbd><kbd>S</kbd><kbd>V</kbd><kbd>X</kbd><kbd>P</kbd></td><td>编辑：推弦/击勾/滑音/颤音/死音/闷音</td></tr>
+          </table>
+        </section>
+
+        <section class="settingsCard" aria-label="使用说明">
+          <p class="sectionTitle">使用说明</p>
+          <details>
+            <summary>展开说明</summary>
+            <div class="helpText">
+              <ul>
+                <li>本文件双击即可在浏览器打开，离线可用，不联网、不安装。</li>
+                <li>把谱子文件<b>拖进窗口</b>，或点左上角「打开谱子」选择文件。支持 <b>.gp</b>（GP7/8）、<b>.gpx</b>（GP6）、<b>.gp5 / .gp4 / .gp3</b> 与 <b>.gtp</b>（GP1 部分解析）。</li>
+                <li>默认音色为开源采样内嵌；外置 GP 音色库由你本地加载、不上传，顶部可全局切换，每轨也可单独选来源。</li>
+                <li>点选音符后在底部「编辑」页改品位/弦/时值/技巧，可撤销重做；「保存 .gp」与「导出 MIDI」会下载到电脑。保存的 .gp 本软件可回读，未经 Guitar Pro 本体验证。</li>
+                <li><b>伴奏</b>：拖入 mp3/wav 或粘贴 YouTube 链接与谱同步。<b>导出</b>：顶部「导出…」可导 WAV 整曲、逐轨 stems、PDF 打印、MusicXML。</li>
+                <li>所有设置保存在本地浏览器（localStorage），下次打开自动恢复；已保存的偏好不会被默认值覆盖。</li>
+              </ul>
+            </div>
+          </details>
+        </section>
       </div>
     </div>
   </div>
@@ -1466,11 +1899,63 @@ function parseGpifBeat(node,notes,rhythms,stringCount,dynState,dynKey){
   beat.notes=intList(xText(node,"Notes"))
     .map(id=>notes.get(id)?parseGpifNote(notes.get(id),stringCount):null)
     .filter(Boolean);
+  // Beat 级标记：渐强弱 hairpin、八度线、颤音拨弦、装饰音、扫弦/摇把/tap 等
+  const hairpin=xText(node,"Hairpin").trim().toLowerCase();
+  if(hairpin.includes("cresc")) beat.hairpin="crescendo";
+  else if(hairpin.includes("decresc")||hairpin.includes("dimin")) beat.hairpin="decrescendo";
+  const ottava=xText(node,"Ottavia").trim();
+  if(ottava) beat.ottava=ottava;
+  if(xChild(node,"Tremolo"))
+    for(const n of beat.notes)
+      if(!n.tech.includes("tremoloPicking")) n.tech.push("tremoloPicking");
+  if(xChild(node,"GraceNotes")){
+    beat.grace=true;
+    for(const n of beat.notes)
+      if(!n.tech.includes("grace")) n.tech.push("grace");
+  }
+  const beatFx=[];
+  for(const child of node.children){
+    if(child.name==="Rasgueado") beatFx.push("rasgueado");
+    else if(child.name==="FadeIn"||child.name==="Fade") beatFx.push("fadeIn");
+    else if(child.name==="Tapped"||child.name==="Tap") beatFx.push("tap");
+    else if(child.name==="Slapped"||child.name==="Slap") beatFx.push("slap");
+    else if(child.name==="Popped"||child.name==="Pop") beatFx.push("pop");
+    else if(child.name==="PickStroke"){
+      beatFx.push("pickStroke");
+      beat.pickStroke=/up/i.test(child.text)?"up":"down";
+    }else if(child.name==="Whammy"||child.name==="WhammyBar"){
+      beatFx.push("tremoloBar");
+    }
+  }
+  for(const prop of xChildren(xChild(node,"Properties"),"Property")){
+    const pname=prop.attrs.name||"";
+    if(pname==="Brush"){
+      const bv=(xText(prop,"Brush")||prop.text||"").toLowerCase();
+      beatFx.push("stroke");
+      beat.stroke=bv.includes("up")?"up":"down";
+    }else if(pname.startsWith("WhammyBar")){
+      if(!beatFx.includes("tremoloBar")) beatFx.push("tremoloBar");
+      const wv=parseFloat(xText(prop,"Float"));
+      if(pname.includes("Destination")&&Number.isFinite(wv))
+        beat.tremoloBar=wv/50;
+    }else if(pname==="Rasgueado") beatFx.push("rasgueado");
+    else if(pname==="PickStroke"){
+      beatFx.push("pickStroke");
+      beat.pickStroke=/up/i.test(xText(prop,"PickStroke")||prop.text)?"up":"down";
+    }
+  }
+  if(beatFx.length) beat.effects=[...new Set(beatFx)];
   // 力度标记 Dynamic（PP..FFF）-> velocity，无标记继承上一拍
   const dynText=xText(node,"Dynamic").trim().toUpperCase();
   const DYN={PPP:28,PP:40,P:52,MP:66,MF:80,F:95,FF:110,FFF:122};
   if(dynState&&dynKey!==undefined){
-    if(DYN[dynText]) dynState.set(dynKey,DYN[dynText]);
+    if(DYN[dynText]){
+      if(dynState.get(dynKey+":label")!==dynText){
+        beat.dynamic=dynText.toLowerCase();
+        dynState.set(dynKey+":label",dynText);
+      }
+      dynState.set(dynKey,DYN[dynText]);
+    }
     const vel=dynState.get(dynKey);
     if(vel) for(const n of beat.notes) n.velocity=vel;
   }
@@ -1502,8 +1987,9 @@ function gp6DrumPitch(element,variation){
 }
 function parseGpifNote(node,stringCount){
   let gpString=null,fret=null,bend=0;
-  const tech=[];
+  const tech=[]; const extra={};
   const add=t=>{ if(!tech.includes(t)) tech.push(t); };
+  const finish=n=>Object.assign(n,extra);
   const props=xChild(node,"Properties");
   for(const prop of xChildren(props,"Property")){
     switch(prop.attrs.name){
@@ -1511,11 +1997,38 @@ function parseGpifNote(node,stringCount){
       case "Fret": fret=parseInt(xText(prop,"Fret"),10); break;
       case "Muted": add("dead"); break;
       case "Ghost": add("ghost"); break;
-      case "PalmMuted": add("palmMute"); break;
+      case "PalmMuted": case "PalmMute": add("palmMute"); break;
       case "LetRing": add("letRing"); break;
-      case "Vibrato": add("vibrato"); break;
-      case "HarmonicType": case "Harmonic": add("harmonic"); break;
-      case "Slide": add("slide"); break;
+      case "Vibrato": {
+        add("vibrato");
+        if(/wide/i.test(xText(prop,"Vibrato")||prop.text)) extra.wideVibrato=true;
+        break;
+      }
+      case "HarmonicType": {
+        add("harmonic");
+        const ht=(xText(prop,"HType")||prop.text||"").toLowerCase();
+        extra.harmonicType=ht.includes("artificial")?"artificial":
+          ht.includes("tapped")?"tapped":ht.includes("pinch")?"pinch":
+          ht.includes("semi")?"semi":"natural";
+        break;
+      }
+      case "HarmonicFret": {
+        add("harmonic");
+        const hf=parseFloat(xText(prop,"HFret")||prop.text);
+        if(Number.isFinite(hf)) extra.harmonicFret=hf;
+        break;
+      }
+      case "Harmonic": add("harmonic"); break;
+      case "Slide": {
+        add("slide");
+        const sv=(xText(prop,"Slide")||prop.text||"").toLowerCase();
+        extra.slideType=sv.includes("legato")?2:sv.includes("out")&&sv.includes("up")?4:
+          sv.includes("out")?3:sv.includes("below")?-1:sv.includes("above")?-2:1;
+        break;
+      }
+      case "Tapped": add("tap"); break;
+      case "Slapped": add("slap"); break;
+      case "Popped": add("pop"); break;
       case "HopoOrigin": add("hammerOn"); break;
       case "HopoDestination": add("pullOff"); break;
       case "Bended": add("bend"); break;
@@ -1528,9 +2041,29 @@ function parseGpifNote(node,stringCount){
   }
   for(const child of node.children){
     switch(child.name){
-      case "Tie": if(xChild(child,"Destination")) add("tie"); break;
+      case "Tie":
+        if(xChild(child,"Destination")||child.attrs.destination==="true") add("tie");
+        break;
       case "Hopo": add("hammerOn"); break;
       case "Slide": add("slide"); break;
+      case "Accent": {
+        // GPIF Accent 位域：0x01 跳音 0x04 重重音 0x08 重音
+        const bits=parseInt(child.text,10)||0;
+        if(bits&0x01) add("staccato");
+        if(bits&0x04) add("heavyAccent");
+        else if(bits&0x08) add("accent");
+        break;
+      }
+      case "AntiAccent": add("ghost"); break;
+      case "Trill": {
+        add("trill");
+        const tp=parseInt(child.text,10);
+        if(Number.isFinite(tp)) extra.trillPitch=tp;
+        break;
+      }
+      case "Tapped": add("tap"); break;
+      case "Slapped": add("slap"); break;
+      case "Popped": add("pop"); break;
       case "Bend": {
         add("bend");
         const values=["OriginValue","MiddleValue","DestinationValue"]
@@ -1538,12 +2071,15 @@ function parseGpifNote(node,stringCount){
         if(values.length) bend=Math.max(...values)/50;
         break;
       }
-      case "Vibrato": case "WideVibrato": add("vibrato"); break;
-      case "PalmMuted": add("palmMute"); break;
+      case "Vibrato": case "WideVibrato":
+        add("vibrato");
+        if(child.name==="WideVibrato"||/wide/i.test(child.text)) extra.wideVibrato=true;
+        break;
+      case "PalmMuted": case "PalmMute": add("palmMute"); break;
       case "LetRing": add("letRing"); break;
       case "DeadNote": case "Muted": add("dead"); break;
       case "GhostNote": add("ghost"); break;
-      case "Accent": case "HeavyAccent": add("accent"); break;
+      case "HeavyAccent": add("heavyAccent"); break;
       case "Staccato": add("staccato"); break;
       case "Harmonic": add("harmonic"); break;
     }
@@ -1552,14 +2088,14 @@ function parseGpifNote(node,stringCount){
     const midiProp=xFindProperty(node,"Midi");
     const pitch=midiProp?parseInt(xText(midiProp,"Number"),10):NaN;
     if(Number.isFinite(pitch))
-      return mkNote(1,Math.max(0,pitch-64),tech,bend);
+      return finish(mkNote(1,Math.max(0,pitch-64),tech,bend));
     const toneProp=xFindProperty(node,"Tone"), octaveProp=xFindProperty(node,"Octave");
     // GP6 实际子元素是 Tone/Step 与 Octave/Number（真实文件校准，
     // 音高 = octave*12+step，与同曲 GP8 的 Midi 属性逐音吻合）。
     const tone=toneProp?parseInt(xText(toneProp,"Step")||xText(toneProp,"Tone"),10):NaN;
     const octave=octaveProp?parseInt(xText(octaveProp,"Number")||xText(octaveProp,"Octave"),10):NaN;
     if(Number.isFinite(tone)&&Number.isFinite(octave))
-      return mkNote(1,octave*12+tone-64,tech,bend);
+      return finish(mkNote(1,octave*12+tone-64,tech,bend));
     // GP6 鼓音符：Element/Variation（映射由同曲 GP6/GP8 逐类计数对照校准）
     const elementProp=xFindProperty(node,"Element");
     if(elementProp){
@@ -1567,13 +2103,13 @@ function parseGpifNote(node,stringCount){
       const variationProp=xFindProperty(node,"Variation");
       const variation=variationProp?parseInt(xText(variationProp,"Variation"),10)||0:0;
       const drumPitch=gp6DrumPitch(element,variation);
-      if(drumPitch!==null) return mkNote(1,drumPitch-64,tech,bend);
+      if(drumPitch!==null) return finish(mkNote(1,drumPitch-64,tech,bend));
     }
     return null;
   }
   const string=Math.max(1,Math.min(stringCount,stringCount-gpString));
-  if(fret<0&&tech.includes('dead')) fret=0; // dead 音 fret=-1 编码归一
-  return mkNote(string,fret,tech,bend);
+  if(fret<0){ fret=0; add("dead"); } // fret=-1/-2 为制音/滑入占位，统一显示 x
+  return finish(mkNote(string,fret,tech,bend));
 }
 
 // ---------- GP3/4/5 二进制 + GP1(.gtp) 部分解析 ----------
@@ -1816,7 +2352,7 @@ function parseBinary(bytes){
     }
     if(flags&0x02) beat.chord=readChord(stringCount);
     if(flags&0x04) beat.text=r.intByteSizeString()||null;
-    if(flags&0x08) skipBeatEffects();
+    if(flags&0x08) parseBeatEffects(beat);
     if(flags&0x10) readMixTable(ctx);
     const mask=r.byte();
     const notes=[];
@@ -1831,6 +2367,16 @@ function parseBinary(bytes){
       if(transpose&0x0800) r.byte();
     }
     beat.notes=notes;
+    // GP3 的 beat 级颤音/泛音作用于整拍音符，落到 note.tech 统一渲染
+    if(beat.effects) for(const note of notes){
+      const add=t=>{ if(!note.tech.includes(t)) note.tech.push(t); };
+      if(beat.effects.includes("vibrato")) add("vibrato");
+      if(beat.effects.includes("wideVibrato")){ add("vibrato"); note.wideVibrato=true; }
+      if(beat.effects.includes("naturalHarmonic")){
+        add("harmonic"); note.harmonicType=note.harmonicType||"natural"; }
+      if(beat.effects.includes("artificialHarmonic")){
+        add("harmonic"); note.harmonicType=note.harmonicType||"artificial"; }
+    }
     beat.isRest=restType!==null||notes.length===0;
     return beat;
   }
@@ -1851,11 +2397,16 @@ function parseBinary(bytes){
       if(dynamic>=1&&dynamic<=8) note.velocity=velocities[dynamic-1];
     }
     if(hasType){ note.fret=r.sbyte(); if(note.fret<0){ note.fret=0; if(!note.tech.includes('dead')) note.tech.push('dead'); } }
-    if(flags&0x80) r.skip(2);
+    if(flags&0x80){
+      const lf=r.sbyte(), rf=r.sbyte();
+      if(lf>=0) note.leftFinger=lf;
+      if(rf>=0) note.rightFinger=rf;
+    }
     if(major>=5&&(flags&0x01)) r.skip(8);
     if(major>=5) r.byte();
     if(flags&0x04) note.tech.push("ghost");
-    if((flags&0x40)||(flags&0x02)) note.tech.push("accent");
+    if(flags&0x02) note.tech.push("heavyAccent");
+    else if(flags&0x40) note.tech.push("accent");
     if(flags&0x08) parseNoteEffects(note);
     return hasType?note:null;
   }
@@ -1864,23 +2415,34 @@ function parseBinary(bytes){
     const e2=major>=4?r.byte():0;
     const add=t=>{ if(!note.tech.includes(t)) note.tech.push(t); };
     if(e1&0x01){ add("bend"); note.bend=readBend(); }
-    if(e1&0x02) add("hammerOn");
-    if(major<4&&(e1&0x04)) add("slide");
+    if(e1&0x02) add("hammerOn"); // 击/勾由与下一音品位高低在渲染时判定
+    if(major<4&&(e1&0x04)){ add("slide"); note.slideType=1; }
     if(e1&0x08) add("letRing");
-    if(e1&0x10){ r.skip(4); if(major>=5) r.byte(); } // grace
+    if(e1&0x10){ // grace 装饰音：品位/力度/过渡/时值（GP5 多 1 字节标志）
+      add("grace");
+      note.graceFret=r.sbyte(); r.byte(); r.byte(); r.byte();
+      if(major>=5) r.byte();
+    }
     if(e2&0x02) add("palmMute");
-    if(e2&0x04) r.byte(); // tremolo picking
-    if(e2&0x08){ add("slide"); r.sbyte(); }
+    if(e2&0x04){ add("tremoloPicking"); note.tremoloSpeed=r.byte(); }
+    if(e2&0x08){ add("slide"); note.slideType=r.sbyte(); }
     if(e2&0x10){
       add("harmonic");
       const harmonicType=r.byte();
-      if(harmonicType===2) r.skip(3);
-      // GP5 的 type3=点弦泛音带 1 字节品位；GP3/4 的 type3 是 pinch
-      // 泛音无附加字节。旧版无条件多读 1 字节，含 pinch 泛音的 GP4
-      // 谱（大教堂/Beat It/Amazing Grace 等）整体错位解析失败。
-      else if(major>=5&&harmonicType===3) r.byte();
+      // 1自然 2人工(+3字节) 3 GP5点弦(+1品位)/GP3-4 pinch 4 pinch 5 semi
+      // GP3/4 的 type3 是 pinch 泛音无附加字节。旧版无条件多读 1 字节，
+      // 含 pinch 泛音的 GP4 谱整体错位解析失败，故按版本区分。
+      if(harmonicType===2){
+        note.harmonicType="artificial";
+        note.harmonicFret=r.byte(); r.skip(2);
+      }else if(major>=5&&harmonicType===3){
+        note.harmonicType="tapped"; note.harmonicFret=r.byte();
+      }else{
+        note.harmonicType=harmonicType===1?"natural":
+          harmonicType===4?"pinch":harmonicType===5?"semi":"pinch";
+      }
     }
-    if(e2&0x20) r.skip(2); // trill
+    if(e2&0x20){ add("trill"); note.trillFret=r.byte(); note.trillPeriod=r.byte(); }
     if(e2&0x40) add("vibrato");
     if(e2&0x01) add("staccato");
   }
@@ -1920,13 +2482,42 @@ function parseBinary(bytes){
       return chordName?{name:chordName.trim(),frets:chordFrets.slice(0,stringCount)}:null;
     }
   }
-  function skipBeatEffects(){
+  function parseBeatEffects(beat){
+    // GP3-5 beat effects（位定义按 PyGuitarPro/alphaTab 语义，只学逻辑）：
+    // e1: GP3 0x01颤音 0x02宽颤音 0x04自然泛音 0x08人工泛音；
+    //     0x10 fade in，0x20 string effect(tap/slap/pop/摇把)，0x40 扫弦 stroke
+    // e2(GP4+): 0x01 rasgueado，0x02 pick stroke，0x04 tremolo bar
     const e1=r.byte();
     const e2=major>=4?r.byte():0;
-    if(e1&0x20){ r.byte(); if(major<4) r.int32(); }
-    if(e2&0x04) readBend();
-    if(e1&0x40) r.skip(2);
-    if(e2&0x02) r.byte();
+    const fx=beat.effects=beat.effects||[];
+    const add=t=>{ if(!fx.includes(t)) fx.push(t); };
+    if(major<4){
+      if(e1&0x01) add("vibrato");
+      if(e1&0x02) add("wideVibrato");
+      if(e1&0x04) add("naturalHarmonic");
+      if(e1&0x08) add("artificialHarmonic");
+    }else if(e1&0x02) add("wideVibrato");
+    if(e1&0x10) add("fadeIn");
+    if(e1&0x20){
+      const kind=r.byte();
+      if(major<4){
+        const cents=r.int32();
+        if(kind===0){ add("tremoloBar"); beat.tremoloBar=cents/100; }
+        else add(kind===1?"tap":kind===2?"slap":"pop");
+      }else if(kind>=1&&kind<=3) add(kind===1?"tap":kind===2?"slap":"pop");
+      else if(kind===0) add("tremoloBar");
+    }
+    if(e2&0x04){ add("tremoloBar"); beat.tremoloBar=readBend(); }
+    if(e1&0x40){
+      const up=r.byte(), down=r.byte();
+      if(up||down){ add("stroke"); beat.stroke=up?"up":"down"; }
+    }
+    if(e2&0x01) add("rasgueado");
+    if(e2&0x02){
+      const dir=r.byte();
+      if(dir===1||dir===2){ add("pickStroke"); beat.pickStroke=dir===1?"up":"down"; }
+    }
+    if(!fx.length) delete beat.effects;
   }
   function readMixTable(ctx){
     const instrument=r.sbyte(); // -1 不变，否则 GM program 0-127
@@ -2395,7 +2986,7 @@ function demoScore(){
   const lead=mkMeasure(4,4,[[
     beat(4,[[1,12]]),beat(8,[[1,15]]),beat(8,[[2,13]]),beat(2,[[2,12]]),
   ]]);
-  const score=mkScore({title:"Demo Riff",artist:"GuitarProReader",
+  const score=mkScore({title:"Demo Riff",artist:"InstPro",
     tempo:112,sourceFormat:"内置示例"});
   score.tracks=[
     mkTrack("Rhythm Guitar",{midiProgram:29,measures:riff}),
@@ -2445,9 +3036,19 @@ function gpifXml(score){
         '<DestinationOffset>100</DestinationOffset>'+
         '<DestinationValue>'+v+'</DestinationValue></Bend>';
     }
-    if(note.tech.includes("vibrato")) el+='<Vibrato/>';
+    if(note.tech.includes("vibrato"))
+      el+='<Vibrato>'+(note.wideVibrato?'Wide':'Slight')+'</Vibrato>';
     if(note.tech.includes("palmMute")) el+='<PalmMuted/>';
     if(note.tech.includes("letRing")) el+='<LetRing/>';
+    const accentBits=(note.tech.includes("staccato")?1:0)+
+      (note.tech.includes("heavyAccent")?4:0)+
+      (note.tech.includes("accent")?8:0);
+    if(accentBits) el+='<Accent>'+accentBits+'</Accent>';
+    if(note.tech.includes("trill")&&Number.isFinite(note.trillPitch))
+      el+='<Trill>'+note.trillPitch+'</Trill>';
+    if(note.tech.includes("tap")) el+='<Tapped/>';
+    if(note.tech.includes("slap")) el+='<Slapped/>';
+    if(note.tech.includes("pop")) el+='<Popped/>';
     return el+'</Note>';
   };
   score.tracks.forEach((track,trackIndex)=>{
@@ -2463,6 +3064,13 @@ function gpifXml(score){
           }
           const beatId=beatXml.length; beatIds.push(beatId);
           let el='<Beat id="'+beatId+'"><Rhythm ref="'+rhythmId(beat)+'"/>';
+          if(beat.dynamic) el+='<Dynamic>'+beat.dynamic.toUpperCase()+'</Dynamic>';
+          if(beat.hairpin) el+='<Hairpin>'+
+            (beat.hairpin==="crescendo"?"Crescendo":"Decrescendo")+'</Hairpin>';
+          if(beat.ottava) el+='<Ottavia>'+escapeXml(beat.ottava)+'</Ottavia>';
+          if(beat.grace) el+='<GraceNotes>OnBeat</GraceNotes>';
+          if(beat.notes.some(n=>n.tech.includes("tremoloPicking")))
+            el+='<Tremolo>1/4</Tremolo>';
           if(noteIds.length) el+='<Notes>'+noteIds.join(" ")+'</Notes>';
           if(beat.text) el+='<Text>'+escapeXml(beat.text)+'</Text>';
           beatXml.push(el+'</Beat>');
@@ -2732,7 +3340,8 @@ const state={
   selection:{measure:0,beat:0,string:1},
   zoom:1,wrap:true,speed:1,loop:false,metronome:false,follow:true,
   layout:null,undoStack:[],redoStack:[],pausedQuarter:0,lastPlayStartQuarter:0,
-  showChords:true,chordTimeline:[],
+  showChords:true,chordTimeline:[],masterVol:1,masterMuted:false,
+  isDirty:false, // 未保存修改（与原生版 isDirty 同语义，关闭/刷新前提示）
 };
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const NOTE_NAMES=["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"];
@@ -2836,7 +3445,9 @@ function loadScore(score,fileName){
   state.selection={measure:0,beat:0,
     string:firstBeat&&firstBeat.notes.length?firstBeat.notes[0].string:1};
   state.undoStack=[]; state.redoStack=[]; state.pausedQuarter=0;
+  state.isDirty=false;
   state.lastPlayStartQuarter=0; state._rangeAnchor=null;
+  if(typeof editMulti!=="undefined") editMulti.clear();
   const measures=GPCore.scoreStats(score).measures;
   els.loopStart.value=1;
   els.loopEnd.value=Math.max(1,Math.min(4,measures));
@@ -2845,7 +3456,7 @@ function loadScore(score,fileName){
     els.banner.textContent="部分解析：这是 Guitar Pro 1 老格式（.gtp），已读取标题、音轨与调弦，音符编码无公开规格、未解码，谱面为空。";
     els.banner.style.display="block";
   }else els.banner.style.display="none";
-  document.title=(score.title||"GuitarProReader")+" — GuitarProReader";
+  document.title=(score.title||"InstPro")+" — InstPro";
   refreshAll();
   els.scroll.scrollTo(0,0);
   state.scoreVersion=(state.scoreVersion||0)+1;
@@ -2880,7 +3491,7 @@ function computeLayout(){
   const track=currentTrack();
   const zoom=clamp(state.zoom,0.5,2.5);
   const stringSpacing=15*clamp(zoom,0.6,2);
-  const staffTopPadding=(state.showChords?54:30)+(window.pro&&pro.showStaff?58:0), systemBottomPadding=36, leftMargin=48;
+  const staffTopPadding=(state.showChords?84:56)+(window.pro&&pro.showStaff?58:0), systemBottomPadding=48, leftMargin=48;
   const stringCount=track?track.tuning.length:6;
   const systemHeight=staffTopPadding+Math.max(1,stringCount-1)*stringSpacing
     +systemBottomPadding;
@@ -2911,12 +3522,14 @@ function computeLayout(){
     return {beats,notes};
   });
   const perSystemFor=measure=>{
+    if(state.barsPerRow>0) return state.barsPerRow; // 设置里固定每行小节数
     const q=Math.max(1,(measure.numerator||4)*4/(measure.denominator||4));
     let n=q>=6?2:q>=4.5?3:4;
     if(state.wrap&&innerWidth<560) n=Math.min(n,2);
     return n;
   };
-  const targetPerSystem=state.wrap?4:(measuresIn.length||1);
+  const targetPerSystem=state.wrap?(state.barsPerRow>0?state.barsPerRow:4)
+    :(measuresIn.length||1);
   const minMeasureW=120*zoom;
   // 分行：小节不跨行；段落/反复起点优先换行（当前行已有>=2小节或已过半）；
   // 反复终点后优先换行；密度高的小节挤不下时提前换行
@@ -3148,13 +3761,14 @@ function draw(){
   canvas.style.top=scroll.scrollTop+"px";
   const ctx=canvas.getContext("2d");
   ctx.setTransform(dpr,0,0,dpr,-scroll.scrollLeft*dpr,-scroll.scrollTop*dpr);
-  ctx.fillStyle="#2a2a2a";
+  ctx.fillStyle=state._scoreBg||"#2a2a2a";
   ctx.fillRect(scroll.scrollLeft,scroll.scrollTop,viewW,viewH);
   const track=currentTrack();
   const {stringSpacing,staffTopPadding,leftMargin,stringCount}=layout;
   const stringY=(system,string)=>system.y+staffTopPadding+(string-1)*stringSpacing;
   const staffBottom=system=>stringY(system,stringCount);
-  const fontSize=clamp(12*state.zoom,11,17);
+  const fontSize=clamp(12*state.zoom*(state.fontScale||1),10,19);
+  let techLabelRight=-1e9,techLabelRight2=-1e9,dynLabelRight=-1e9;
   const loopStartM=parseInt(els.loopStart.value,10)-1;
   const loopEndM=parseInt(els.loopEnd.value,10)-1;
 
@@ -3269,7 +3883,7 @@ function draw(){
         const isCur=cur&&cur.quarter===c.quarter;
         ctx.font=(isCur?"700 15px":"600 13px")+" -apple-system,sans-serif";
         ctx.fillStyle=isCur?"#4a9eff":"#c4c4c4";
-        ctx.fillText(c.label,c.cx,system.y+36-c.level*15);
+        ctx.fillText(c.label,c.cx,system.y+34-c.level*14);
       }
     }
     if(window.pro&&pro.showStaff&&window.proDrawStaff) proDrawStaff(ctx,system,layout,track);
@@ -3283,7 +3897,8 @@ function draw(){
         selBeatPos.width-2,(stringCount-1)*stringSpacing+18,6);
       ctx.stroke();
     }
-    // 拍与音符
+    // 拍与音符（技法标签游标按行重置，做碰撞避让）
+    techLabelRight=-1e9; techLabelRight2=-1e9; dynLabelRight=-1e9;
     for(const pos of layout.beatsBySystem[system.index]){
       if(pos.x+pos.width<scroll.scrollLeft||pos.x>scroll.scrollLeft+viewW) continue;
       const measure=track.measures[pos.measureIndex];
@@ -3323,7 +3938,7 @@ function draw(){
       const label=fitText(ctx,beat.text,maxW);
       const half=ctx.measureText(label).width/2;
       const tx=clamp(cx,leftMargin+half+2,system.endX-half-2);
-      ctx.fillStyle="#2a2a2a";
+      ctx.fillStyle=state._scoreBg||"#2a2a2a";
       ctx.fillRect(tx-half-2,system.y+4,half*2+4,14);
       ctx.fillStyle="#a8a8a8";
       ctx.fillText(label,tx,system.y+11);
@@ -3332,30 +3947,138 @@ function draw(){
       drawRest(ctx,beat,cx,(stringY(system,1)+bottom)/2);
       return;
     }
-    if(beat.notes.some(n=>n.tech.includes("palmMute"))){
-      // 连续 P.M. 只标第一个，避免连排与和弦名相撞
-      const prevPos=findPrevBeatPos(pos);
-      const prevBeat=prevPos?track.measures[prevPos.measureIndex]
-        .voices[prevPos.voiceIndex][prevPos.beatIndex]:null;
-      const prevPM=prevBeat&&prevBeat.notes.some(
-        n=>n.tech.includes("palmMute"));
-      if(!prevPM){
-        ctx.fillStyle="#a8a8a8"; ctx.font="11px -apple-system,sans-serif";
-        ctx.textAlign="center";
-        ctx.fillText("P.M.",cx,stringY(system,1)-14);
+    // ---- 技法标记（分区避让）：谱表上方一行放 P.M./let ring/tap/重音等，
+    // 标签按行游标横移防重叠；跨度技法画括号线；hairpin/力度在谱表下方。
+    const techDisplay=state.techDisplay||"full";
+    const beatOf=p=>p?track.measures[p.measureIndex]
+      .voices[p.voiceIndex][p.beatIndex]:null;
+    const hasTech=(b,t)=>!!b&&b.notes.some(n=>n.tech.includes(t));
+    const techRowY=stringY(system,1)-16;
+    const drawTechLabel=(text,color,italic)=>{
+      ctx.font=(italic?"italic ":"600 ")+"11px -apple-system,sans-serif";
+      const w=ctx.measureText(text).width;
+      let x=Math.max(cx,techLabelRight+w/2+6),y=techRowY;
+      if(x>cx+44){ // 本行挤不下：上移一层
+        y=techRowY-14;
+        x=Math.max(cx,techLabelRight2+w/2+6);
+        techLabelRight2=x+w/2;
+      }else techLabelRight=x+w/2;
+      x=Math.min(x,system.endX-w/2-2);
+      ctx.fillStyle=state._scoreBg||"#2a2a2a"; ctx.fillRect(x-w/2-2,y-7,w+4,14);
+      ctx.fillStyle=color||"#a8a8a8"; ctx.textAlign="center"; ctx.textBaseline="middle";
+      ctx.fillText(text,x,y);
+      return x;
+    };
+    const spanBracket=(matchFn,color)=>{
+      // 从当前拍向后找同系统内连续匹配的末拍，画括号线
+      let endCx=cx,p=pos;
+      while(true){
+        const nx=findNextBeatPos(p);
+        if(!nx||nx.systemIndex!==system.index||!matchFn(beatOf(nx))) break;
+        endCx=nx.x+nx.width/2; p=nx;
       }
+      const cont=(()=>{ const nx=findNextBeatPos(p);
+        return nx&&nx.systemIndex!==system.index&&matchFn(beatOf(nx)); })();
+      const x2=cont?system.endX-4:endCx;
+      if(x2>cx+14){
+        ctx.strokeStyle=color||"#8c8c8c"; ctx.lineWidth=1;
+        ctx.beginPath();
+        ctx.moveTo(cx-4,techRowY+9); ctx.lineTo(x2+4,techRowY+9);
+        ctx.lineTo(x2+4,techRowY+13); ctx.stroke();
+      }
+    };
+    const runStart=(matchFn)=>{
+      const prevPos=findPrevBeatPos(pos);
+      return !matchFn(beatOf(prevPos))||
+        (prevPos&&prevPos.systemIndex!==system.index);
+    };
+    if(techDisplay!=="off"){
+      const fx=beat.effects||[];
+      if(hasTech(beat,"palmMute")&&runStart(b=>hasTech(b,"palmMute"))){
+        drawTechLabel("P.M."); spanBracket(b=>hasTech(b,"palmMute"));
+      }
+      if(techDisplay==="full"&&hasTech(beat,"letRing")&&
+         runStart(b=>hasTech(b,"letRing"))){
+        drawTechLabel("let ring","#9fc3e8",true);
+        spanBracket(b=>hasTech(b,"letRing"),"#5b7d9e");
+      }
+      if(beat.ottava&&runStart(b=>!!b&&b.ottava===beat.ottava)){
+        drawTechLabel(beat.ottava,"#c9b458",true);
+        spanBracket(b=>!!b&&b.ottava===beat.ottava,"#8a7a3a");
+      }
+      if(fx.includes("tap")||hasTech(beat,"tap")) drawTechLabel("T","#e8c87a");
+      if(fx.includes("slap")||hasTech(beat,"slap")) drawTechLabel("S","#e8c87a");
+      if(fx.includes("pop")||hasTech(beat,"pop")) drawTechLabel("P","#e8c87a");
+      if(techDisplay==="full"&&fx.includes("fadeIn")) drawTechLabel("fade in","#a8a8a8",true);
+      if(techDisplay==="full"&&fx.includes("rasgueado")) drawTechLabel("rasg.","#a8a8a8",true);
+      if(techDisplay==="full"&&fx.includes("tremoloBar"))
+        drawTechLabel("trem. bar","#7ab8e8",true);
+      if(techDisplay==="full"&&fx.includes("stroke"))
+        drawTechLabel(beat.stroke==="up"?"arp. ↑":"arp. ↓");
+      if(fx.includes("pickStroke"))
+        drawTechLabel(beat.pickStroke==="up"?"V":"⊓","#d8d8d8");
+      if(hasTech(beat,"trill")) drawTechLabel("tr","#d8d8d8",true);
+      // 重音/跳音：整拍只标一次，落在技法行
+      if(hasTech(beat,"heavyAccent")) drawTechLabel("^","#f0f0f0");
+      else if(hasTech(beat,"accent")) drawTechLabel(">","#e8e8e8");
+      if(hasTech(beat,"staccato")) drawTechLabel("•","#e8e8e8");
+      // 颤音拨弦：符干斜杠
+      if(hasTech(beat,"tremoloPicking")){
+        ctx.strokeStyle="#d8d8d8"; ctx.lineWidth=1.6;
+        ctx.beginPath();
+        for(let i=0;i<3;i++){
+          const sy=bottom+18-i*5;
+          ctx.moveTo(cx-6,sy); ctx.lineTo(cx+6,sy-4);
+        }
+        ctx.stroke();
+      }
+    }
+    // 力度标记 + 渐强/渐弱 hairpin（谱表下方，游标避让）
+    if(techDisplay==="full"&&beat.dynamic){
+      ctx.font="italic 700 12px Georgia,serif";
+      const w=ctx.measureText(beat.dynamic).width;
+      const x=Math.max(cx-w/2,dynLabelRight+6);
+      dynLabelRight=x+w;
+      ctx.fillStyle="#c9b458"; ctx.textAlign="left"; ctx.textBaseline="middle";
+      ctx.fillText(beat.dynamic,x,bottom+38);
+    }
+    if(techDisplay==="full"&&beat.hairpin&&
+       runStart(b=>!!b&&b.hairpin===beat.hairpin)){
+      let endCx=cx,p=pos;
+      while(true){
+        const nx=findNextBeatPos(p);
+        if(!nx||nx.systemIndex!==system.index||
+           !beatOf(nx)||beatOf(nx).hairpin!==beat.hairpin) break;
+        endCx=nx.x+nx.width/2; p=nx;
+      }
+      const cont=(()=>{ const nx=findNextBeatPos(p);
+        return nx&&nx.systemIndex!==system.index&&beatOf(nx)&&
+          beatOf(nx).hairpin===beat.hairpin; })();
+      const x1=cx-6,x2=Math.max(cx+26,cont?system.endX-6:endCx+6);
+      const yMid=bottom+38,half=5;
+      ctx.strokeStyle="#c9b458"; ctx.lineWidth=1.1;
+      ctx.beginPath();
+      if(beat.hairpin==="crescendo"){
+        ctx.moveTo(x1,yMid); ctx.lineTo(x2,yMid-half);
+        ctx.moveTo(x1,yMid); ctx.lineTo(x2,yMid+half);
+      }else{
+        ctx.moveTo(x1,yMid-half); ctx.lineTo(x2,yMid);
+        ctx.moveTo(x1,yMid+half); ctx.lineTo(x2,yMid);
+      }
+      ctx.stroke();
     }
     for(const note of beat.notes){
       const y=stringY(system,clamp(note.string,1,stringCount));
       let label;
-      if(note.tech.includes("dead")) label="×";
-      else{
-        label=track.isPercussion
-          ?drumLabel(GPCore.notePitch(track,note))
-          :String(note.fret);
-        if(note.tech.includes("ghost")) label="("+label+")";
-        if(note.tech.includes("harmonic")) label="<"+label+">";
-      }
+      if(note.tech.includes("dead")) label="x"; // 死音/制音统一显示 x
+      else if(track.isPercussion) label=drumLabel(GPCore.notePitch(track,note));
+      else if(!Number.isFinite(note.fret)||note.fret<0){
+        const p=GPCore.notePitch(track,note);
+        label=p===null?"x":pitchName(p); // 非吉他轨/占位品位不显示 -1 或 ?
+      }else label=String(note.fret);
+      if(note.tech.includes("ghost")) label="("+label+")";
+      if(note.tech.includes("harmonic")&&!note.tech.includes("dead"))
+        label="<"+label+">";
       const slotFont=pos.width<20?Math.max(9,fontSize-3)
         :pos.width<26?Math.max(10,fontSize-1.5):fontSize;
       ctx.font="600 "+slotFont+"px ui-monospace,Menlo,monospace";
@@ -3374,9 +4097,35 @@ function draw(){
         ctx.beginPath();
         ctx.arc(cx,y,Math.max(10,w/2+4),0,Math.PI*2); ctx.stroke();
       }
+      if(note.tech.includes("grace")&&Number.isFinite(note.graceFret)){
+        // 装饰音小品位画在主音左侧并带斜杠
+        ctx.fillStyle="#b8b8b8"; ctx.font="600 9px ui-monospace,monospace";
+        ctx.textAlign="center"; ctx.textBaseline="middle";
+        ctx.fillText(String(note.graceFret),cx-14,y+0.5);
+        ctx.strokeStyle="#b8b8b8"; ctx.lineWidth=1;
+        ctx.beginPath(); ctx.moveTo(cx-18,y+5); ctx.lineTo(cx-10,y-5); ctx.stroke();
+      }
+      if(note.tech.includes("harmonic")&&note.harmonicType&&
+         note.harmonicType!=="natural"&&(state.techDisplay||"full")==="full"){
+        const tag={artificial:"A.H.",pinch:"P.H.",tapped:"T.H.",semi:"S.H."}
+          [note.harmonicType];
+        if(tag){
+          ctx.fillStyle="#9fc3e8"; ctx.font="italic 9px -apple-system,sans-serif";
+          ctx.textAlign="left"; ctx.textBaseline="middle";
+          ctx.fillText(tag,cx+9,y-stringSpacing*0.55);
+        }
+      }
       if(note.tech.includes("vibrato")){
-        ctx.fillStyle="#a8a8a8"; ctx.font="12px sans-serif";
-        ctx.fillText("〜",cx,y-stringSpacing*0.85);
+        // 颤音波浪线（宽颤音更长更粗），画在音符上方避开品位数字
+        const wide=note.wideVibrato;
+        const wHalf=wide?13:9,wy=y-stringSpacing*0.72;
+        ctx.strokeStyle="#c8c8c8"; ctx.lineWidth=wide?1.8:1.3;
+        ctx.beginPath();
+        for(let dx=-wHalf;dx<=wHalf;dx+=2){
+          const yy=wy+Math.sin(dx/3.2)*2.2;
+          if(dx===-wHalf) ctx.moveTo(cx+dx,yy); else ctx.lineTo(cx+dx,yy);
+        }
+        ctx.stroke();
       }
       if(note.tech.includes("bend")){
         const amount=note.bend||1;
@@ -3391,18 +4140,39 @@ function draw(){
         ctx.fillStyle="#4a9eff"; ctx.font="10px ui-monospace,monospace";
         ctx.textAlign="left";
         const bw=ctx.measureText(text).width;
-        ctx.fillStyle="#2a2a2a";
+        ctx.fillStyle=state._scoreBg||"#2a2a2a";
         ctx.fillRect(cx+13,y-stringSpacing*0.7-6,bw+4,12);
         ctx.fillStyle="#4a9eff";
         ctx.fillText(text,cx+15,y-stringSpacing*0.7);
       }
       // 与下一拍同弦音的连线（滑音/击勾/延音线）
-      const needsArc=note.tech.includes("slide")||note.tech.includes("hammerOn")||
+      const slideType=note.slideType||0;
+      if(note.tech.includes("slide")&&slideType<0){
+        // 滑入：从下方/上方斜线滑入本音
+        ctx.strokeStyle="#a8a8a8"; ctx.lineWidth=1.2;
+        ctx.beginPath();
+        ctx.moveTo(cx-16,y+(slideType===-1?7:-7));
+        ctx.lineTo(cx-7,y);
+        ctx.stroke();
+      }
+      if(note.tech.includes("slide")&&slideType>=3){
+        // 滑出：向下方/上方滑出
+        ctx.strokeStyle="#a8a8a8"; ctx.lineWidth=1.2;
+        ctx.beginPath();
+        ctx.moveTo(cx+7,y);
+        ctx.lineTo(cx+16,y+(slideType===3?7:-7));
+        ctx.stroke();
+      }
+      const needsArc=(note.tech.includes("slide")&&slideType>=0&&slideType<=2)||
+        note.tech.includes("hammerOn")||
         note.tech.includes("pullOff")||note.tech.includes("tie");
       if(needsArc){
         const next=findNextBeatPos(pos);
         if(next&&next.systemIndex===system.index){
           const nx=next.x+next.width/2;
+          const nextBeat=beatOf(next);
+          const nextNote=nextBeat?nextBeat.notes.find(
+            n=>n.string===note.string):null;
           ctx.strokeStyle="#a8a8a8"; ctx.lineWidth=1.2;
           ctx.beginPath();
           if(note.tech.includes("slide")){
@@ -3414,13 +4184,19 @@ function draw(){
             ctx.ellipse((cx+nx)/2,y,rx,ry,0,Math.PI*1.04,Math.PI*1.96);
           }
           ctx.stroke();
-          const mark=note.tech.includes("hammerOn")?"h":
-            note.tech.includes("pullOff")?"p":"";
+          // 击弦/勾弦按下一同弦音品位高低判定（GP 二进制只给一个标志）
+          let mark="";
+          if(note.tech.includes("pullOff")) mark="p";
+          else if(note.tech.includes("hammerOn"))
+            mark=nextNote&&nextNote.fret<note.fret?"p":"h";
           if(mark){
             ctx.fillStyle="#a8a8a8"; ctx.font="italic 11px Georgia,serif";
             ctx.textAlign="center";
-            ctx.fillText(mark,(cx+nx)/2,
-              y-Math.min(24,Math.max(7,(nx-cx)/2*0.42))-4);
+            const mx=(cx+nx)/2;
+            const my=y-Math.min(24,Math.max(7,(nx-cx)/2*0.42))-4;
+            ctx.fillStyle=state._scoreBg||"#2a2a2a"; ctx.fillRect(mx-5,my-6,10,12);
+            ctx.fillStyle="#a8a8a8";
+            ctx.fillText(mark,mx,my);
           }
         }
       }
@@ -4358,10 +5134,57 @@ function makeImpulse(ctx,seconds,decay,brightness){
   }
   return buffer;
 }
+/* 声卡设置：默认平衡档（256/balanced/跟随设备采样率）；偏好存 localStorage，
+   已保存的偏好不被默认值覆盖。latencyHint 映射见乐器页签悬停说明。 */
+const AUDIO_DEFAULTS={buffer:256,lowLatency:false,sampleRate:"device",cpuProtect:true};
+function audioSettings(){
+  let saved={};
+  try{ saved=JSON.parse(localStorage.getItem("gpr.audioSettings")||"{}"); }catch(e){}
+  const bufEl=document.getElementById("bufferSizeSelect");
+  const srEl=document.getElementById("sampleRateSelect");
+  const llEl=document.getElementById("lowLatencyToggle");
+  const cpEl=document.getElementById("cpuProtectToggle");
+  return {
+    buffer:parseInt(bufEl?bufEl.value:saved.buffer,10)||AUDIO_DEFAULTS.buffer,
+    sampleRate:srEl?srEl.value:(saved.sampleRate||AUDIO_DEFAULTS.sampleRate),
+    lowLatency:llEl?llEl.checked:!!saved.lowLatency,
+    cpuProtect:cpEl?cpEl.checked:saved.cpuProtect!==false,
+  };
+}
+function saveAudioSettings(){
+  try{ localStorage.setItem("gpr.audioSettings",JSON.stringify(audioSettings())); }catch(e){}
+}
+function latencyHintFor(set){
+  if(set.lowLatency||set.buffer<=128) return "interactive";
+  if(set.buffer>=512) return "playback";
+  return "balanced";
+}
+let audioSettingsPending=false;
+function applyAudioSettingsIfIdle(){
+  // 缓冲/采样率只能在建 AudioContext 时定；空闲时重建引擎应用，
+  // 播放/监听中只挂起，停止后由 ensureAudio 前的检查自动应用。
+  if(!audioSettingsPending||!playback.ctx) return;
+  if(playback.playing||(typeof live!=="undefined"&&live.monitoring)) return;
+  audioSettingsPending=false;
+  const old=playback.ctx;
+  stopSources();
+  playback.ctx=null; playback.master=null; playback.busOut=null;
+  playback.chains=[]; playback.chainKinds=null;
+  playback.roomBus=null; playback.bodyBus=null;
+  if(old&&old.close) old.close().catch(()=>{});
+  ensureAudio();
+  if(window.updateLatencyInfo) updateLatencyInfo();
+}
 function ensureAudio(){
-  if(playback.ctx) return playback.ctx;
+  if(playback.ctx){ applyAudioSettingsIfIdle(); if(playback.ctx) return playback.ctx; }
   const AC=window.AudioContext||window.webkitAudioContext;
-  const ctx=new AC({latencyHint:'interactive'}); // 低延迟模式：外接乐器监听优先
+  const set=audioSettings();
+  const opts={latencyHint:latencyHintFor(set)};
+  const sr=parseInt(set.sampleRate,10);
+  if(Number.isFinite(sr)&&sr>0) opts.sampleRate=sr;
+  let ctx;
+  try{ ctx=new AC(opts); }
+  catch(e){ ctx=new AC({latencyHint:opts.latencyHint}); }
   playback.ctx=ctx;
   // 母线：胶水压缩 → 限幅 → 软削波保险，防和弦爆音
   const limiter=ctx.createDynamicsCompressor();
@@ -4640,7 +5463,7 @@ function masterGainValue(){
   const accomp=(state.accompVol===undefined?0.85:state.accompVol)/0.85;
   const synthMute=(window.top5&&top5.muteSynth)?0:1;
   return GPCore.loudnessGainForScore(state.score,audibleTracks(),
-    state.tones)*accomp*synthMute;
+    state.tones)*accomp*synthMute*(state.masterVol??1)*(state.masterMuted?0:1);
 }
 function startPlayback(fromQuarter,opts){
   if(!GPCore.scoreStats(state.score).notes){ toast("空谱：没有音符可播放"); return; }
@@ -5275,9 +6098,14 @@ async function listDevices(){
 function updateLatencyInfo(){
   const ctx=playback.ctx; if(!ctx) return;
   const out=ctx.outputLatency||0, base=ctx.baseLatency||0;
+  const set=audioSettings();
+  const bufMs=ctx.sampleRate?Math.round(set.buffer/ctx.sampleRate*1000*10)/10:0;
   $id("latencyInfo").textContent=
-    "采样率 "+ctx.sampleRate+" Hz，输出延迟估计 "+
-    Math.round((out+base)*1000)+" ms（不含声卡输入延迟）。";
+    "实际采样率 "+ctx.sampleRate+" Hz（"+(set.sampleRate==="device"?"跟随设备":"请求 "+set.sampleRate+" Hz")+
+    "），缓冲区档位 "+set.buffer+" 采样 ≈ "+bufMs+" ms（latencyHint="+
+    latencyHintFor(set)+(set.lowLatency?"，低延迟模式":"")+
+    "），输出延迟估计 "+Math.round((out+base)*1000)+
+    " ms（不含声卡输入延迟，实际 buffer 由浏览器/驱动决定）。";
 }
 async function authorizeDevices(){
   if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){
@@ -5308,6 +6136,7 @@ function liveDriveCurve(drive){
 function buildLiveChain(){
   const ctx=ensureAudio();
   const preset=$id("livePresetSelect").value;
+  const flat=preset==="flat"; // Flat 直通：无 EQ/削波/箱体模拟，效果默认关
   const drive=preset==="lead"?0.8:preset==="crunch"?0.45:0;
   const src=ctx.createMediaStreamSource(live.stream);
   const splitter=ctx.createChannelSplitter(2);
@@ -5343,19 +6172,22 @@ function buildLiveChain(){
   cabMid.connect(cabLP);
   const guitarGain=ctx.createGain();
   guitarGain.gain.value=parseFloat($id("guitarVol").value);
-  cabLP.connect(guitarGain); guitarGain.connect(playback.busOut);
+  // Flat：干声直通 guitarGain，完全绕过前置 EQ/软削波/箱体 EQ；
+  // 混响/延迟发送仍接在干声上，但滑杆默认 0，手动拉起才生效。
+  const dryTap=flat?gate:cabLP;
+  dryTap.connect(guitarGain); guitarGain.connect(playback.busOut);
   const convolver=ctx.createConvolver();
   convolver.buffer=preset==="acoustic"?playback.bodyImpulse:playback.roomImpulse;
   const reverbGain=ctx.createGain();
   reverbGain.gain.value=parseFloat($id("liveReverb").value)*0.45;
-  cabLP.connect(convolver); convolver.connect(reverbGain);
+  dryTap.connect(convolver); convolver.connect(reverbGain);
   reverbGain.connect(guitarGain);
   const delay=ctx.createDelay(1); delay.delayTime.value=0.32;
   const fb=ctx.createGain(); fb.gain.value=0.32;
   const fbLP=ctx.createBiquadFilter(); fbLP.type="lowpass"; fbLP.frequency.value=2800;
   const delayGain=ctx.createGain();
   delayGain.gain.value=parseFloat($id("liveDelay").value)*0.8;
-  cabLP.connect(delay); delay.connect(fbLP); fbLP.connect(fb); fb.connect(delay);
+  dryTap.connect(delay); delay.connect(fbLP); fbLP.connect(fb); fb.connect(delay);
   delay.connect(delayGain); delayGain.connect(guitarGain);
   live.source=src;
   live.nodes={inputGain,analyser,gate,shaper,hp,cabLP,cabMid,
@@ -5420,7 +6252,8 @@ function liveFrame(){
   }
   // 降噪门：电平高于阈值打开，平滑开关防咔哒
   const threshold=parseFloat($id("liveGate").value);
-  const target=rms>threshold?1:0;
+  // Flat 直通不做降噪门染色；选其他音色时门才按阈值工作
+  const target=$id("livePresetSelect").value==="flat"?1:(rms>threshold?1:0);
   live.gateOpen+=(target-live.gateOpen)*(target?0.5:0.08);
   live.nodes.gate.gain.setTargetAtTime(live.gateOpen,
     playback.ctx.currentTime,0.01);
@@ -5452,6 +6285,82 @@ function liveFrame(){
   live.raf=requestAnimationFrame(liveFrame);
 }
 function bindLivePanel(){
+  // 恢复已保存偏好（监听音色/声卡设置）；无保存时用默认 Flat + 平衡档，
+  // 恢复动作本身不写回，避免默认值覆盖用户已保存的选择。
+  try{
+    const savedPreset=localStorage.getItem("gpr.livePreset");
+    const presetEl=$id("livePresetSelect");
+    if(savedPreset&&[...presetEl.options].some(o=>o.value===savedPreset))
+      presetEl.value=savedPreset;
+    const saved=JSON.parse(localStorage.getItem("gpr.audioSettings")||"{}");
+    if(saved.buffer) $id("bufferSizeSelect").value=String(saved.buffer);
+    if(saved.sampleRate) $id("sampleRateSelect").value=String(saved.sampleRate);
+    if(typeof saved.lowLatency==="boolean") $id("lowLatencyToggle").checked=saved.lowLatency;
+    if(typeof saved.cpuProtect==="boolean") $id("cpuProtectToggle").checked=saved.cpuProtect;
+  }catch(e){}
+  const audioStatus=msg=>{ const el=$id("audioSettingsStatus"); if(el) el.textContent=msg; };
+  const onAudioSettingChange=()=>{
+    // 低延迟模式把缓冲区压到 ≤128，与 latencyHint=interactive 一致
+    if($id("lowLatencyToggle").checked&&
+       parseInt($id("bufferSizeSelect").value,10)>128)
+      $id("bufferSizeSelect").value="128";
+    saveAudioSettings();
+    audioSettingsPending=true;
+    const busy=playback.playing||live.monitoring;
+    audioStatus(busy
+      ?"设置已保存，将在停止播放/监听后自动应用（重建音频引擎）。"
+      :"设置已保存并应用（音频引擎已按新缓冲/采样率重建）。");
+    if(!busy) applyAudioSettingsIfIdle();
+    updateLatencyInfo();
+    if(window.proBuildMixer) proBuildMixer(); // 通道条延迟显示随缓冲/采样率更新
+  };
+  ["bufferSizeSelect","sampleRateSelect","lowLatencyToggle","cpuProtectToggle"]
+    .forEach(id=>$id(id).addEventListener("change",onAudioSettingChange));
+  // CPU 过载保护：播放/监听中监测 rAF 掉帧与长任务，持续过载自动升一档缓冲
+  const cpuGuard={last:0,slowFrames:0,longTasks:0,windowStart:0,coolUntil:0};
+  const cpuOverload=reason=>{
+    const now=performance.now();
+    if(now<cpuGuard.coolUntil) return;
+    cpuGuard.coolUntil=now+15000;
+    cpuGuard.slowFrames=0; cpuGuard.longTasks=0;
+    const steps=[64,128,256,512,1024];
+    const cur=parseInt($id("bufferSizeSelect").value,10)||256;
+    const next=steps.find(v=>v>cur);
+    if($id("lowLatencyToggle").checked) $id("lowLatencyToggle").checked=false;
+    if(next) $id("bufferSizeSelect").value=String(next);
+    saveAudioSettings();
+    audioSettingsPending=true;
+    const msg="CPU 过载保护：检测到"+reason+"，缓冲区已自动升至 "+
+      $id("bufferSizeSelect").value+" 采样并关闭低延迟模式，停止播放/监听后生效。";
+    audioStatus(msg); liveStatus(msg);
+    if(typeof toast==="function") toast(msg,6000);
+  };
+  const cpuFrame=ts=>{
+    requestAnimationFrame(cpuFrame);
+    if(!$id("cpuProtectToggle").checked) { cpuGuard.last=ts; return; }
+    if(!playback.playing&&!live.monitoring){ cpuGuard.last=ts; return; }
+    if(cpuGuard.last){
+      const gap=ts-cpuGuard.last;
+      if(!cpuGuard.windowStart||ts-cpuGuard.windowStart>3000){
+        cpuGuard.windowStart=ts; cpuGuard.slowFrames=0;
+      }
+      if(gap>50) cpuGuard.slowFrames++;
+      if(cpuGuard.slowFrames>=5) cpuOverload("持续掉帧");
+    }
+    cpuGuard.last=ts;
+  };
+  requestAnimationFrame(cpuFrame);
+  if(window.PerformanceObserver){
+    try{
+      new PerformanceObserver(list=>{
+        if(!$id("cpuProtectToggle").checked) return;
+        if(!playback.playing&&!live.monitoring) return;
+        for(const e of list.getEntries())
+          if(e.duration>120&&++cpuGuard.longTasks>=3)
+            cpuOverload("主线程长任务");
+      }).observe({entryTypes:["longtask"]});
+    }catch(e){}
+  }
   const out=(inputId,outId,fmt)=>{
     const el=$id(inputId),o=$id(outId);
     const show=()=>{ o.textContent=fmt(parseFloat(el.value)); };
@@ -5468,6 +6377,7 @@ function bindLivePanel(){
     if(live.monitoring) stopMonitor(); else startMonitor();
   });
   $id("livePresetSelect").addEventListener("change",()=>{
+    try{ localStorage.setItem("gpr.livePreset",$id("livePresetSelect").value); }catch(e){}
     if(live.monitoring){ // 重建效果链保留输入流
       if(live.source) try{ live.source.disconnect(); }catch(e){}
       buildLiveChain();
@@ -5564,6 +6474,7 @@ function renderTrackList(){
     miniVol.addEventListener("click",e=>e.stopPropagation());
     miniVol.addEventListener("input",e=>{
       e.stopPropagation();
+      state.isDirty=true;
       track.volume=parseFloat(miniVol.value);
       updateChain(index);
       const fader=document.querySelector('[data-mix-vol="'+index+'"]');
@@ -5622,6 +6533,7 @@ function initTonePanel(){
     state.toneOverridden.add(state.currentTrack);
     state.toneVersion++; playback.eventsCache=null;
     syncTonePanel(); updateChain(state.currentTrack);
+    if(window.proBuildMixer) proBuildMixer();
     if(window.queueNeededSamples) queueNeededSamples();
     fbState.lastSig=""; fbRender(true);
     const note=selectedNote();
@@ -5650,6 +6562,7 @@ function initTonePanel(){
     });
   }
   $("t-volume").addEventListener("input",e=>{
+    state.isDirty=true;
     currentTrack().volume=parseFloat(e.target.value);
     $("o-volume").textContent=currentTrack().volume.toFixed(2);
     updateChain(state.currentTrack);
@@ -5669,6 +6582,7 @@ function syncTonePanel(){
 
 /* ---------- 编辑 / 撤销重做 ---------- */
 function pushUndo(){
+  state.isDirty=true;
   state.scoreVersion=(state.scoreVersion||0)+1;
   if(window.__top5SkipUndo){ window.__top5SkipUndo=false;
     playback.eventsCache=null; return; }
@@ -5681,6 +6595,19 @@ function pushUndo(){
 function syncUndoButtons(){
   $("undoBtn").disabled=!state.undoStack.length;
   $("redoBtn").disabled=!state.redoStack.length;
+  const eu=$("editUndoBtn"),er=$("editRedoBtn"),st=$("undoState"),dot=$("dirtyDot");
+  if(eu) eu.disabled=!state.undoStack.length;
+  if(er) er.disabled=!state.redoStack.length;
+  if(st){const en=uiLang==="en";
+    st.textContent=(state.undoStack.length?
+      (en?"Undo ×":"可撤销 ")+state.undoStack.length+(en?"":" 步"):
+      (en?"Nothing to undo":"无可撤销"))+" · "+
+    (state.redoStack.length?
+      (en?"Redo ×":"可重做 ")+state.redoStack.length+(en?"":" 步"):
+      (en?"Nothing to redo":"无可重做"))+
+    (state.isDirty?(en?" · Unsaved":" · 未保存"):(en?" · Saved":" · 已保存"));}
+  if(dot){ dot.classList.toggle("on",!!state.isDirty);
+    dot.title=state.isDirty?"有未保存修改 · Unsaved changes":"无未保存修改 · No unsaved changes"; }
 }
 function restoreScore(json){
   stopPlayback();
@@ -5724,31 +6651,423 @@ function mutate(fn,preview){
     if(note) previewNote(state.currentTrack,note);
   }
 }
-const TECH_BUTTONS=[
-  ["hammerOn","击弦 h"],["pullOff","勾弦（h 循环）"],["slide","滑音"],
-  ["bend","推弦"],["vibrato","揉弦"],["palmMute","P.M. p"],
-  ["dead","死音 ×"],["harmonic","泛音"],["letRing","延音"],
-  ["ghost","幽灵音"],["tie","延音线"],["accent","重音"],
+/* 技法分组（借鉴 GP 编辑面板）：左手 / 制音 / 表情；悬停双语+快捷键 */
+const TECH_GROUPS=[
+  ["左手 · Fretting hand",[
+    ["bend","推弦 B","Bend (B)"],["slide","滑音 S","Slide (S)"],
+    ["hammerOn","击弦 H","Hammer-on (H)"],["pullOff","勾弦 H","Pull-off (H cycles)"],
+    ["vibrato","颤音 V","Vibrato (V)"],["trill","颤音 tr","Trill"],
+    ["tap","点弦","Tap"],["harmonic","泛音 G","Harmonic (G)"]]],
+  ["制音 / 延音 · Muting & ring",[
+    ["palmMute","闷音 P","Palm mute (P)"],["dead","死音 X","Dead note (X)"],
+    ["letRing","延音 L","Let ring (L)"],["ghost","幽灵音","Ghost note"]]],
+  ["表情 · Expression",[
+    ["tie","延音线 T","Tie (T)"],["accent","重音","Accent"],
+    ["heavyAccent","强重音","Heavy accent"],["staccato","跳音","Staccato"],
+    ["tremoloPicking","颤音拨弦","Tremolo picking"],["grace","装饰音","Grace note"]]],
 ];
-function initEditPanel(){
-  const grid=$("techGrid");
-  for(const [tech,label] of TECH_BUTTONS){
-    const btn=document.createElement("button");
-    btn.textContent=label; btn.dataset.tech=tech;
-    btn.title="切换技巧："+label;
-    btn.addEventListener("click",()=>{
-      const note=selectedNote(); if(!note) return;
-      mutate(()=>{
-        const i=note.tech.indexOf(tech);
-        if(i>=0) note.tech.splice(i,1);
-        else{
-          note.tech.push(tech);
-          if(tech==="bend"&&!note.bend) note.bend=1;
-        }
-      },true);
-    });
-    grid.appendChild(btn);
+const TECH_BUTTONS=TECH_GROUPS.flatMap(g=>g[1].map(t=>[t[0],t[1]]));
+/* 框选多音集合：key = 小节:拍:弦 */
+const editMulti=new Set();
+window.__editMulti=editMulti;
+const multiKey=(m,b,str)=>m+":"+b+":"+str;
+function multiNotes(){
+  const track=currentTrack(),out=[];
+  for(const k of editMulti){
+    const [m,b,str]=k.split(":").map(Number);
+    const beat=track.measures[m]&&track.measures[m].voices[0][b];
+    const note=beat&&beat.notes.find(n=>n.string===str);
+    if(note) out.push({m,b,beat,note});
   }
+  return out;
+}
+/* 写音后前进一拍（逐音打谱）；写满曲尾自动加小节 */
+function advanceAfterWrite(){
+  const chk=$("advanceChk");
+  if(!chk||!chk.checked) return;
+  const track=currentTrack();
+  const voice=track.measures[state.selection.measure].voices[0];
+  if(state.selection.beat<voice.length-1){ state.selection.beat++; }
+  else if(state.selection.measure<track.measures.length-1){
+    state.selection.measure++; state.selection.beat=0;
+  }else{
+    for(const t of state.score.tracks){
+      const ref=t.measures[t.measures.length-1]||{numerator:4,denominator:4};
+      t.measures.push(GPCore.mkMeasure(ref.numerator,ref.denominator,
+        [[...Array(ref.numerator)].map(()=>
+          GPCore.mkBeat(ref.denominator,[],{isRest:true}))]));
+    }
+    state.selection.measure++; state.selection.beat=0;
+    computeLayout();
+  }
+  syncEditPanel(); draw();
+}
+/* 量化：把一小节音符起始位置吸附到网格，时值按到下一音的间隔重排 */
+function decomposeQuarters(q){
+  const out=[];let rest=Math.round(q*64)/64;
+  for(const [dur,dots,val] of [[1,0,4],[2,1,3],[2,0,2],[4,1,1.5],[4,0,1],
+      [8,1,.75],[8,0,.5],[16,1,.375],[16,0,.25],[32,0,.125],[64,0,.0625]]){
+    while(rest>=val-1e-9){ out.push([dur,dots]); rest-=val; }
+  }
+  return out;
+}
+function quantizeVoice(voice,totalQ,gridQ){
+  const events=[];let cursor=0;
+  for(const beat of voice){
+    if(!beat.isRest&&beat.notes.length)
+      events.push({pos:cursor,notes:JSON.parse(JSON.stringify(beat.notes))});
+    cursor+=GPCore.beatQuarters(beat);
+  }
+  const snapped=new Map();
+  for(const e of events){
+    const p=clamp(Math.round(e.pos/gridQ)*gridQ,0,Math.max(0,totalQ-gridQ));
+    if(!snapped.has(p)) snapped.set(p,[]);
+    for(const n of e.notes)
+      if(!snapped.get(p).some(x=>x.string===n.string)) snapped.get(p).push(n);
+  }
+  const positions=[...snapped.keys()].sort((a,b)=>a-b);
+  const out=[];let cur=0;
+  const fillRest=until=>{
+    for(const [dur,dots] of decomposeQuarters(until-cur)){
+      out.push(GPCore.mkBeat(dur,[],{isRest:true,dots}));cur+=GPCore.beatQuarters(out[out.length-1]);
+    }
+  };
+  positions.forEach((p,i)=>{
+    if(p>cur+1e-9) fillRest(p);
+    const next=i+1<positions.length?positions[i+1]:totalQ;
+    const span=Math.max(gridQ,next-p);
+    const parts=decomposeQuarters(span);
+    parts.forEach(([dur,dots],j)=>{
+      out.push(GPCore.mkBeat(dur,j===0?snapped.get(p):[],
+        {isRest:j!==0,dots}));
+      cur+=GPCore.beatQuarters(out[out.length-1]);
+    });
+  });
+  if(cur<totalQ-1e-9) fillRest(totalQ);
+  return out.length?out:[GPCore.mkBeat(4,[],{isRest:true})];
+}
+window.__quantizeVoice=quantizeVoice;
+function editQuantize(){
+  const grid=parseInt(($("quantizeSelect")||{}).value,10)||8;
+  const gridQ=4/grid;
+  const range=(window.top5&&top5.selRange)||
+    {start:state.selection.measure,end:state.selection.measure};
+  mutate(()=>{
+    const track=currentTrack();
+    for(let m=range.start;m<=range.end;m++){
+      const measure=track.measures[m]; if(!measure) continue;
+      measure.voices[0]=quantizeVoice(measure.voices[0]||[],
+        GPCore.measureQuarters(measure),gridQ);
+    }
+    state.selection.beat=0;
+  });
+  toast(T("已量化小节 ","Quantized bars ")+(range.start+1)+"–"+(range.end+1)+
+    T(" 到 "," to ")+grid+T(" 分网格"," grid"));
+}
+function editDuplicateMeasure(){
+  mutate(()=>{
+    for(const track of state.score.tracks){
+      const ref=track.measures[state.selection.measure];
+      if(ref) track.measures.splice(state.selection.measure+1,0,
+        JSON.parse(JSON.stringify(ref)));
+    }
+    state.selection.measure++; state.selection.beat=0;
+  });
+  toast(T("已复制小节到小节 ","Duplicated bar to bar ")+(state.selection.measure+1));
+}
+function editTranspose(delta){
+  const targets=multiNotes();
+  mutate(()=>{
+    if(targets.length){
+      for(const {note} of targets) note.fret=clamp(note.fret+delta,0,36);
+    }else{
+      const note=selectedNote(); if(note) note.fret=clamp(note.fret+delta,0,36);
+    }
+  },true);
+}
+function editSetVelocity(value){
+  const v=clamp(Math.round(value)||95,1,127);
+  const targets=multiNotes();
+  mutate(()=>{
+    if(targets.length) for(const {note} of targets) note.velocity=v;
+    else{ const note=selectedNote(); if(note) note.velocity=v; }
+  },true);
+}
+/* 新建空白谱：乐器/调弦预设 */
+const NEW_INSTRUMENTS={
+  electric:{name:"Electric Guitar",program:29,tunings:[
+    ["标准 EADGBE",[64,59,55,50,45,40]],["Drop D",[64,59,55,50,45,38]],
+    ["降半音 Eb",[63,58,54,49,44,39]],["DADGAD",[62,57,55,50,45,38]],
+    ["Open G",[62,59,55,50,43,38]]]},
+  acoustic:{name:"Acoustic Guitar",program:25,tunings:[
+    ["标准 EADGBE",[64,59,55,50,45,40]],["Drop D",[64,59,55,50,45,38]],
+    ["DADGAD",[62,57,55,50,45,38]]]},
+  nylon:{name:"Nylon Guitar",program:24,tunings:[
+    ["标准 EADGBE",[64,59,55,50,45,40]],["Drop D",[64,59,55,50,45,38]]]},
+  bass4:{name:"Bass",program:33,tunings:[
+    ["标准 EADG",[43,38,33,28]],["Drop D",[43,38,33,26]],
+    ["降半音 Eb",[42,37,32,27]]]},
+  bass5:{name:"Bass 5-string",program:33,tunings:[
+    ["标准 BEADG",[43,38,33,28,23]],["高 C 调弦 EADGC",[48,43,38,33,28]]]},
+  ukulele:{name:"Ukulele",program:25,tunings:[
+    ["标准 GCEA",[69,64,60,67]],["Low G",[69,64,60,55]]]},
+};
+function refreshNewTunings(){
+  const inst=NEW_INSTRUMENTS[$("newInstrument").value]||NEW_INSTRUMENTS.electric;
+  const sel=$("newTuning"); sel.innerHTML="";
+  inst.tunings.forEach(([label],i)=>{
+    const o=document.createElement("option");o.value=i;o.textContent=label;
+    sel.appendChild(o);
+  });
+}
+function createBlankScore(){
+  if(state.isDirty&&!confirm(T("当前乐谱有未保存修改，新建空白谱将放弃它们。继续？",
+    "Unsaved changes will be discarded. Create a new blank score?"))) return;
+  const instKey=$("newInstrument").value;
+  const inst=NEW_INSTRUMENTS[instKey]||NEW_INSTRUMENTS.electric;
+  const tuning=inst.tunings[parseInt($("newTuning").value,10)||0][1].slice();
+  const num=clamp(parseInt($("newNum").value,10)||4,1,16);
+  const den=[2,4,8,16].includes(parseInt($("newDen").value,10))?
+    parseInt($("newDen").value,10):4;
+  const tempo=clamp(parseFloat($("newTempo").value)||120,20,400);
+  const bars=clamp(parseInt($("newMeasures").value,10)||8,1,256);
+  const title=($("newTitle").value||"").trim()||"未命名";
+  const measures=Array.from({length:bars},()=>
+    GPCore.mkMeasure(num,den,[[...Array(num)].map(()=>
+      GPCore.mkBeat(den,[],{isRest:true}))]));
+  const score=GPCore.mkScore({title,tempo,sourceFormat:"新建"});
+  score.tracks=[GPCore.mkTrack(inst.name,{midiProgram:inst.program,
+    tuning,measures})];
+  editMulti.clear();
+  if(window.top5) top5.selRange=null;
+  loadScore(score,title+".gp");
+  state.isDirty=true; /* 新谱尚未保存 */
+  state.selection={measure:0,beat:0,string:tuning.length};
+  if(window.top5SetEditMode) top5SetEditMode(true);
+  openBottomTab("edit");
+  syncUndoButtons(); syncEditPanel(); draw();
+  toast(T("已新建空白谱：选时值后敲数字/点谱面逐音打谱，完成后保存 .gp",
+    "Blank score created: pick a duration, type frets or click the score, then Save .gp"),5200);
+}
+/* 钢琴卷帘（当前小节）：点空格写音、拖音条移拍/改音高 */
+let rollRects=[],rollDrag=null;
+function drawPianoRoll(){
+  const canvas=$("pianoRoll"); if(!canvas||!state.score) return;
+  const track=currentTrack(); if(!track) return;
+  const measure=track.measures[state.selection.measure]; if(!measure) return;
+  const dpr=window.devicePixelRatio||1;
+  const w=canvas.clientWidth||320,h=104;
+  if(canvas.width!==Math.round(w*dpr)){canvas.width=w*dpr;canvas.height=h*dpr;}
+  const ctx=canvas.getContext("2d");
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  ctx.fillStyle="#1c1c1c";ctx.fillRect(0,0,w,h);
+  const voice=measure.voices[0]||[];
+  const totalQ=Math.max(1,GPCore.measureQuarters(measure));
+  const pitches=[];
+  voice.forEach(b=>b.notes.forEach(n=>{
+    const p=GPCore.notePitch(track,n); if(p!==null) pitches.push(p);}));
+  const open=track.tuning;
+  let lo=Math.min(...open,...pitches)-2,hi=Math.max(...open,...pitches)+12;
+  if(hi-lo<24){hi=lo+24;}
+  const x=q=>8+(w-16)*q/totalQ, y=p=>h-8-(h-16)*(p-lo)/(hi-lo);
+  ctx.strokeStyle="#333";ctx.lineWidth=1;
+  for(let p=lo;p<=hi;p++){
+    if(p%12===0){ctx.beginPath();ctx.moveTo(8,y(p));ctx.lineTo(w-8,y(p));ctx.stroke();
+      ctx.fillStyle="#7c7c7c";ctx.font="9px sans-serif";ctx.textAlign="left";
+      ctx.fillText("C"+(Math.floor(p/12)-1),9,y(p)-2);}
+  }
+  let cursor=0;rollRects=[];
+  voice.forEach((beat,bi)=>{
+    const dur=GPCore.beatQuarters(beat);
+    ctx.strokeStyle=bi===state.selection.beat?"#4a9eff":"#2c2c2c";
+    ctx.strokeRect(x(cursor),4,Math.max(2,x(cursor+dur)-x(cursor)),h-8);
+    for(const note of beat.notes){
+      const p=GPCore.notePitch(track,note); if(p===null) continue;
+      const sel=bi===state.selection.beat&&note.string===state.selection.string;
+      const inMulti=editMulti.has(multiKey(state.selection.measure,bi,note.string));
+      const rx=x(cursor)+1,rw=Math.max(8,x(cursor+dur)-x(cursor)-2),ry=y(p)-5;
+      ctx.fillStyle=sel?"#4a9eff":inMulti?"#ffc400":"#7fb069";
+      ctx.beginPath();ctx.roundRect(rx,ry,rw,10,3);ctx.fill();
+      ctx.fillStyle="#101418";ctx.font="700 8px sans-serif";ctx.textAlign="center";
+      if(rw>18) ctx.fillText(String(note.fret),rx+rw/2,ry+8);
+      rollRects.push({x:rx,y:ry,w:rw,h:10,beat:bi,string:note.string,pitch:p});
+    }
+    cursor+=dur;
+  });
+  canvas._roll={lo,hi,totalQ,w,h};
+  const info=$("rollInfo");
+  if(info) info.textContent=(uiLang==="en"?"Bar ":"小节 ")+
+    (state.selection.measure+1)+
+    (uiLang==="en"?" · x=beat, y=pitch · click empty to write, drag to move/transpose":
+     " · 横轴拍位 / 纵轴音高 · 点空格写音，拖音条移拍/改音高");
+}
+function rollPitchToStringFret(track,pitch){
+  let best=null;
+  track.tuning.forEach((open,i)=>{
+    const fret=pitch-open;
+    if(fret>=0&&fret<=24){
+      const score=Math.abs(i+1-state.selection.string)*2+fret*0.1;
+      if(!best||score<best.score) best={string:i+1,fret,score};
+    }
+  });
+  return best;
+}
+function initPianoRoll(){
+  const canvas=$("pianoRoll"); if(!canvas) return;
+  const pos=e=>{const r=canvas.getBoundingClientRect();
+    return {x:e.clientX-r.left,y:e.clientY-r.top};};
+  canvas.addEventListener("pointerdown",e=>{
+    const p=pos(e),meta=canvas._roll; if(!meta) return;
+    const hit=rollRects.find(r=>p.x>=r.x&&p.x<=r.x+r.w&&p.y>=r.y-2&&p.y<=r.y+r.h+2);
+    if(hit){ rollDrag={...hit,x0:p.x,y0:p.y,moved:false};
+      state.selection.beat=hit.beat;state.selection.string=hit.string;
+      syncEditPanel();draw(); }
+    else{
+      const track=currentTrack();
+      const measure=track.measures[state.selection.measure];
+      const voice=measure.voices[0]||[];
+      const q=(p.x-8)/(meta.w-16)*meta.totalQ;
+      let cursor=0,bi=0;
+      voice.forEach((b,i)=>{const d=GPCore.beatQuarters(b);
+        if(q>=cursor&&q<cursor+d) bi=i;cursor+=d;});
+      const pitch=Math.round(meta.lo+(meta.h-8-p.y)/(meta.h-16)*(meta.hi-meta.lo));
+      const sf=rollPitchToStringFret(track,pitch);
+      if(!sf){toast(T("该音高超出当前调弦可弹范围","Pitch out of range for this tuning"));return;}
+      state.selection.beat=bi;state.selection.string=sf.string;
+      mutate(()=>{
+        const beat=selectedBeat(); if(!beat) return;
+        beat.notes=beat.notes.filter(n=>n.string!==sf.string);
+        beat.notes.push(GPCore.mkNote(sf.string,sf.fret));
+        beat.isRest=false;
+      },true);
+      advanceAfterWrite();
+    }
+  });
+  canvas.addEventListener("pointermove",e=>{
+    if(!rollDrag) return;const p=pos(e);
+    if(Math.abs(p.x-rollDrag.x0)>6||Math.abs(p.y-rollDrag.y0)>6) rollDrag.moved=true;
+    rollDrag.cur=p;
+  });
+  canvas.addEventListener("pointerup",e=>{
+    if(!rollDrag) return;const drag=rollDrag;rollDrag=null;
+    if(!drag.moved) return;
+    const p=pos(e),meta=canvas._roll,track=currentTrack();
+    const measure=track.measures[state.selection.measure];
+    const voice=measure.voices[0]||[];
+    const q=(p.x-8)/(meta.w-16)*meta.totalQ;
+    let cursor=0,targetBeat=drag.beat;
+    voice.forEach((b,i)=>{const d=GPCore.beatQuarters(b);
+      if(q>=cursor&&q<cursor+d) targetBeat=i;cursor+=d;});
+    const pitch=Math.round(meta.lo+(meta.h-8-p.y)/(meta.h-16)*(meta.hi-meta.lo));
+    const sf=rollPitchToStringFret(track,pitch);
+    mutate(()=>{
+      const from=voice[drag.beat];
+      const idx=from.notes.findIndex(n=>n.string===drag.string);
+      if(idx<0) return;
+      const [note]=from.notes.splice(idx,1);
+      if(!from.notes.length) from.isRest=true;
+      if(sf){note.string=sf.string;note.fret=sf.fret;}
+      const to=voice[targetBeat];
+      to.notes=to.notes.filter(n=>n.string!==note.string);
+      to.notes.push(note);to.isRest=false;
+      state.selection.beat=targetBeat;state.selection.string=note.string;
+    },true);
+  });
+}
+function initEditPanel(){
+  const grid=$("techGrid"); grid.innerHTML="";
+  for(const [groupLabel,items] of TECH_GROUPS){
+    const group=document.createElement("div");group.className="techGroup";
+    const head=document.createElement("span");head.textContent=groupLabel;
+    group.appendChild(head);
+    const btns=document.createElement("div");btns.className="techBtns";
+    for(const [tech,label,en] of items){
+      const btn=document.createElement("button");
+      btn.textContent=label; btn.dataset.tech=tech;
+      btn.title=label.replace(/ [A-Z]$/,"")+" · "+en+"（点选开关 · toggle）";
+      btn.setAttribute("aria-pressed","false");
+      btn.addEventListener("click",()=>{
+        const targets=multiNotes();
+        if(!selectedNote()&&!targets.length) return;
+        mutate(()=>{
+          const notes=targets.length?targets.map(t=>t.note):[selectedNote()];
+          const turningOn=!notes[0].tech.includes(tech);
+          for(const note of notes){
+            const i=note.tech.indexOf(tech);
+            if(turningOn&&i<0){note.tech.push(tech);
+              if(tech==="bend"&&!note.bend) note.bend=1;}
+            if(!turningOn&&i>=0) note.tech.splice(i,1);
+          }
+        },true);
+      });
+      btns.appendChild(btn);
+    }
+    group.appendChild(btns);grid.appendChild(group);
+  }
+  /* 时值分段按钮 */
+  const seg=$("durationSeg");
+  if(seg){seg.innerHTML="";
+    for(const [v,label,en] of [[1,"全","Whole"],[2,"2分","Half"],[4,"4分","Quarter"],
+        [8,"8分","Eighth"],[16,"16","16th"],[32,"32","32nd"],[64,"64","64th"]]){
+      const b=document.createElement("button");
+      b.textContent=label;b.dataset.duration=v;
+      b.title=label+"音符 · "+en+" note";
+      b.addEventListener("click",()=>{
+        const beat=selectedBeat(); if(!beat) return;
+        mutate(()=>{beat.duration=v;});
+      });
+      seg.appendChild(b);
+    }}
+  const tup=$("tupletSelect");
+  if(tup) tup.addEventListener("change",()=>{
+    const beat=selectedBeat(); if(!beat) return;
+    const [n,d]=tup.value.split(":").map(Number);
+    mutate(()=>{beat.tupletNotes=n||0;beat.tupletInTimeOf=d||0;});
+  });
+  const velR=$("velocityRange"),velI=$("velocityInput");
+  if(velR) velR.addEventListener("input",()=>{
+    if(velI) velI.value=velR.value;
+    const o=$("velocityOut"); if(o) o.textContent=velR.value;});
+  if(velR) velR.addEventListener("change",()=>editSetVelocity(velR.value));
+  if(velI) velI.addEventListener("change",()=>editSetVelocity(velI.value));
+  const on=(id,fn)=>{const el=$(id); if(el) el.addEventListener("click",fn);};
+  on("editUndoBtn",()=>$("undoBtn").click());
+  on("editRedoBtn",()=>$("redoBtn").click());
+  on("editSaveBtn",()=>$("saveGpBtn").click());
+  on("dupMeasureBtn",editDuplicateMeasure);
+  on("quantizeBtn",editQuantize);
+  on("transposeUpBtn",()=>editTranspose(1));
+  on("transposeDownBtn",()=>editTranspose(-1));
+  on("cutSelBtn",()=>{
+    if(window.top5CopySelection) top5CopySelection();
+    const targets=multiNotes();
+    mutate(()=>{
+      if(targets.length){
+        for(const {beat,note} of targets){
+          beat.notes=beat.notes.filter(n=>n!==note);
+          if(!beat.notes.length) beat.isRest=true;
+        }
+        editMulti.clear();
+      }else if(window.top5&&top5.selRange){
+        const track=currentTrack();
+        for(let m=top5.selRange.start;m<=top5.selRange.end;m++){
+          const meas=track.measures[m]; if(!meas) continue;
+          meas.voices[0]=meas.voices[0].map(b=>
+            GPCore.mkBeat(b.duration,[],{isRest:true,dots:b.dots||0}));
+        }
+      }else{
+        const beat=selectedBeat(); if(!beat) return;
+        beat.notes=beat.notes.filter(n=>n.string!==state.selection.string);
+        if(!beat.notes.length) beat.isRest=true;
+      }
+    });
+  });
+  if($("newInstrument")){
+    refreshNewTunings();
+    $("newInstrument").addEventListener("change",refreshNewTunings);
+    on("newScoreBtn",createBlankScore);
+  }
+  initPianoRoll();
   const applyFret=value=>{
     const fret=clamp(Math.round(value)||0,0,36);
     mutate(()=>{
@@ -5891,16 +7210,38 @@ function syncEditPanel(){
   els.rest.classList.toggle("on",!!(beat&&beat.isRest));
   els.bend.value=note?(note.bend||0):0;
   document.querySelectorAll("#techGrid button").forEach(btn=>{
-    btn.classList.toggle("on",!!(note&&note.tech.includes(btn.dataset.tech)));
-    btn.disabled=!note;
+    const on=!!(note&&note.tech.includes(btn.dataset.tech));
+    btn.classList.toggle("on",on);
+    btn.setAttribute("aria-pressed",String(on));
+    btn.disabled=!note&&!editMulti.size;
   });
+  document.querySelectorAll("#durationSeg button").forEach(btn=>{
+    const on=!!beat&&Number(btn.dataset.duration)===beat.duration;
+    btn.classList.toggle("on",on);btn.setAttribute("aria-pressed",String(on));
+  });
+  const tup=$("tupletSelect");
+  if(tup) tup.value=beat&&beat.tupletNotes>0?
+    beat.tupletNotes+":"+beat.tupletInTimeOf:"0";
+  const vel=note?(note.velocity||95):95;
+  if($("velocityRange")) $("velocityRange").value=vel;
+  if($("velocityInput")) $("velocityInput").value=vel;
+  if($("velocityOut")) $("velocityOut").textContent=vel;
+  const multi=$("multiSelInfo");
+  if(multi) multi.textContent=editMulti.size?
+    (uiLang==="en"?"Marquee: "+editMulti.size+" notes — techniques/velocity/transpose/cut/Delete apply in batch.":
+     "已框选 "+editMulti.size+" 个音符：技法/力度/移调/剪切/Delete 将批量作用于选区。"):
+    (uiLang==="en"?"Marquee: Shift+drag in edit mode selects many notes; drag a note to move it, Alt+drag changes duration.":
+     "框选：编辑模式下 Shift+拖拽框选多音；拖拽音符移拍/换弦，Alt+拖拽改时值。");
+  drawPianoRoll();
   const durationNames={1:"全音符",2:"二分",4:"四分",8:"八分",16:"十六分",
     32:"三十二分",64:"六十四分"};
   els.selInfo.textContent="第 "+(state.selection.measure+1)+" 小节 · 第 "+
     (state.selection.beat+1)+" 拍"+
     (beat?" · "+durationNames[beat.duration]+(beat.dots?" 附点":""):"")+
-    (note?" · "+note.string+" 弦 "+note.fret+" 品":
-      beat&&beat.isRest?" · 休止":" · "+state.selection.string+" 弦无音符");
+    (beat&&beat.tupletNotes>0?" · "+beat.tupletNotes+"连音":"")+
+    (note?" · "+note.string+" 弦 "+note.fret+" 品 · 力度 "+(note.velocity||95):
+      beat&&beat.isRest?" · 休止":" · "+state.selection.string+" 弦无音符（点此写音）")+
+    (editMulti.size?" · 框选 "+editMulti.size+" 音":"");
   els.titleInput.value=state.score.title;
   els.tempoInput.value=Math.round(state.score.tempo);
 }
@@ -5948,6 +7289,16 @@ els.canvas.addEventListener("click",event=>{
     updatePosition(state.pausedQuarter);
   }
   drawChordDiagram(currentChordAt(state.pausedQuarter));
+  /* 编辑模式点击空弦位直接写音（品位取编辑页品位框，默认空弦） */
+  if(window.top5&&top5.editMode&&!selectedNote()&&!currentTrack().isPercussion){
+    const fret=clamp(parseInt(els.fret.value,10)||0,0,36);
+    mutate(()=>{
+      const beat=selectedBeat(); if(!beat) return;
+      beat.notes.push(GPCore.mkNote(state.selection.string,fret));
+      beat.isRest=false;
+    },true);
+    advanceAfterWrite();
+  }
   syncEditPanel(); draw(); fbRender(false);
 });
 els.canvas.addEventListener("dblclick",event=>{
@@ -5985,23 +7336,48 @@ window.addEventListener("keydown",event=>{
       // Logic 式：空格=暂停回起点/从起点重播，Shift+空格=暂停处续播。
       // judge wait mode 的 capture 监听先拦截空格，此处不会重复触发。
       event.preventDefault(); togglePlayLogic(event.shiftKey); break;
-    case "ArrowRight":
-      event.preventDefault(); jumpMeasure(1,event.shiftKey); break;
-    case "ArrowLeft":
-      event.preventDefault(); jumpMeasure(-1,event.shiftKey); break;
-    case "ArrowUp":
+    case "ArrowRight": case "ArrowLeft":{
       event.preventDefault();
-      if(window.top5&&!top5.editMode&&top5HandleArrowUp){
+      const dir=event.key==="ArrowRight"?1:-1;
+      if(window.top5&&top5.editMode&&!event.shiftKey){
+        /* 编辑模式左右移拍（跨小节） */
+        const voice=track.measures[state.selection.measure].voices[0];
+        if(dir>0&&state.selection.beat<voice.length-1) state.selection.beat++;
+        else if(dir>0&&state.selection.measure<track.measures.length-1){
+          state.selection.measure++;state.selection.beat=0;}
+        else if(dir<0&&state.selection.beat>0) state.selection.beat--;
+        else if(dir<0&&state.selection.measure>0){
+          state.selection.measure--;
+          state.selection.beat=Math.max(0,
+            track.measures[state.selection.measure].voices[0].length-1);}
+        syncEditPanel();draw();fbRender(false);
+      }else jumpMeasure(dir,event.shiftKey);
+      break;}
+    case "ArrowUp": case "ArrowDown":{
+      event.preventDefault();
+      const dir=event.key==="ArrowUp"?1:-1;
+      if(event.altKey){ editTranspose(dir); break; }
+      if(event.shiftKey){
+        const note=selectedNote();
+        editSetVelocity((note?(note.velocity||95):95)+dir*8); break; }
+      if(window.top5&&!top5.editMode&&event.key==="ArrowUp"&&top5HandleArrowUp){
         top5HandleArrowUp(); break;
       }
-      state.selection.string=clamp(state.selection.string-1,1,track.tuning.length);
-      syncEditPanel(); draw(); break;
-    case "ArrowDown":
-      event.preventDefault();
-      state.selection.string=clamp(state.selection.string+1,1,track.tuning.length);
-      syncEditPanel(); draw(); break;
+      state.selection.string=clamp(state.selection.string-dir,1,track.tuning.length);
+      syncEditPanel(); draw(); break;}
     case "Delete": case "Backspace":
-      event.preventDefault(); $("deleteNoteBtn").click(); break;
+      event.preventDefault();
+      if(typeof editMulti!=="undefined"&&editMulti.size){
+        const targets=multiNotes();
+        mutate(()=>{
+          for(const {beat,note} of targets){
+            beat.notes=beat.notes.filter(n=>n!==note);
+            if(!beat.notes.length) beat.isRest=true;
+          }
+          editMulti.clear();
+        });
+      }else $("deleteNoteBtn").click();
+      break;
     default:
       if(/^[0-9]$/.test(event.key)){
         fretTyping+=event.key;
@@ -6018,6 +7394,8 @@ window.addEventListener("keydown",event=>{
             beat.notes.push(note); beat.isRest=false;
           }else note.fret=value;
         },true);
+        clearTimeout(window.__digitAdvanceTimer);
+        window.__digitAdvanceTimer=setTimeout(()=>advanceAfterWrite(),950);
       }
   }
   function afterKeyboardMove(){
@@ -6083,7 +7461,19 @@ function baseName(){
 $("saveGpBtn").addEventListener("click",()=>{
   download(GPCore.gpData(state.score),baseName()+".gp",
     "application/octet-stream");
+  state.isDirty=false; syncUndoButtons();
   toast("已保存 "+baseName()+".gp（本软件可回读，未经 Guitar Pro 本体验证）");
+});
+/* 关闭/刷新前：有未保存修改才提示（浏览器显示自带文案，
+   returnValue 仅作触发；文案双语与原生版弹窗一致）。 */
+window.addEventListener("beforeunload",event=>{
+  if(!state.isDirty) return;
+  let msg="当前乐谱有未保存的修改，确定要离开吗？";
+  try{ msg=T("当前乐谱有未保存的修改，确定要离开吗？",
+             "The current score has unsaved changes. Leave anyway?");
+  }catch(e){}
+  event.preventDefault();
+  event.returnValue=msg;
 });
 $("exportMidiBtn").addEventListener("click",()=>{
   download(GPCore.midiData(state.score),baseName()+".mid","audio/midi");
@@ -6091,7 +7481,7 @@ $("exportMidiBtn").addEventListener("click",()=>{
 });
 
 /* ---------- 页签 / 刷新 / 初始化 ---------- */
-const BOTTOM_TABS=["mixer","edit","chord","scale","live","settings"];
+const BOTTOM_TABS=["mixer","tone","live","edit","chord","settings"];
 function openBottomTab(name){
   const panel=$("bottomPanel");
   panel.classList.remove("collapsed");
@@ -6138,7 +7528,7 @@ function renderScoreInfo(){
 function refreshAll(){
   const hasNotes=GPCore.scoreStats(state.score).notes>0;
   els.play.disabled=!hasNotes;
-  $("saveGpBtn").disabled=!hasNotes;
+  $("saveGpBtn").disabled=false; // 空白谱也可保存 .gp
   $("exportMidiBtn").disabled=!hasNotes;
   state.chordTimeline=buildChordTimeline(state.score);
   drawChordDiagram(currentChordAt(state.pausedQuarter));
@@ -6840,7 +8230,7 @@ function proTriggerGPBank(event,tone,destination,when){
 }
 /* ---------- 五线谱（基本绘制） ---------- */
 function proDrawStaff(ctx,system,layout,track){
-  const top=system.y+34,lineGap=7,left=48;
+  const top=system.y+layout.staffTopPadding-54,lineGap=7,left=48;
   ctx.strokeStyle="#555555"; ctx.lineWidth=1;
   ctx.beginPath();
   for(let i=0;i<5;i++){ const y=top+i*lineGap+0.5;
@@ -6884,6 +8274,30 @@ function proDrawStaff(ctx,system,layout,track){
       ctx.stroke();
       if(note.tech&&note.tech.includes("tie")){
         ctx.beginPath(); ctx.arc(cx+11,y-6,9,Math.PI*1.1,Math.PI*1.9); ctx.stroke(); }
+      if(note.tech&&note.tech.includes("dead")){
+        ctx.strokeStyle="#e6e6e6"; ctx.lineWidth=1.4;
+        ctx.beginPath();
+        ctx.moveTo(cx-4,y-4); ctx.lineTo(cx+4,y+4);
+        ctx.moveTo(cx+4,y-4); ctx.lineTo(cx-4,y+4); ctx.stroke();
+      }
+      ctx.fillStyle="#d8d8d8"; ctx.textAlign="center"; ctx.textBaseline="middle";
+      if(note.tech&&note.tech.includes("heavyAccent")){
+        ctx.font="700 11px sans-serif"; ctx.fillText("^",cx,top-10);
+      }else if(note.tech&&note.tech.includes("accent")){
+        ctx.font="700 11px sans-serif"; ctx.fillText(">",cx,top-10);
+      }
+      if(note.tech&&note.tech.includes("staccato")){
+        ctx.beginPath(); ctx.arc(cx,top-18,1.8,0,Math.PI*2); ctx.fill();
+      }
+      if(note.tech&&note.tech.includes("vibrato")){
+        ctx.strokeStyle="#c8c8c8"; ctx.lineWidth=1.2;
+        ctx.beginPath();
+        for(let dx=-8;dx<=8;dx+=2){
+          const yy=top-10+Math.sin(dx/3)*2;
+          if(dx===-8) ctx.moveTo(cx+dx,yy); else ctx.lineTo(cx+dx,yy);
+        }
+        ctx.stroke();
+      }
     }
   }
 }
@@ -6970,18 +8384,52 @@ function proRefreshInstrumentSelect(){
 }
 function proBuildMixer(){
   const panel=document.getElementById("mixerPanel"); if(!panel||!state.score) return;
-  panel.innerHTML="";
+  const masterHost=document.getElementById("mixerMaster");
+  panel.innerHTML=""; if(masterHost) masterHost.innerHTML="";
+  // 通道延迟估算：缓冲区 samples/ms + 输出延迟 = 通道总延迟；
+  // 各通道并行，主输出总延迟同此值（不逐轨累加）。实际由浏览器/声卡决定。
+  const latencyHtml=isMaster=>{
+    const set=audioSettings();
+    const sr=(playback.ctx&&playback.ctx.sampleRate)||
+      parseInt(set.sampleRate,10)||48000;
+    const outMs=playback.ctx
+      ?((playback.ctx.outputLatency||0)+(playback.ctx.baseLatency||0))*1000:0;
+    const bufMs=set.buffer/sr*1000;
+    const totalMs=bufMs+outMs;
+    const totalSmp=Math.round(totalMs/1000*sr);
+    const title=(isMaster?"主输出总延迟":"通道延迟")+"（估算）：缓冲区 "+
+      set.buffer+" samples ≈ "+bufMs.toFixed(1)+" ms @ "+sr+" Hz"+
+      (outMs?"，输出延迟约 "+outMs.toFixed(1)+" ms":"")+
+      "；总延迟约 "+totalSmp+" samples ≈ "+totalMs.toFixed(1)+
+      " ms。各通道并行不累加，实际值由浏览器与声卡驱动决定，"+
+      "在乐器/设置页改缓冲区与采样率后更新。";
+    return '<div class="mixLatency" title="'+title+'">'+
+      set.buffer+' smp · '+bufMs.toFixed(1)+'ms<br>'+
+      (isMaster?'总延迟 ':'总 ')+totalSmp+' smp · '+totalMs.toFixed(1)+'ms</div>';
+  };
+  const presetOptions=sel=>{
+    for(const preset of GPCore.TONE_PRESETS){
+      const o=document.createElement("option");
+      o.value=preset.presetName; o.textContent=preset.presetName;
+      sel.appendChild(o);
+    }
+    const custom=document.createElement("option");
+    custom.value="自定义"; custom.textContent="自定义";
+    sel.appendChild(custom);
+  };
   state.score.tracks.forEach((track,i)=>{
     const strip=document.createElement("div");
     strip.className="mixStrip"+(i===state.currentTrack?" current":"");
-    strip.innerHTML='<div class="mixColor"></div><b></b>'+
-      '<label class="mixPan">声像<input type="range" min="-1" max="1" step="0.01"></label>'+
+    strip.innerHTML='<div class="mixColor"></div><b class="mixName"></b>'+
+      '<select class="mixPreset" aria-label="预设" title="当前音轨预设"></select>'+
+      '<div class="mixPlugin" title="AU 插件插槽：网页版无法加载原生插件，请在 Mac 原生版混音台里加载">🧩 插件 · AU</div>'+
+      '<label class="mixPan">声像<input type="range" min="-1" max="1" step="0.01" aria-label="声像" title="声像"></label>'+
       '<div class="mixFaderWrap"><div class="mixMeter"><i id="mixLevel'+i+'"></i></div>'+
       '<input class="mixFader" type="range" min="0" max="1.2" step="0.01" aria-label="音量" title="音量"></div>'+
-      '<div class="mixMS"><button title="静音">M</button><button title="独奏">S</button></div>'+
-      '<span class="mixVolVal"></span>'+'<div class="mixPlugin" title="AU 插件插槽：网页版无法加载原生插件，请在 Mac 原生版混音台里加载">🧩 插件<br><small>AU · 原生版</small></div>';
+      '<span class="mixVolVal"></span>'+latencyHtml(false)+
+      '<div class="mixMS"><button title="静音">M</button><button title="独奏">S</button></div>';
     strip.querySelector(".mixColor").style.background=trackColor(i);
-    const title=strip.querySelector("b");
+    const title=strip.querySelector(".mixName");
     title.textContent=track.name; title.title=track.name;
     title.onclick=()=>{
       state.currentTrack=i;
@@ -6990,6 +8438,26 @@ function proBuildMixer(){
       computeLayout(); renderTrackList(); syncTonePanel(); syncEditPanel(); draw();
       proBuildMixer();
     };
+    const presetSel=strip.querySelector(".mixPreset");
+    presetOptions(presetSel);
+    presetSel.value=(state.tones[i]&&state.tones[i].presetName)||"自定义";
+    presetSel.title="当前音轨预设："+presetSel.value;
+    presetSel.onchange=()=>{
+      const preset=GPCore.TONE_PRESETS.find(p=>p.presetName===presetSel.value);
+      if(!preset) return;
+      state.tones[i]=Object.assign({},preset);
+      state.toneOverridden.add(i);
+      state.toneVersion++; playback.eventsCache=null;
+      presetSel.title="当前音轨预设："+presetSel.value;
+      if(i===state.currentTrack) syncTonePanel();
+      updateChain(i);
+      if(window.queueNeededSamples) queueNeededSamples();
+      fbState.lastSig=""; fbRender(true);
+      if(i===state.currentTrack){
+        const note=selectedNote();
+        if(note) previewNote(i,note);
+      }
+    };
     const pan=strip.querySelector(".mixPan input");
     const vol=strip.querySelector(".mixFader");
     vol.dataset.mixVol=i;
@@ -6997,6 +8465,7 @@ function proBuildMixer(){
     vol.value=track.volume; pan.value=track.pan||0;
     volVal.textContent=Number(track.volume).toFixed(2);
     vol.oninput=()=>{
+      state.isDirty=true;
       track.volume=parseFloat(vol.value);
       volVal.textContent=track.volume.toFixed(2);
       updateChain(i);
@@ -7004,7 +8473,7 @@ function proBuildMixer(){
       if(mini) mini.value=track.volume;
       if(i===state.currentTrack) syncTonePanel();
     };
-    pan.oninput=()=>{ track.pan=parseFloat(pan.value); updateChain(i); };
+    pan.oninput=()=>{ state.isDirty=true; track.pan=parseFloat(pan.value); updateChain(i); };
     const [mb,sb]=strip.querySelectorAll(".mixMS button");
     const sync=()=>{
       mb.classList.toggle("muteOn",state.muted.has(i));
@@ -7016,11 +8485,32 @@ function proBuildMixer(){
       sync(); renderTrackList(); if(playback.playing) startPlayback(currentQuarter()); };
     sync(); panel.appendChild(strip);
   });
+  // 主输出：与通道条同结构，固定在混音台右侧（不随通道横向滚动）
   const master=document.createElement("div");
   master.className="mixStrip master";
-  master.innerHTML='<div class="mixColor" style="background:#888"></div><b>主输出</b>'+
-    '<div class="mixPlugin" title="主输出 AU 效果插件插槽：网页版无法加载原生插件，请在 Mac 原生版混音台里加载">🧩 插件<br><small>AU 效果 · 原生版</small></div>';
-  panel.appendChild(master);
+  master.innerHTML='<div class="mixColor" style="background:#888"></div>'+
+    '<b class="mixName" title="主输出">主输出</b>'+
+    '<select class="mixPreset" disabled aria-label="主输出" title="主输出总线"><option>主输出</option></select>'+
+    '<div class="mixPlugin" title="主输出 AU 效果插件插槽：网页版无法加载原生插件，请在 Mac 原生版混音台里加载">🧩 插件 · AU</div>'+
+    '<label class="mixPan">声像<input type="range" min="-1" max="1" step="0.01" value="0" disabled aria-label="声像" title="主输出无声像"></label>'+
+    '<div class="mixFaderWrap"><div class="mixMeter"><i id="mixLevelMaster"></i></div>'+
+    '<input class="mixFader" type="range" min="0" max="1.2" step="0.01" aria-label="主输出音量" title="主输出音量"></div>'+
+    '<span class="mixVolVal"></span>'+latencyHtml(true)+
+    '<div class="mixMS"><button title="主输出静音">M</button><button title="主输出无独奏" disabled>S</button></div>';
+  const mVol=master.querySelector(".mixFader");
+  const mVal=master.querySelector(".mixVolVal");
+  const applyMaster=()=>{
+    mVal.textContent=Number(state.masterVol??1).toFixed(2);
+    if(playback.ctx&&playback.master)
+      playback.master.gain.setTargetAtTime(masterGainValue(),playback.ctx.currentTime,0.03);
+  };
+  mVol.value=state.masterVol??1;
+  mVol.oninput=()=>{ state.masterVol=parseFloat(mVol.value); applyMaster(); };
+  const mMute=master.querySelector(".mixMS button");
+  const syncMasterMute=()=>mMute.classList.toggle("muteOn",!!state.masterMuted);
+  mMute.onclick=()=>{ state.masterMuted=!state.masterMuted; syncMasterMute(); applyMaster(); };
+  syncMasterMute(); applyMaster();
+  (masterHost||panel).appendChild(master);
 }
 const PRO_CHORD_SHAPES={C:[0,1,0,2,3,-1],G:[3,0,0,0,2,3],D:[2,3,2,0,-1,-1],
   A:[0,2,2,2,0,-1],E:[0,0,1,2,2,0],F:[1,1,2,3,3,1],Am:[0,1,2,2,0,-1],
@@ -7077,6 +8567,8 @@ function proInitUI(){
   };
   $p("proStaff").onchange=e=>{ pro.showStaff=e.target.checked; computeLayout(); draw(); };
   $p("mixerBtn").onclick=()=>openBottomTab("mixer");
+  const settingsBtn=$p("settingsBtn");
+  if(settingsBtn) settingsBtn.onclick=()=>openBottomTab("settings");
   $p("proCountIn").onchange=e=>pro.countIn=e.target.checked;
   $p("proRepeat").onchange=e=>{ pro.repeatExpand=e.target.checked;
     if(playback.playing) startPlayback(state.pausedQuarter); };
@@ -7224,6 +8716,21 @@ const I18N_ZH_EN={
 "推弦幅度（半音）":"Bend amount (semitones)","添加音符":"Add note","删除音符":"Delete note",
 "插入一拍":"Insert beat","删除本拍":"Delete beat","插入小节":"Insert bar","删除小节":"Delete bar",
 "标题":"Title","速度 BPM":"Tempo BPM",
+"新建空白谱 · New score":"New blank score","乐器":"Instrument","调弦":"Tuning","拍号":"Time signature",
+"小节数":"Bars","新建空白谱并开始打谱":"Create blank score & start step entry",
+"音符 / 时值 · Note & duration":"Note & duration","时值（, / . 增减）":"Duration (, / .)",
+"附点（;）":"Dots (;)","连音":"Tuplet","无连音":"No tuplet","三连音 3:2":"Triplet 3:2",
+"五连音 5:4":"Quintuplet 5:4","六连音 6:4":"Sextuplet 6:4","七连音 7:4":"Septuplet 7:4",
+"九连音 9:8":"Nonuplet 9:8","休止（R）":"Rest (R)","移调（Alt+↑/↓）":"Transpose (Alt+Up/Down)",
+"添加音符 N":"Add note N","技法 · Techniques":"Techniques",
+"小节 / 选区 · Bars & selection":"Bars & selection","复制小节 D":"Duplicate bar D",
+"复制 ⌘C":"Copy Cmd+C","剪切 ⌘X":"Cut Cmd+X","粘贴 ⌘V":"Paste Cmd+V","补休止":"Pad rests",
+"量化网格（Q）":"Quantize grid (Q)","量化选区/当前小节":"Quantize selection/bar","量化 Q":"Quantize Q",
+"钢琴卷帘（当前小节）· Piano roll":"Piano roll (current bar)","键盘 · Keyboard":"Keyboard",
+"保存 .gp":"Save .gp","撤销 ⌘Z":"Undo Cmd+Z","重做 ⇧⌘Z":"Redo Shift+Cmd+Z",
+"电吉他":"Electric guitar","钢弦木吉他":"Steel-string acoustic","尼龙吉他":"Nylon guitar",
+"贝斯（4弦）":"Bass (4-string)","贝斯（5弦）":"Bass (5-string)","尤克里里":"Ukulele",
+"写音后自动前进":"Advance after writing",
 "键盘：":"Keyboard:","移动选拍，":"move beat,","换弦，":"change string,",
 "直接敲数字改品位，":"type digits to set fret,","删音符，":"delete note,",
 "空格":"Space","播放/暂停，":"play/pause,","撤销、":"undo,","重做。":"redo.",
@@ -7259,7 +8766,7 @@ const I18N_ZH_EN={
 "跟随":"Follow","缩放":"Zoom","横向滚动":"Horizontal scroll","换行排版":"Wrap layout",
 "松开鼠标，打开谱子":"Release to open score",
 "加载 GP 音色库":"Load GP soundbank","当前轨乐器":"Track instrument",
-"（内嵌采样）":"(built-in samples)","五线谱":"Staff notation","混音台":"Mixer",
+"（内嵌采样）":"(built-in samples)","五线谱":"Staff notation","混音台":"Mixer","Flat 直通（无染色，默认）":"Flat (direct, no coloration, default)","Flat 直通（无染色）":"Flat (direct, no coloration)",
 "预备拍":"Count-in","反复展开":"Expand repeats","速度训练":"Speed trainer",
 "每圈+":"Per loop +","移调":"Transpose","变调夹模拟":"Capo simulation","无":"None",
 "段落":"Section","跳转…":"Jump to…","音阶指板":"Scale fretboard","关":"Off",
@@ -7379,6 +8886,7 @@ Object.assign(I18N_ZH_EN,{
 "复制选区小节 (⌘C)":"Copy selected bars (Cmd+C)","粘贴到当前小节 (⌘V)":"Paste at current bar (Cmd+V)",
 "时值不足小节补休止":"Pad short bars with rests",
 "松开鼠标：打开谱子 / 批量导入曲库 / 加载伴奏音频":"Drop: open score / import to library / load backing audio","专注模式（F）：只留谱面与走带":"Focus mode (F): score + transport only","保存为 .gp 文件":"Save as .gp file","停止并回到选拍位置":"Stop and return to selected beat","切换技巧：":"Toggle technique: ","切换换行排版 / 横向滚动":"Toggle wrap layout / horizontal scroll","切换附点数量":"Cycle dotted notes","删除当前小节":"Delete current bar","删除当前拍":"Delete current beat","删除选中音符":"Delete selected note","加载本地 GP 音色库文件夹":"Load local GP soundbank folder","原曲伴奏：本地音频 / YouTube 同步":"Backing track: local audio / YouTube sync","回到播放位置":"Back to playback position","在当前小节后插入小节":"Insert bar after current","在当前拍前插入一拍":"Insert beat before current","在当前拍添加音符":"Add note at current beat","声卡监听、调音器与速度训练":"Audio interface monitoring, tuner, tempo trainer","复制拖选的小节（⌘C）":"Copy selected bars (Cmd+C)","导出 MIDI 文件":"Export MIDI file","导出 WAV / 分轨 / PDF / MusicXML":"Export WAV / stems / PDF / MusicXML","展开 / 收起底部面板":"Expand / collapse bottom panel","展开 / 收起指法区":"Expand / collapse fingering area","开启 / 关闭吉他监听":"Toggle guitar monitoring","当前和弦与和弦库":"Current chord and chord library","循环播放选定小节":"Loop selected bars","打开 Guitar Pro 谱子文件（也可拖进窗口）":"Open a Guitar Pro file (or drag it in)","把当前拍改为休止":"Turn current beat into a rest","按当前乐器自动选择指板 / 键盘":"Auto fretboard / keyboard by instrument","授权麦克风/声卡并列出设备":"Authorize mic/interface and list devices","撤销 (⌘Z)":"Undo (Cmd+Z)","播放 / 暂停（空格）":"Play / pause (Space)","播放时自动滚动跟随光标":"Auto-scroll to follow playback cursor","时值不足的小节自动补休止符":"Pad short bars with rests","显示吉他指板":"Show guitar fretboard","显示钢琴键盘":"Show piano keyboard","曲库：搜索 / 收藏 / 最近打开 / 批量导入":"Library: search / favorites / recent / import","混音台与当前音轨音色":"Mixer and current track tone","移调减一半音":"Transpose down a semitone","移调加一半音":"Transpose up a semitone","粘贴到当前小节（⌘V）":"Paste at current bar (Cmd+V)","编辑音符与技巧":"Edit notes and techniques","节拍器开关":"Toggle metronome","重做 (⇧⌘Z)":"Redo (Shift+Cmd+Z)","键盘优先编辑（E）":"Keyboard-first editing (E)","音色库与播放设置":"Soundbank and playback settings","音阶指板叠加":"Scale overlay on fretboard","外部插件（AU/VST）无法在网页版中加载；如需使用 AU 插件，请使用 Mac 原生版。":"External plug-ins (AU/VST) can't be loaded in the web version — use the Mac native app for AU plug-ins.","品位减一":"Fret -1","品位加一":"Fret +1",
+"Flat 直通（无染色，默认）":"Flat direct (no coloration, default)","Flat 直通":"Flat direct","音色":"Tone","乐器":"Instrument","声卡监听、调音器、速度训练与跟弹判定":"Monitoring, tuner, tempo trainer and play-along judging","当前和弦、和弦库与音阶指板":"Current chord, chord library and scale fretboard","音频 / 播放 / 谱面 / 练习 / 外观设置":"Audio / playback / score / practice / appearance settings","音色与音源：默认采样 / 外置 GP 音色库":"Tone and sound source: built-in samples / external GP soundbank",
 });
 const I18N_KEYS=Object.keys(I18N_ZH_EN).sort((a,b)=>b.length-a.length);
 const I18N_EN_ZH={};
@@ -7397,7 +8905,13 @@ function translateText(text,lang){
     if(!/[\u4e00-\u9fff]/.test(out)) return out;
     for(const k of I18N_KEYS) if(out.includes(k)) out=out.split(k).join(I18N_ZH_EN[k]);
   }else{
+    // 保护含英文的中文短语，避免 Flat 被反向词典误译为「偏低」
+    const keep="\uE000FLATDIRECT\uE001", keepFull="\uE000FLATFULL\uE001";
+    out=out.split("Flat direct (no coloration, default)").join(keepFull);
+    out=out.split("Flat 直通（无染色，默认）").join(keepFull);
+    out=out.split("Flat direct").join(keep).split("Flat 直通").join(keep);
     for(const k of I18N_REV_KEYS) if(out.includes(k)) out=out.split(k).join(I18N_EN_ZH[k]);
+    out=out.split(keepFull).join("Flat 直通（无染色，默认）").split(keep).join("Flat 直通");
   }
   return out;
 }
@@ -8199,6 +9713,27 @@ function top5DrawOverlay(ctx,layout,track,stringY,staffBottom,quarter){
       }
     }
   }
+  /* 框选多音高亮 + 框选矩形 */
+  if(typeof editMulti!=="undefined"&&editMulti.size){
+    ctx.strokeStyle="#ffc400";ctx.lineWidth=2;
+    for(const pos of layout.voice0Beats){
+      const system=layout.systems[pos.systemIndex];
+      if(system.y+system.height<viewTop||system.y>viewBottom) continue;
+      const beat=track.measures[pos.measureIndex].voices[0][pos.beatIndex];
+      for(const note of beat.notes){
+        if(!editMulti.has(multiKey(pos.measureIndex,pos.beatIndex,note.string))) continue;
+        ctx.beginPath();
+        ctx.arc(pos.x+pos.width/2,stringY(system,note.string),11,0,Math.PI*2);
+        ctx.stroke();
+      }
+    }
+  }
+  if(window.__marquee){
+    const r=window.__marquee;
+    ctx.fillStyle="rgba(74,158,255,0.15)";
+    ctx.strokeStyle="#4a9eff";ctx.lineWidth=1.5;
+    ctx.fillRect(r.x,r.y,r.w,r.h);ctx.strokeRect(r.x,r.y,r.w,r.h);
+  }
 }
 window.top5DrawOverlay=top5DrawOverlay;
 
@@ -8213,18 +9748,50 @@ function top5MeasureAtPoint(x,y){
   for(const m of ms) if(x>=m.x) best=m;
   return best.measureIndex;
 }
+function beatAtPoint(x,y){
+  const layout=state.layout; if(!layout) return null;
+  const system=layout.systems.find(sy=>y>=sy.y&&y<=sy.y+sy.height);
+  if(!system) return null;
+  const candidates=layout.beats.filter(b=>b.voiceIndex===0&&
+    b.measureIndex>=system.firstMeasure&&b.measureIndex<=system.lastMeasure);
+  if(!candidates.length) return null;
+  let best=candidates[0],bestDist=Infinity;
+  for(const b of candidates){
+    const d=Math.abs(b.x+b.width/2-x);
+    if(d<bestDist){bestDist=d;best=b;}
+  }
+  const relative=(y-system.y-layout.staffTopPadding)/layout.stringSpacing;
+  const string=clamp(Math.round(relative)+1,1,layout.stringCount);
+  return {measure:best.measureIndex,beat:best.beatIndex,string,system};
+}
 (function top5DragSelect(){
   let drag=null;
   els.canvas.addEventListener("pointerdown",e=>{
     if(e.button!==0&&e.pointerType==="mouse") return;
     const p=canvasPoint(e);
-    drag={x0:p.x,y0:p.y,m0:top5MeasureAtPoint(p.x,p.y),moved:false};
+    const at=beatAtPoint(p.x,p.y);
+    const track=currentTrack();
+    const beat=at&&track.measures[at.measure]&&
+      track.measures[at.measure].voices[0][at.beat];
+    const note=beat&&beat.notes.find(n=>n.string===at.string);
+    drag={x0:p.x,y0:p.y,m0:top5MeasureAtPoint(p.x,p.y),moved:false,
+      marquee:!!(e.shiftKey&&top5.editMode),
+      noteDrag:!!(top5.editMode&&note&&!e.shiftKey)?{...at}:null,
+      altDuration:!!e.altKey};
+    if(drag.marquee){editMulti.clear();window.__marquee=null;}
   });
   els.canvas.addEventListener("pointermove",e=>{
     if(!drag) return;
     const p=canvasPoint(e);
-    if(Math.abs(p.x-drag.x0)>14||Math.abs(p.y-drag.y0)>14) drag.moved=true;
-    if(!drag.moved||drag.m0===null) return;
+    if(Math.abs(p.x-drag.x0)>10||Math.abs(p.y-drag.y0)>10) drag.moved=true;
+    if(!drag.moved) return;
+    if(drag.marquee){
+      window.__marquee={x:Math.min(drag.x0,p.x),y:Math.min(drag.y0,p.y),
+        w:Math.abs(p.x-drag.x0),h:Math.abs(p.y-drag.y0)};
+      draw();return;
+    }
+    if(drag.noteDrag) return; /* 松手时落点生效 */
+    if(drag.m0===null) return;
     const m1=top5MeasureAtPoint(p.x,p.y);
     if(m1===null) return;
     top5.selRange={start:Math.min(drag.m0,m1),end:Math.max(drag.m0,m1)};
@@ -8232,8 +9799,68 @@ function top5MeasureAtPoint(x,y){
   });
   const finish=e=>{
     if(!drag) return;
-    const wasDrag=drag.moved&&top5.selRange;
-    drag=null;
+    const d=drag;drag=null;
+    const p=canvasPoint(e);
+    if(d.marquee&&d.moved){
+      const r=window.__marquee;window.__marquee=null;
+      const layout=state.layout,track=currentTrack();
+      editMulti.clear();
+      for(const pos of layout.voice0Beats){
+        const cx=pos.x+pos.width/2;
+        if(cx<r.x||cx>r.x+r.w) continue;
+        const system=layout.systems[pos.systemIndex];
+        const beat=track.measures[pos.measureIndex].voices[0][pos.beatIndex];
+        for(const note of beat.notes){
+          const ny=system.y+layout.staffTopPadding+
+            (note.string-1)*layout.stringSpacing;
+          if(ny>=r.y&&ny<=r.y+r.h)
+            editMulti.add(multiKey(pos.measureIndex,pos.beatIndex,note.string));
+        }
+      }
+      top5.suppressClick=true;
+      setTimeout(()=>{top5.suppressClick=false;},350);
+      toast(T("已框选 ","Selected ")+editMulti.size+
+        T(" 个音符（技法/力度/移调/剪切批量作用）"," notes (batch edit ready)"));
+      syncEditPanel();draw();return;
+    }
+    if(d.noteDrag&&d.moved){
+      top5.suppressClick=true;
+      setTimeout(()=>{top5.suppressClick=false;},350);
+      const track=currentTrack();
+      if(d.altDuration){
+        /* Alt+横拖：改时值，每 28px 一档 */
+        const steps=Math.round((p.x-d.x0)/28);
+        if(steps) mutate(()=>{
+          const beat=track.measures[d.noteDrag.measure].voices[0][d.noteDrag.beat];
+          const list=[1,2,4,8,16,32,64];
+          const i=clamp(list.indexOf(beat.duration)+steps,0,list.length-1);
+          beat.duration=list[i];
+          state.selection={measure:d.noteDrag.measure,
+            beat:d.noteDrag.beat,string:d.noteDrag.string};
+        });
+        syncEditPanel();draw();return;
+      }
+      const at=beatAtPoint(p.x,p.y);
+      if(at&&(at.measure!==d.noteDrag.measure||at.beat!==d.noteDrag.beat||
+              at.string!==d.noteDrag.string)){
+        mutate(()=>{
+          const from=track.measures[d.noteDrag.measure].voices[0][d.noteDrag.beat];
+          const idx=from.notes.findIndex(n=>n.string===d.noteDrag.string);
+          if(idx<0) return;
+          const [note]=from.notes.splice(idx,1);
+          if(!from.notes.length) from.isRest=true;
+          note.string=at.string;
+          const to=track.measures[at.measure].voices[0][at.beat];
+          to.notes=to.notes.filter(n=>n.string!==at.string);
+          to.notes.push(note);to.isRest=false;
+          state.selection={measure:at.measure,beat:at.beat,string:at.string};
+        },true);
+        toast(T("已移动音符到小节 ","Moved note to bar ")+(at.measure+1)+
+          T(" 第 "," beat ")+(at.beat+1)+T(" 拍",""));
+      }
+      syncEditPanel();draw();return;
+    }
+    const wasDrag=d.moved&&top5.selRange&&!d.marquee&&!d.noteDrag;
     if(wasDrag){
       top5.suppressClick=true;
       setTimeout(()=>{ top5.suppressClick=false; },350);
@@ -8241,7 +9868,7 @@ function top5MeasureAtPoint(x,y){
     }
   };
   els.canvas.addEventListener("pointerup",finish);
-  els.canvas.addEventListener("pointercancel",()=>{ drag=null; });
+  els.canvas.addEventListener("pointercancel",()=>{drag=null;window.__marquee=null;});
 })();
 
 /* ---------- 键盘优先编辑 ---------- */
@@ -8266,6 +9893,7 @@ function top5WriteNote(string,fret){
       beat.notes.push(note); beat.isRest=false;
     }else note.fret=clamp(fret,0,36);
   },true);
+  advanceAfterWrite();
 }
 const TOP5_TECH_KEYS={b:"bend",s:"slide",v:"vibrato",x:"dead",p:"palmMute"};
 function top5ToggleTechKey(key){
@@ -8288,6 +9916,7 @@ function top5ToggleTechKey(key){
   if(n2) toast(T("技巧：","Technique: ")+(n2.tech.join(", ")||T("无","none")));
 }
 function top5CopySelection(){
+  window.top5CopySelection=top5CopySelection;
   const range=top5.selRange||
     {start:state.selection.measure,end:state.selection.measure};
   const track=currentTrack();
@@ -8360,6 +9989,23 @@ window.addEventListener("keydown",event=>{
   if((event.metaKey||event.ctrlKey)&&key.toLowerCase()==="v"&&top5.clipboard){
     event.preventDefault(); top5PasteSelection(); return;
   }
+  if((event.metaKey||event.ctrlKey)&&key.toLowerCase()==="c"&&editMulti.size){
+    event.preventDefault(); top5CopySelection(); return;
+  }
+  if((event.metaKey||event.ctrlKey)&&key.toLowerCase()==="x"){
+    event.preventDefault(); const b=$("cutSelBtn"); if(b) b.click(); return;
+  }
+  if((event.metaKey||event.ctrlKey)&&key.toLowerCase()==="a"&&top5.editMode){
+    event.preventDefault(); editMulti.clear();
+    const track=currentTrack();
+    const voice=track.measures[state.selection.measure].voices[0]||[];
+    voice.forEach((beat,bi)=>beat.notes.forEach(note=>
+      editMulti.add(multiKey(state.selection.measure,bi,note.string))));
+    syncEditPanel();draw();return;
+  }
+  if((event.metaKey||event.ctrlKey)&&key.toLowerCase()==="d"&&top5.editMode){
+    event.preventDefault(); editDuplicateMeasure(); return;
+  }
   if(event.metaKey||event.ctrlKey||event.altKey) return;
   if(key==="Escape"){
     if(top5.focusMode) top5SetFocus(false);
@@ -8385,6 +10031,40 @@ window.addEventListener("keydown",event=>{
   if(lower==="f"&&key.length===1&&!top5.editMode){ top5SetFocus(!top5.focusMode); return; }
   if(top5.editMode&&key.length===1&&(lower==="h"||TOP5_TECH_KEYS[lower])){
     event.preventDefault(); top5ToggleTechKey(lower); return;
+  }
+  if(top5.editMode&&key.length===1){
+    const beat=selectedBeat();
+    const techMap={g:"harmonic",l:"letRing",t:"tie"};
+    if(techMap[lower]){
+      event.preventDefault();
+      const note=selectedNote();
+      if(note) mutate(()=>{
+        const i=note.tech.indexOf(techMap[lower]);
+        if(i>=0) note.tech.splice(i,1); else note.tech.push(techMap[lower]);
+      },true);
+      return;
+    }
+    switch(lower){
+      case "q": event.preventDefault(); editQuantize(); return;
+      case "d": event.preventDefault(); editDuplicateMeasure(); return;
+      case "r": event.preventDefault(); $("restBtn").click(); return;
+      case "n": event.preventDefault(); $("addNoteBtn").click(); return;
+      case ";": event.preventDefault(); $("dotsBtn").click(); return;
+      case "'": {
+        event.preventDefault(); if(!beat) return;
+        const cycle=[[0,0],[3,2],[5,4],[6,4],[7,4],[9,8]];
+        const i=cycle.findIndex(c=>c[0]===(beat.tupletNotes||0));
+        const next=cycle[(i+1)%cycle.length];
+        mutate(()=>{beat.tupletNotes=next[0];beat.tupletInTimeOf=next[1];});
+        return;}
+      case ",": case ".": {
+        event.preventDefault(); if(!beat) return;
+        const list=[1,2,4,8,16,32,64];
+        const i=clamp(list.indexOf(beat.duration)+(lower==="."?1:-1),
+          0,list.length-1);
+        mutate(()=>{beat.duration=list[i];});
+        return;}
+    }
   }
   if(!top5.editMode&&lower==="s"&&key.length===1){
     event.preventDefault(); top5SkipIntro(); return;
@@ -8556,11 +10236,11 @@ function top5MusicXml(){
   let xml='<?xml version="1.0" encoding="UTF-8"?>\n'+
     '<!DOCTYPE score-partwise PUBLIC "-//Recordare//DTD MusicXML 3.1 Partwise//EN" '+
     '"http://www.musicxml.org/dtds/partwise.dtd">\n'+
-    "<!-- GuitarProReader MusicXML export. Known losses are reported in the app. -->\n"+
+    "<!-- InstPro MusicXML export. Known losses are reported in the app. -->\n"+
     '<score-partwise version="3.1">\n';
   if(score.title) xml+="<work><work-title>"+esc(score.title)+"</work-title></work>\n";
   if(score.artist) xml+='<identification><creator type="composer">'+esc(score.artist)+
-    "</creator><encoding><software>GuitarProReader</software></encoding></identification>\n";
+    "</creator><encoding><software>InstPro</software></encoding></identification>\n";
   xml+="<part-list>\n";
   score.tracks.forEach((t,i)=>{
     xml+='<score-part id="P'+(i+1)+'"><part-name>'+esc(t.name)+"</part-name>"+
@@ -8786,7 +10466,7 @@ function top5BuildPrintArea(allTracks){
             }
             for(const note of beat.notes){
               const y=stringY(system,clamp(note.string,1,layout.stringCount));
-              const label=note.tech.includes("dead")?"×"
+              const label=note.tech.includes("dead")?"x"
                 :track.isPercussion
                   ?drumLabel(GPCore.notePitch(track,note))
                   :String(note.fret);
@@ -9653,15 +11333,9 @@ function judgeBuildUI(){
   const hud=document.createElement("div");
   hud.id="judgeHud"; hud.hidden=true;
   document.getElementById("scoreWrap").appendChild(hud);
-  // 底部新页签「跟弹」
-  const tabs=document.querySelector(".tabs");
-  const tabBtn=document.createElement("button");
-  tabBtn.dataset.tab="judge"; tabBtn.id="judgeTabBtn"; tabBtn.textContent=T("跟弹","Play-along");
-  tabBtn.title=T("跟弹判定：弹对音符给反馈","Play-along judging");
-  tabs.appendChild(tabBtn);
-  if(!BOTTOM_TABS.includes("judge")) BOTTOM_TABS.push("judge");
+  // 跟弹判定并入「乐器」页签（底部标签统一六个，不再单独占页签）
   const page=document.createElement("div");
-  page.id="tab-judge"; page.className="tabPage"; page.hidden=true;
+  page.id="tab-judge"; page.className="judgeSection";
   page.innerHTML=
     '<div class="tabCols"><div class="tabCol wide">'+
     '<p class="sectionTitle">'+T("跟弹判定（弹对音符反馈）","Play-along judging")+"</p>"+
@@ -9696,13 +11370,9 @@ function judgeBuildUI(){
         "Input uses the interface/channel chosen in Practice; it shares the monitor input if monitoring is on, otherwise opens input without playback to avoid feedback. "+
         "Chords are detected best-effort from spectral peaks (about 60% of notes sounding counts); single notes are most accurate. Headphones recommended so backing audio doesn't leak into the mic.")+
     "</p></div></div>";
-  document.getElementById("bottomBody").appendChild(page);
-  tabBtn.addEventListener("click",()=>{
-    const panel=document.getElementById("bottomPanel");
-    if(!panel.classList.contains("collapsed")&&tabBtn.classList.contains("on"))
-      collapseBottomPanel();
-    else openBottomTab("judge");
-  });
+  const liveTab=document.getElementById("tab-live");
+  if(liveTab) liveTab.appendChild(page);
+  else document.getElementById("bottomBody").appendChild(page);
   document.getElementById("judgeToggleBtn").addEventListener("click",()=>
     judgeEnable(!judge.enabled));
   document.getElementById("judgeResetBtn").addEventListener("click",()=>{
@@ -9756,6 +11426,220 @@ if(_judgeLangSel) _judgeLangSel.addEventListener("change",()=>setTimeout(()=>{
   if(b) b.textContent=T("跟弹","Play-along");
   judgeUpdatePanel();
 },0));
+
+/* ---------- 设置页：分组设置镜像同步 + 持久化（gpr.settings） ----------
+   默认合理：平衡档音频、自动每行小节、技法全部显示、深色标准字号；
+   已保存偏好优先，恢复时不写回覆盖。 */
+function initSettings(){
+  const $s=id=>document.getElementById(id);
+  let saved={};
+  try{ saved=JSON.parse(localStorage.getItem("gpr.settings")||"{}"); }catch(e){}
+  const persist=patch=>{
+    Object.assign(saved,patch);
+    try{ localStorage.setItem("gpr.settings",JSON.stringify(saved)); }catch(e){}
+  };
+  let syncing=false;
+  const mirrorSelect=(aId,bId)=>{
+    const a=$s(aId),b=$s(bId); if(!a||!b) return;
+    const link=(src,dst)=>src.addEventListener("change",()=>{
+      if(syncing) return; syncing=true;
+      dst.value=src.value;
+      dst.dispatchEvent(new Event("change",{bubbles:true}));
+      syncing=false;
+    });
+    link(a,b); link(b,a);
+    a.value=b.value;
+  };
+  const mirrorCheckbox=(aId,bId)=>{
+    const a=$s(aId),b=$s(bId); if(!a||!b) return;
+    const link=(src,dst)=>src.addEventListener("change",()=>{
+      if(syncing) return; syncing=true;
+      dst.checked=src.checked;
+      dst.dispatchEvent(new Event("change",{bubbles:true}));
+      syncing=false;
+    });
+    link(a,b); link(b,a);
+    a.checked=b.checked;
+  };
+  // 音频（与乐器页签同步）
+  mirrorSelect("setBufferSizeSelect","bufferSizeSelect");
+  mirrorSelect("setSampleRateSelect","sampleRateSelect");
+  mirrorCheckbox("setLowLatencyToggle","lowLatencyToggle");
+  mirrorCheckbox("setCpuProtectToggle","cpuProtectToggle");
+  mirrorSelect("setLivePresetSelect","livePresetSelect");
+  const copyDeviceOptions=()=>{
+    for(const [srcId,dstId] of [["inputDeviceSelect","setInputDeviceSelect"],
+                                 ["outputDeviceSelect","setOutputDeviceSelect"]]){
+      const src=$s(srcId),dst=$s(dstId); if(!src||!dst) continue;
+      dst.innerHTML=src.innerHTML; dst.value=src.value;
+    }
+  };
+  copyDeviceOptions();
+  mirrorSelect("setInputDeviceSelect","inputDeviceSelect");
+  mirrorSelect("setOutputDeviceSelect","outputDeviceSelect");
+  const settingsTabBtn=document.querySelector('[data-tab="settings"]');
+  if(settingsTabBtn) settingsTabBtn.addEventListener("click",copyDeviceOptions);
+  // 播放
+  mirrorSelect("setCursorModeSelect","cursorModeSelect");
+  mirrorCheckbox("setCountInToggle","proCountIn");
+  const followToggle=$s("setFollowToggle"),followBtn=$s("followBtn");
+  if(followToggle&&followBtn){
+    followToggle.checked=state.follow;
+    followToggle.addEventListener("change",()=>{
+      if(state.follow!==followToggle.checked) followBtn.click();
+    });
+    followBtn.addEventListener("click",()=>{
+      setTimeout(()=>{ followToggle.checked=state.follow; },0);
+    });
+  }
+  const metroToggle=$s("setMetronomeToggle"),metroBtn=$s("metronomeBtn");
+  if(metroToggle&&metroBtn){
+    metroToggle.checked=!!state.metronome;
+    metroToggle.addEventListener("change",()=>{
+      if(!!state.metronome!==metroToggle.checked) metroBtn.click();
+    });
+    metroBtn.addEventListener("click",()=>{
+      setTimeout(()=>{ metroToggle.checked=!!state.metronome; },0);
+    });
+  }
+  const speedEl=$s("setDefaultSpeed"),speedOut=$s("o-setDefaultSpeed");
+  const applySpeed=v=>{
+    state.speed=v;
+    const range=$s("speedRange");
+    if(range) range.value=v;
+    const label=$s("speedLabel");
+    if(label) label.textContent=Math.round(v*100)+"%";
+    if(speedOut) speedOut.textContent=Math.round(v*100)+"%";
+  };
+  if(speedEl){
+    const v=parseFloat(saved.defaultSpeed);
+    speedEl.value=Number.isFinite(v)?v:1;
+    applySpeed(parseFloat(speedEl.value)||1);
+    speedEl.addEventListener("input",()=>{
+      const val=parseFloat(speedEl.value)||1;
+      applySpeed(val); persist({defaultSpeed:val});
+      if(playback.playing) startPlayback(currentQuarter());
+    });
+  }
+  // 谱面
+  const barsEl=$s("setBarsPerRowSelect");
+  state.barsPerRow=parseInt(saved.barsPerRow,10)||0;
+  if(barsEl){
+    barsEl.value=String(state.barsPerRow);
+    barsEl.addEventListener("change",()=>{
+      state.barsPerRow=parseInt(barsEl.value,10)||0;
+      persist({barsPerRow:state.barsPerRow});
+      computeLayout(); draw();
+    });
+  }
+  mirrorSelect("setZoomStepSelect","zoomStepSelect");
+  mirrorCheckbox("setStaffToggle","proStaff");
+  mirrorCheckbox("setChordsToggle","showChords");
+  const techEl=$s("setTechDisplaySelect");
+  state.techDisplay=saved.techDisplay||"full";
+  if(techEl){
+    techEl.value=state.techDisplay;
+    techEl.addEventListener("change",()=>{
+      state.techDisplay=techEl.value;
+      persist({techDisplay:state.techDisplay});
+      draw();
+    });
+  }
+  // 练习（跟弹判定，与跟弹页签同步）
+  if(window.judge){
+    if(Number.isFinite(saved.judgeTol)) judge.tolCents=saved.judgeTol;
+    if(Number.isFinite(saved.judgeWin)) judge.windowMs=saved.judgeWin;
+    if(saved.judgeMode) judge.mode=saved.judgeMode;
+    const tolEl=$s("setJudgeTol"),winEl=$s("setJudgeWin"),
+          modeEl=$s("setJudgeModeSelect");
+    if(tolEl){ tolEl.value=judge.tolCents;
+      $s("o-setJudgeTol").textContent=judge.tolCents; }
+    if(winEl){ winEl.value=judge.windowMs;
+      $s("o-setJudgeWin").textContent=judge.windowMs; }
+    if(modeEl) modeEl.value=judge.mode;
+    const judgeTol=$s("judgeTol"),judgeWin=$s("judgeWin"),
+          judgeMode=$s("judgeModeSelect");
+    if(judgeTol){ judgeTol.value=judge.tolCents;
+      const o=$s("o-judgeTol"); if(o) o.textContent=judge.tolCents; }
+    if(judgeWin){ judgeWin.value=judge.windowMs;
+      const o=$s("o-judgeWin"); if(o) o.textContent=judge.windowMs; }
+    if(judgeMode) judgeMode.value=judge.mode;
+    if(tolEl) tolEl.addEventListener("input",()=>{
+      judge.tolCents=parseInt(tolEl.value,10);
+      $s("o-setJudgeTol").textContent=judge.tolCents;
+      if(judgeTol){ judgeTol.value=judge.tolCents;
+        const o=$s("o-judgeTol"); if(o) o.textContent=judge.tolCents; }
+      persist({judgeTol:judge.tolCents});
+    });
+    if(winEl) winEl.addEventListener("input",()=>{
+      judge.windowMs=parseInt(winEl.value,10);
+      $s("o-setJudgeWin").textContent=judge.windowMs;
+      if(judgeWin){ judgeWin.value=judge.windowMs;
+        const o=$s("o-judgeWin"); if(o) o.textContent=judge.windowMs; }
+      persist({judgeWin:judge.windowMs});
+    });
+    if(modeEl) modeEl.addEventListener("change",()=>{
+      judge.mode=modeEl.value; judge.waitPlaying=false;
+      if(judgeMode) judgeMode.value=judge.mode;
+      persist({judgeMode:judge.mode});
+      if(window.judgeUpdatePanel) judgeUpdatePanel();
+      draw();
+    });
+  }
+  // 外观
+  const themeEl=$s("setThemeSelect");
+  const applyTheme=name=>{
+    document.body.dataset.theme=name||"dark";
+    state._scoreBg=getComputedStyle(document.body)
+      .getPropertyValue("--score").trim()||"#2a2a2a";
+  };
+  applyTheme(saved.theme||"dark");
+  if(themeEl){
+    themeEl.value=saved.theme||"dark";
+    themeEl.addEventListener("change",()=>{
+      applyTheme(themeEl.value);
+      persist({theme:themeEl.value});
+      draw();
+    });
+  }
+  const fontEl=$s("setFontSizeSelect");
+  const applyFont=name=>{
+    const map={compact:[12,0.92],standard:[13,1],large:[14.5,1.12]};
+    const [px,scale]=map[name]||map.standard;
+    document.body.style.fontSize=px+"px";
+    state.fontScale=scale;
+  };
+  applyFont(saved.fontSize||"standard");
+  if(fontEl){
+    fontEl.value=saved.fontSize||"standard";
+    fontEl.addEventListener("change",()=>{
+      applyFont(fontEl.value);
+      persist({fontSize:fontEl.value});
+      computeLayout(); draw();
+    });
+  }
+  mirrorSelect("setLangSelect","langSelect");
+  mirrorSelect("setSoundSourceSelect","soundSourceGlobal");
+  // 音色页签快捷入口
+  const toneMixer=$s("toneOpenMixerBtn");
+  if(toneMixer) toneMixer.addEventListener("click",()=>openBottomTab("mixer"));
+  const toneLive=$s("toneOpenLiveBtn");
+  if(toneLive) toneLive.addEventListener("click",()=>openBottomTab("live"));
+  const setTone=$s("setToneTabBtn");
+  if(setTone) setTone.addEventListener("click",()=>openBottomTab("tone"));
+  // 曲库
+  const libBtn=$s("setLibraryBtn");
+  if(libBtn) libBtn.addEventListener("click",()=>{
+    const b=$s("libraryBtn"); if(b) b.click();
+  });
+  const libImport=$s("setLibraryImportBtn");
+  if(libImport) libImport.addEventListener("click",()=>{
+    const b=$s("libImportBtn");
+    if(b) b.click();
+    else { const lb=$s("libraryBtn"); if(lb) lb.click(); }
+  });
+}
+initSettings();
 
 initTonePanel();
 initEditPanel();

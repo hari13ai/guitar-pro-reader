@@ -296,6 +296,35 @@ for token in ["xcodebuild", "-scheme GuitarProReader",
               "-configuration Release", "CODE_SIGN_IDENTITY=-", "ditto"]:
     check(token in script_text, f"build_app.sh missing: {token}")
 
+# --- InstPro rename (display/product name; internal target stays) ---
+check(pbx.count("PRODUCT_NAME = InstPro;") == 2,
+      "pbxproj PRODUCT_NAME is not InstPro in both configurations")
+check("path = InstPro.app;" in pbx,
+      "pbxproj product reference is not InstPro.app")
+with open(ROOT / "Info.plist", "rb") as handle:
+    bundle_info = plistlib.load(handle)
+check(bundle_info.get("CFBundleDisplayName") == "InstPro",
+      "Info.plist CFBundleDisplayName is not InstPro")
+check(bundle_info.get("CFBundleName") in ("InstPro", "$(PRODUCT_NAME)"),
+      "Info.plist CFBundleName does not resolve to InstPro")
+workflow = (ROOT / ".github/workflows/build-mac.yml").read_text()
+for token in ["Release/InstPro.app", "dist/InstPro-mac.zip",
+              "name: InstPro-mac"]:
+    check(token in workflow, f"workflow missing: {token}")
+check("GuitarProReader-mac" not in workflow
+      and "GuitarProReader.app" not in workflow,
+      "workflow still references old product name")
+check("InstPro.app" in script_text and "InstPro-mac.zip" in script_text,
+      "build_app.sh deliverable names are not InstPro")
+app_swift = (ROOT / "Sources/GPApp/GuitarProReaderApp.swift").read_text()
+check('WindowGroup("InstPro")' in app_swift,
+      "window title is not InstPro")
+html = (ROOT / "Resources/GuitarProReader.html").read_text(
+    encoding="utf-8", errors="ignore")
+check("<title>InstPro" in html, "web title is not InstPro")
+check("GuitarProReader" not in html,
+      "web version still mentions GuitarProReader")
+
 # --- report ---
 print(f"Swift files: {len(swift_files)} "
       f"({sum(len(p.read_text().splitlines()) for p in swift_files)} lines)")

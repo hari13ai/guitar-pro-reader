@@ -100,6 +100,21 @@ public struct Technique: OptionSet, Codable, Hashable, Sendable {
     public static let accentuated = Technique(rawValue: 1 << 10)
     public static let tie = Technique(rawValue: 1 << 11)
     public static let staccato = Technique(rawValue: 1 << 12)
+    /// Heavy accent (GP note flag 0x02 / GPIF HeavyAccent), drawn
+    /// as ^ instead of the plain accent's >.
+    public static let heavyAccent = Technique(rawValue: 1 << 13)
+    /// Beat-level fade-in / volume swell (GP3-5 beat effect 0x10),
+    /// stored on the beat's notes like beat vibrato/harmonic.
+    public static let fadeIn = Technique(rawValue: 1 << 14)
+}
+
+/// Crescendo/decrescendo hairpin marked on a beat (GPIF
+/// `<Hairpin>Crescendo|Decrescendo</Hairpin>`, one per beat under
+/// the hairpin; GP3-5 has no hairpin, only fade-in). Rendered as a
+/// wedge spanning the run of same-kind beats.
+public enum Hairpin: String, Codable, Sendable {
+    case crescendo
+    case decrescendo
 }
 
 public struct Note: Codable, Equatable, Identifiable, Sendable {
@@ -144,12 +159,15 @@ public struct Beat: Codable, Equatable, Identifiable, Sendable {
     public var chordName: String?
     public var chordFrets: [Int]
     public var chordBaseFret: Int
+    /// Hairpin (渐强/渐弱) covering this beat, if any. Optional so
+    /// scores encoded before this field existed still decode.
+    public var hairpin: Hairpin?
 
     public init(id: UUID = UUID(), duration: NoteDuration = .quarter, dots: Int = 0,
                 tupletNotes: Int = 0, tupletInTimeOf: Int = 0,
                 isRest: Bool = false, notes: [Note] = [], text: String? = nil,
                 chordName: String? = nil, chordFrets: [Int] = [],
-                chordBaseFret: Int = 0) {
+                chordBaseFret: Int = 0, hairpin: Hairpin? = nil) {
         self.id = id
         self.duration = duration
         self.dots = dots
@@ -161,6 +179,7 @@ public struct Beat: Codable, Equatable, Identifiable, Sendable {
         self.chordName = chordName
         self.chordFrets = chordFrets
         self.chordBaseFret = chordBaseFret
+        self.hairpin = hairpin
     }
 
     public var quarterNotes: Double {
@@ -546,7 +565,7 @@ public struct Score: Codable, Equatable, Sendable {
             beat(.eighth, [(2, 13)]),
             beat(.half, [(2, 12)]),
         ]])
-        var score = Score(title: "Demo Riff", artist: "GuitarProReader",
+        var score = Score(title: "Demo Riff", artist: "InstPro",
                           tempo: 112, sourceFormat: "demo")
         score.tempoMap = [TempoPoint(quarter: 0, bpm: 112)]
         score.tracks = [

@@ -1,4 +1,6 @@
-# GuitarProReader（原生版 macOS / iPadOS）
+# InstPro（原生版 macOS / iPadOS）
+
+工程内部 target / scheme 名仍为 `GuitarProReader`，产物 App 名为 `InstPro.app`（`PRODUCT_NAME = InstPro`）。
 
 原生 SwiftUI 程序：打开 Guitar Pro 谱子（`.gp` / `.gpx` / `.gp5` / `.gp4` / `.gp3` / `.gtp`），
 Logic Pro 式深灰分层界面（顶部控制栏 + LCD、左侧音轨列表、中央谱面、右侧检查器、底部页签面板）、深色六线谱 + 五线谱、可折叠指法区（指板/琴键高亮）、和弦识别与指法图、采样 + 合成播放、
@@ -25,8 +27,8 @@ chmod +x build_app.sh
 
 产出：
 
-- `build/DerivedData/Build/Products/Release/GuitarProReader.app`
-- `dist/GuitarProReader-mac.zip`
+- `build/DerivedData/Build/Products/Release/InstPro.app`
+- `dist/InstPro-mac.zip`
 
 签名方式：**ad-hoc 本地签名**（`CODE_SIGN_IDENTITY=-`，工程里已设好），不需要开发者账号、
 不需要证书。首次启动若被 Gatekeeper 拦：右键点 App →「打开」→ 再点「打开」；
@@ -56,7 +58,7 @@ chmod +x build_app.sh
 ## 3. 权限说明
 
 - **麦克风/声卡输入**：练琴监听、调音器与跟弹判定需要。首次点「开始监听」时系统会弹窗，选允许。音频只在本机实时分析，不录音、不上传。
-  macOS 若误拒：系统设置 → 隐私与安全性 → 麦克风 → 勾选 GuitarProReader。
+  macOS 若误拒：系统设置 → 隐私与安全性 → 麦克风 → 勾选 InstPro。
   iPad：设置 → 隐私与安全性 → 麦克风。
 - **文件访问**：打开谱子、保存/导出、选择 GP 音色库文件夹都走系统文件选择器；
   macOS 沙盒下只访问你选过的文件。GP 音色库文件夹会被记住（安全书签），下次启动自动恢复。

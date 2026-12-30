@@ -37,20 +37,26 @@ struct FolderDocument: FileDocument {
     }
 }
 
+/// Bottom panel tabs, unified: mixer / tone (sound source) /
+/// instrument / edit / chords / settings. Tone and sound-source
+/// options live here, not scattered in the inspector above;
+/// scale + transpose/capo sit inside the chords tab.
 enum BottomTab: String, CaseIterable {
-    case mixer, edit, chords, scale, practice, settings
+    case mixer, tone, instrument, edit, chords, settings
 }
 
 /// Logic-style layout:
-/// - top compact control bar: view buttons (left), LCD display
-///   (center), transport (right)
+/// - top two rows on an 8 pt grid: toolbar (file group | centered
+///   LCD | language/settings), then transport row (play | loop &
+///   metronome | speed | zoom & follow | view groups, score title
+///   trailing)
 /// - left track list (color bar / name / M / S / mini volume),
 ///   collapsible
 /// - center score area with a collapsible fingering strip above it
-/// - right inspector (selected track/note + tone), collapsible,
+/// - right inspector (selected track/note summary), collapsible,
 ///   sheet on narrow widths
-/// - bottom tabbed panel (mixer / edit / chords / scale / practice /
-///   settings), collapsible and height-adjustable
+/// - bottom tabbed panel (mixer / tone-source / instrument / edit /
+///   chords / settings), collapsible and height-adjustable
 /// Play/pause transport button. Observes playback directly so the
 /// 15 Hz coarse publish redraws only this button, not ContentView.
 private struct PlayTransportButton: View {
@@ -69,7 +75,8 @@ private struct PlayTransportButton: View {
                                  ? Theme.secondaryText.opacity(0.4)
                                  : playback.isPlaying
                                      ? Theme.playGreen : Theme.text)
-                .frame(width: 30, height: 24)
+                .frame(width: LayoutGrid.control,
+                       height: LayoutGrid.control)
                 .cornerRadius(Theme.controlRadius)
                 .contentShape(Rectangle())
         }
@@ -174,6 +181,7 @@ private var keySignatureText: String {
 }
 
 private func lcdCell(_ label: String, _ value: String,
+                     width: CGFloat,
                      large: Bool = false) -> some View {
     VStack(spacing: 0) {
         Text(label)
@@ -188,30 +196,36 @@ private func lcdCell(_ label: String, _ value: String,
             .lineLimit(1)
             .minimumScaleFactor(0.7)
     }
-    .padding(.horizontal, 9)
+    .padding(.horizontal, LayoutGrid.gap)
+    .frame(minWidth: width)
 }
 
 var body: some View {
     HStack(spacing: 0) {
-        lcdCell(language.t(.barBeat), barBeatText, large: true)
+        lcdCell(language.t(.barBeat), barBeatText, width: 56,
+                large: true)
         lcdDivider
         lcdCell(language.t(.tempo),
-                "\(Int(effectiveTempo.rounded())) BPM")
+                "\(Int(effectiveTempo.rounded())) BPM", width: 80)
         if !compact {
             lcdDivider
             lcdCell(language.t(.timeSignature),
                     "\(displayMeasure?.timeSignatureNumerator ?? 4)/"
-                    + "\(displayMeasure?.timeSignatureDenominator ?? 4)")
+                    + "\(displayMeasure?.timeSignatureDenominator ?? 4)",
+                    width: 52)
             lcdDivider
-            lcdCell(language.t(.keySignature), keySignatureText)
+            lcdCell(language.t(.keySignature), keySignatureText,
+                    width: 48)
             lcdDivider
             lcdCell(language.t(.speed),
-                    "\(Int((store.speed * 100).rounded()))%")
+                    "\(Int((store.speed * 100).rounded()))%",
+                    width: 52)
             lcdDivider
-            lcdCell(language.t(.positionTime), positionText)
+            lcdCell(language.t(.positionTime), positionText,
+                    width: 112)
         }
     }
-    .padding(.vertical, 4)
+    .frame(height: 40)
     .background(Theme.lcdBackground)
     .cornerRadius(Theme.panelRadius)
     .overlay(RoundedRectangle(cornerRadius: Theme.panelRadius)
@@ -220,7 +234,7 @@ var body: some View {
 
 private var lcdDivider: some View {
     Rectangle().fill(Theme.lcdLabel.opacity(0.25))
-        .frame(width: 1, height: 30)
+        .frame(width: 1, height: 24)
 }
 
 private var positionText: String {
@@ -258,7 +272,7 @@ struct ContentView: View {
     @State private var showInspectorSheet = false
     @State private var bottomTab: BottomTab = .mixer
     @State private var bottomPanelOpen = false
-    @State private var bottomPanelHeight: CGFloat = 276
+    @State private var bottomPanelHeight: CGFloat = 360
     @State private var bottomDragStartHeight: CGFloat? = nil
     @State private var exportDocument = DataDocument(data: Data())
     @State private var showExporter = false
@@ -375,12 +389,8 @@ struct ContentView: View {
     private var mainLayoutWithImporters: some View {
         GeometryReader { geometry in
             let wide = geometry.size.width >= 1080
-            // Compact LCD well before the chrome buttons + full LCD
-            // overflow the bar and squeeze its text in half.
-            let compact = geometry.size.width < 1180
             VStack(spacing: 0) {
-                controlBar(wide: wide, compact: compact)
-                hairline
+                topBars(width: geometry.size.width, wide: wide)
                 if store.focusMode {
                     // Focus mode: score + transport only, panels and
                     // fingering strip hidden, screen kept awake.
@@ -493,12 +503,27 @@ struct ContentView: View {
                       document: exportDocument,
                       contentType: exportContentType,
                       defaultFilename: exportFilename) { result in
+            let finishedKind = exportKind
             switch result {
             case .success:
                 store.toastMessage = language.t(exportToastKey)
-                if exportKind == .gp { store.isDirty = false }
+                if finishedKind == .gp {
+                    store.isDirty = false
+                    NotificationCenter.default.post(
+                        name: .saveGpFinished,
+                        object: NSNumber(value: true))
+                }
             case .failure(let error):
-                store.errorMessage = error.localizedDescription
+                if finishedKind == .gp {
+                    NotificationCenter.default.post(
+                        name: .saveGpFinished,
+                        object: NSNumber(value: false))
+                }
+                // Cancelling the panel is not an error (and, from
+                // the close/quit prompt, it aborts the close).
+                if (error as NSError).code != NSUserCancelledError {
+                    store.errorMessage = error.localizedDescription
+                }
             }
                     exportKind = nil
                 }
@@ -587,7 +612,8 @@ struct ContentView: View {
                 .foregroundStyle(disabled ? Theme.secondaryText.opacity(0.4)
                                  : (tint ?? (isOn ? Theme.text
                                                   : Theme.secondaryText)))
-                .frame(width: 30, height: 24)
+                .frame(width: LayoutGrid.control,
+                       height: LayoutGrid.control)
                 .background(isOn ? Theme.selectionBlue.opacity(0.38)
                                  : Color.clear)
                 .cornerRadius(Theme.controlRadius)
@@ -646,13 +672,59 @@ struct ContentView: View {
             .foregroundStyle(store.canPlayOrExport
                              ? Theme.secondaryText
                              : Theme.secondaryText.opacity(0.4))
-            .frame(width: 30, height: 24)
+            .frame(width: LayoutGrid.control,
+                   height: LayoutGrid.control)
             .contentShape(Rectangle())
     }
 
-    private func controlBar(wide: Bool, compact: Bool) -> some View {
-        HStack(spacing: compact ? 2 : 5) {
-            // File + view buttons (left)
+    // MARK: Top two rows (toolbar + transport)
+
+    /// Two stacked rows on the 8 pt grid, Logic/Guitar Pro style.
+    /// Row 1: file group | LCD (centered by equal side groups) |
+    /// language + settings. Row 2: play | loop & metronome | speed |
+    /// zoom & follow | view, score title trailing. Every control is
+    /// 32 pt tall; groups are separated by a hairline in a 16 pt
+    /// slot. Below the width where row 2 fits (920, under the 900 pt
+    /// macOS minimum only on iPad split view) it scrolls sideways
+    /// instead of compressing or overlapping controls.
+    private func topBars(width: CGFloat, wide: Bool) -> some View {
+        VStack(spacing: 0) {
+            toolbarRow(width: width)
+            hairline
+            if width >= 920 {
+                transportRow(wide: wide, flexibleTitle: true)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    transportRow(wide: wide, flexibleTitle: false)
+                }
+            }
+            hairline
+        }
+        .background(Theme.controlBar)
+    }
+
+    private func toolbarRow(width: CGFloat) -> some View {
+        // Full LCD (405) + equal 176 pt side groups fit the 900 pt
+        // minimum window; compact LCD only on narrow iPad widths,
+        // where the language menu also drops its text label.
+        let compactLCD = width < 820
+        let narrow = width < 640
+        return HStack(spacing: LayoutGrid.gap) {
+            fileGroup
+                .frame(width: narrow ? nil : 176, alignment: .leading)
+            Spacer(minLength: 0)
+            LCDView(store: store, playback: store.playback,
+                    compact: compactLCD)
+            Spacer(minLength: 0)
+            languageSettingsGroup(showLabel: !narrow)
+                .frame(width: narrow ? nil : 176, alignment: .trailing)
+        }
+        .padding(.horizontal, LayoutGrid.edge)
+        .padding(.vertical, LayoutGrid.gap)
+    }
+
+    private var fileGroup: some View {
+        HStack(spacing: LayoutGrid.tightGap) {
             chromeButton(systemName: "folder",
                          label: language.t(.openScore),
                          help: language.t(.tipOpenScore)) {
@@ -672,42 +744,106 @@ struct ContentView: View {
                          help: language.t(.tipRedo),
                          disabled: !store.canRedo) { store.redo() }
             exportMenu
-            barDivider
-            chromeButton(systemName: "sidebar.left",
-                         label: language.t(.trackList),
-                         help: language.t(.tipTrackList),
-                         isOn: showTrackList) { showTrackList.toggle() }
-            chromeButton(systemName: "guitars",
-                         label: language.t(.fingeringArea),
-                         help: language.t(.tipFingering),
-                         isOn: !store.fretboardCollapsed) {
-                store.fretboardCollapsed.toggle()
+        }
+    }
+
+    private func languageSettingsGroup(showLabel: Bool) -> some View {
+        HStack(spacing: LayoutGrid.tightGap) {
+            languageMenu(showLabel: showLabel)
+            chromeButton(systemName: "gearshape",
+                         label: language.t(.settingsTab),
+                         help: language.t(.tipTabSettings),
+                         isOn: bottomPanelOpen && bottomTab == .settings) {
+                bottomTab = .settings
+                bottomPanelOpen = true
             }
-            chromeButton(systemName: "slider.horizontal.3",
-                         label: language.t(.bottomPanel),
-                         help: language.t(.tipBottomPanel),
-                         isOn: bottomPanelOpen) { bottomPanelOpen.toggle() }
-            chromeButton(systemName: "viewfinder",
-                         label: language.t(.focusMode),
-                         help: language.t(.tipFocusMode),
-                         isOn: store.focusMode) {
-                store.focusMode.toggle()
-            }
-            chromeButton(systemName: "sidebar.right",
-                         label: language.t(.inspector),
-                         help: language.t(.tipInspector),
-                         isOn: showInspector && wide) {
-                if wide {
-                    showInspector.toggle()
-                } else {
-                    showInspectorSheet = true
+        }
+    }
+
+    private var languageMenuLabel: String {
+        switch language.selection {
+        case .chinese: return language.t(.languageChinese)
+        case .english: return language.t(.languageEnglish)
+        case .system: return language.t(.languageSystem)
+        }
+    }
+
+    private func languageMenu(showLabel: Bool) -> some View {
+        Menu {
+            ForEach(AppLanguage.allCases, id: \.self) { option in
+                Button {
+                    language.selection = option
+                } label: {
+                    let title = option == .chinese
+                        ? language.t(.languageChinese)
+                        : option == .english
+                            ? language.t(.languageEnglish)
+                            : language.t(.languageSystem)
+                    if option == language.selection {
+                        Label(title, systemImage: "checkmark")
+                    } else {
+                        Text(title)
+                    }
                 }
             }
-            Spacer(minLength: 6)
-            LCDView(store: store, playback: store.playback,
-                    compact: compact)
-            Spacer(minLength: 6)
-            // Transport (right)
+        } label: {
+            HStack(spacing: LayoutGrid.tightGap) {
+                Image(systemName: "globe")
+                    .font(.system(size: 13))
+                if showLabel {
+                    Text(languageMenuLabel)
+                        .font(.caption)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.system(size: 8))
+                        .foregroundStyle(Theme.secondaryText)
+                }
+            }
+            .foregroundStyle(Theme.secondaryText)
+            .padding(.horizontal, showLabel ? LayoutGrid.gap : 0)
+            .frame(width: showLabel ? 96 : LayoutGrid.control,
+                   height: LayoutGrid.control)
+            .contentShape(Rectangle())
+        }
+        .menuStyle(.borderlessButton)
+        .accessibilityLabel(language.t(.language))
+        .hoverTip(language.t(.language))
+    }
+
+    private func transportRow(wide: Bool,
+                              flexibleTitle: Bool) -> some View {
+        HStack(spacing: 0) {
+            playGroup
+            groupDivider
+            loopMetronomeGroup
+            groupDivider
+            speedGroup
+            groupDivider
+            zoomFollowGroup
+            groupDivider
+            viewGroup(wide: wide)
+            Spacer(minLength: LayoutGrid.edge)
+            RenderingIndicator(playback: store.playback)
+            scoreTitleBlock
+                .frame(minWidth: flexibleTitle ? 0 : 160,
+                       maxWidth: flexibleTitle ? 260 : 160,
+                       alignment: .leading)
+                .padding(.leading, LayoutGrid.gap)
+        }
+        .padding(.horizontal, LayoutGrid.edge)
+        .padding(.vertical, LayoutGrid.gap)
+    }
+
+    /// Hairline centered in a 16 pt slot between control groups.
+    private var groupDivider: some View {
+        Rectangle().fill(Theme.hairline)
+            .frame(width: 1, height: LayoutGrid.smallControl)
+            .frame(width: LayoutGrid.groupGap)
+    }
+
+    private var playGroup: some View {
+        HStack(spacing: LayoutGrid.tightGap) {
             chromeButton(systemName: "backward.end.fill",
                          label: language.t(.goToStart),
                          help: language.t(.tipGoToStart)) {
@@ -727,7 +863,11 @@ struct ContentView: View {
                          disabled: !store.canPlayOrExport) {
                 store.playFromSelection()
             }
-            barDivider
+        }
+    }
+
+    private var loopMetronomeGroup: some View {
+        HStack(spacing: LayoutGrid.tightGap) {
             chromeButton(systemName: "repeat",
                          label: language.t(.loop),
                          help: language.t(.tipLoop),
@@ -754,15 +894,171 @@ struct ContentView: View {
                 store.countIn.toggle()
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(Theme.controlBar)
     }
 
-    private var barDivider: some View {
-        Rectangle().fill(Theme.hairline)
-            .frame(width: 1, height: 20)
-            .padding(.horizontal, 3)
+    /// Speed slider; tapping the value resets to 100%. Same binding
+    /// and restart-on-commit as the practice panel's slider.
+    private var speedGroup: some View {
+        HStack(spacing: LayoutGrid.tightGap) {
+            Text(language.t(.speed))
+                .font(.caption)
+                .foregroundStyle(Theme.secondaryText)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .frame(width: 28, alignment: .leading)
+            Slider(value: $store.speed, in: 0.3...1.5) { editing in
+                if !editing { store.scheduleRestartIfPlaying() }
+            }
+            .controlSize(.small)
+            .frame(width: 72, height: LayoutGrid.control)
+            .accessibilityLabel(language.t(.speed))
+            valueResetButton(
+                text: "\(Int((store.speed * 100).rounded()))%",
+                label: language.t(.speed)) {
+                store.speed = 1.0
+                store.scheduleRestartIfPlaying()
+            }
+        }
+    }
+
+    private var zoomFollowGroup: some View {
+        HStack(spacing: LayoutGrid.tightGap) {
+            Text(language.t(.zoom))
+                .font(.caption)
+                .foregroundStyle(Theme.secondaryText)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .frame(width: 28, alignment: .leading)
+            Slider(value: $store.zoom, in: 0.5...2.5)
+                .controlSize(.small)
+                .frame(width: 64, height: LayoutGrid.control)
+                .accessibilityLabel(language.t(.zoom))
+            valueResetButton(
+                text: "\(Int((store.zoom * 100).rounded()))%",
+                label: language.t(.zoom)) {
+                store.zoom = 1.0
+            }
+            chromeButton(systemName: "location",
+                         label: language.t(.follow),
+                         isOn: store.followPlayback) {
+                store.followPlayback.toggle()
+            }
+        }
+    }
+
+    private func valueResetButton(text: String, label: String,
+                                  action: @escaping () -> Void)
+        -> some View {
+        Button(action: action) {
+            Text(text)
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(Theme.text)
+                .lineLimit(1)
+                .frame(width: 40, height: LayoutGrid.control)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .hoverTip(label)
+    }
+
+    private func viewGroup(wide: Bool) -> some View {
+        HStack(spacing: LayoutGrid.tightGap) {
+            chromeButton(systemName: "sidebar.left",
+                         label: language.t(.trackList),
+                         help: language.t(.tipTrackList),
+                         isOn: showTrackList) { showTrackList.toggle() }
+            chromeButton(systemName: "guitars",
+                         label: language.t(.fingeringArea),
+                         help: language.t(.tipFingering),
+                         isOn: !store.fretboardCollapsed) {
+                store.fretboardCollapsed.toggle()
+            }
+            chromeButton(systemName: "slider.horizontal.3",
+                         label: language.t(.bottomPanel),
+                         help: language.t(.tipBottomPanel),
+                         isOn: bottomPanelOpen) {
+                bottomPanelOpen.toggle()
+            }
+            chromeButton(systemName: "viewfinder",
+                         label: language.t(.focusMode),
+                         help: language.t(.tipFocusMode),
+                         isOn: store.focusMode) {
+                store.focusMode.toggle()
+            }
+            chromeButton(systemName: "sidebar.right",
+                         label: language.t(.inspector),
+                         help: language.t(.tipInspector),
+                         isOn: showInspector && wide) {
+                if wide {
+                    showInspector.toggle()
+                } else {
+                    showInspectorSheet = true
+                }
+            }
+            displayOptionsMenu
+        }
+    }
+
+    /// Staff / focus-track / horizontal-scroll toggles and the
+    /// cursor mode, formerly scattered switches in the score strip,
+    /// now one menu at the end of the view group. Same bindings.
+    private var displayOptionsMenu: some View {
+        Menu {
+            Toggle(language.t(.staff), isOn: $store.showStaff)
+            Toggle(language.t(.focusTrack), isOn: $store.focusTrack)
+            Toggle(language.t(.horizontalScroll),
+                   isOn: $store.horizontalScroll)
+            Divider()
+            Picker(language.t(.cursorMode),
+                   selection: $store.cursorMode) {
+                Text(language.t(.cursorBeatLine))
+                    .tag(CursorMode.beatLine)
+                Text(language.t(.cursorMeasureHighlight))
+                    .tag(CursorMode.measureHighlight)
+                Text(language.t(.cursorScrollOnly))
+                    .tag(CursorMode.scrollOnly)
+            }
+            .pickerStyle(.inline)
+        } label: {
+            Image(systemName: "eye")
+                .font(.system(size: 13))
+                .foregroundStyle(Theme.secondaryText)
+                .frame(width: LayoutGrid.control,
+                       height: LayoutGrid.control)
+                .contentShape(Rectangle())
+        }
+        .menuStyle(.borderlessButton)
+        .accessibilityLabel(language.t(.displayOptions))
+        .hoverTip(language.t(.displayOptions))
+    }
+
+    /// Score title/artist/file, formerly the score strip's left
+    /// block; truncates instead of pushing the transport groups.
+    private var scoreTitleBlock: some View {
+        let title = store.score.title.isEmpty
+            ? language.t(.untitled) : store.score.title
+        let subtitle = [store.score.artist, store.fileName]
+            .filter { !$0.isEmpty }.joined(separator: " · ")
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 6) {
+                Text(title)
+                    .font(.subheadline.bold())
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                if store.isDirty {
+                    Circle().fill(Theme.chord)
+                        .frame(width: 7, height: 7)
+                }
+            }
+            Text(subtitle)
+                .font(.caption2)
+                .foregroundStyle(Theme.secondaryText)
+                .lineLimit(1)
+                .truncationMode(.tail)
+        }
+        .frame(height: LayoutGrid.control, alignment: .leading)
+        .hoverTip(subtitle.isEmpty ? title : title + " · " + subtitle)
     }
 
     // MARK: - Banners
@@ -805,12 +1101,12 @@ struct ContentView: View {
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(Theme.secondaryText)
             }
-            .padding(.horizontal, Theme.stripPaddingH)
-            .padding(.vertical, 7)
+            .padding(.horizontal, 12)
+            .frame(height: LayoutGrid.control)
             .background(Theme.controlBar)
             hairline
             ScrollView {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: LayoutGrid.tightGap) {
                     ForEach(Array(store.score.tracks.enumerated()),
                             id: \.offset) { index, track in
                         trackRow(index: index, track: track)
@@ -866,7 +1162,7 @@ struct ContentView: View {
                     }
                     .padding(.horizontal, 8)
                 }
-                .padding(6)
+                .padding(LayoutGrid.gap)
             }
         }
         .background(Theme.controlBar)
@@ -898,12 +1194,12 @@ struct ContentView: View {
 
     private func trackRow(index: Int, track: Track) -> some View {
         let selected = index == store.selectedTrackIndex
-        return HStack(spacing: 7) {
+        return HStack(spacing: LayoutGrid.gap) {
             RoundedRectangle(cornerRadius: 2)
                 .fill(Theme.trackColor(index))
                 .frame(width: 4)
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 4) {
+            VStack(alignment: .leading, spacing: LayoutGrid.tightGap) {
+                HStack(spacing: LayoutGrid.tightGap) {
                     Text(track.name.isEmpty ? "\(index + 1)" : track.name)
                         .font(.callout.weight(selected ? .semibold
                                                       : .regular))
@@ -939,8 +1235,8 @@ struct ContentView: View {
                     .controlSize(.mini)
             }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
+        .padding(.horizontal, LayoutGrid.gap)
+        .padding(.vertical, LayoutGrid.gap)
         .background(selected ? Theme.selectionBlue.opacity(0.30)
                              : Color.clear)
         .cornerRadius(Theme.panelRadius)
@@ -952,8 +1248,6 @@ struct ContentView: View {
 
     private var centerColumn: some View {
         VStack(spacing: 0) {
-            scoreStrip
-            hairline
             FingerboardView(store: store)
             hairline
             TabCanvasView(store: store)
@@ -965,66 +1259,6 @@ struct ContentView: View {
             LyricStrip(store: store, playback: store.playback)
         }
         .background(Theme.background)
-    }
-
-    private var scoreStrip: some View {
-        HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 6) {
-                    Text(store.score.title.isEmpty
-                         ? language.t(.untitled) : store.score.title)
-                        .font(.subheadline.bold())
-                        .lineLimit(1)
-                    if store.isDirty {
-                        Circle().fill(Theme.chord)
-                            .frame(width: 7, height: 7)
-                    }
-                }
-                Text([store.score.artist, store.fileName]
-                    .filter { !$0.isEmpty }.joined(separator: " · "))
-                    .font(.caption2)
-                    .foregroundStyle(Theme.secondaryText)
-                    .lineLimit(1)
-            }
-            .frame(minWidth: 110, alignment: .leading)
-            Spacer(minLength: 4)
-            RenderingIndicator(playback: store.playback)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 12) {
-                    Toggle(language.t(.staff), isOn: $store.showStaff)
-                    Toggle(language.t(.focusTrack),
-                           isOn: $store.focusTrack)
-                    Toggle(language.t(.follow),
-                           isOn: $store.followPlayback)
-                    Toggle(language.t(.horizontalScroll),
-                           isOn: $store.horizontalScroll)
-                    Picker(language.t(.cursorMode),
-                           selection: $store.cursorMode) {
-                        Text(language.t(.cursorBeatLine))
-                            .tag(CursorMode.beatLine)
-                        Text(language.t(.cursorMeasureHighlight))
-                            .tag(CursorMode.measureHighlight)
-                        Text(language.t(.cursorScrollOnly))
-                            .tag(CursorMode.scrollOnly)
-                    }
-                    .frame(width: 216)
-                    HStack(spacing: 5) {
-                        Text(language.t(.zoom))
-                            .foregroundStyle(Theme.secondaryText)
-                        Slider(value: $store.zoom, in: 0.5...2.5)
-                            .frame(width: 76)
-                    }
-                }
-                .font(.caption)
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .padding(.vertical, 2)
-                .accessibilityLabel(language.t(.displayOptions))
-            }
-        }
-        .padding(.horizontal, Theme.stripPaddingH)
-        .padding(.vertical, Theme.stripPaddingV)
-        .background(Theme.controlBar)
     }
 
     // MARK: - Inspector (right)
@@ -1047,19 +1281,23 @@ struct ContentView: View {
                 .accessibilityLabel(language.t(.collapse))
                 .hoverTip(language.t(.tipCloseInspector))
             }
-            .padding(.horizontal, Theme.stripPaddingH)
-            .padding(.vertical, 7)
+            .padding(.horizontal, 12)
+            .frame(height: LayoutGrid.control)
             .background(Theme.controlBar)
             hairline
-            // Summary is a card inside the inspector container, with
-            // the same margin/spacing as the tone sections below it;
-            // no extra divider between them (was a double border).
+            // Summary only: tone / sound-source options moved to
+            // the bottom panel's Tone (Source) tab.
             inspectorSummary
                 .panelCard()
-                .padding(.horizontal, Theme.panelSpacing)
-                .padding(.top, Theme.panelSpacing)
-            TonePanel(store: store) { showLibraryImporter = true }
-                .frame(maxHeight: .infinity)
+                .padding(.horizontal, 12)
+                .padding(.top, LayoutGrid.gap)
+            Text(language.t(.toneInBottomHint))
+                .font(.caption2)
+                .foregroundStyle(Theme.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 12)
+                .padding(.top, LayoutGrid.gap)
+            Spacer()
         }
         .background(Theme.controlBar)
     }
@@ -1125,7 +1363,7 @@ struct ContentView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(Theme.panelPadding)
+        .padding(12)
     }
 
     // MARK: - Bottom panel
@@ -1149,9 +1387,9 @@ struct ContentView: View {
     private var dragHandle: some View {
         Capsule()
             .fill(Theme.secondaryText.opacity(0.5))
-            .frame(width: 44, height: 4)
+            .frame(width: 40, height: 4)
             .frame(maxWidth: .infinity)
-            .frame(height: 9)
+            .frame(height: LayoutGrid.gap)
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 1)
                 .onChanged { gesture in
@@ -1171,18 +1409,18 @@ struct ContentView: View {
         case .mixer:
             return (language.t(.mixer), "slider.horizontal.3",
                     language.t(.tipTabMixer))
+        case .tone:
+            return (language.t(.toneSourceTab), "speaker.wave.2",
+                    language.t(.tipTabTone))
+        case .instrument:
+            return (language.t(.liveTab), "waveform",
+                    language.t(.tipTabPractice))
         case .edit:
             return (language.t(.editTab), "square.and.pencil",
                     language.t(.tipTabEdit))
         case .chords:
             return (language.t(.chordsTab), "guitars",
                     language.t(.tipTabChords))
-        case .scale:
-            return (language.t(.scaleTab), "music.note.list",
-                    language.t(.tipTabScale))
-        case .practice:
-            return (language.t(.liveTab), "waveform",
-                    language.t(.tipTabPractice))
         case .settings:
             return (language.t(.settingsTab), "gearshape",
                     language.t(.tipTabSettings))
@@ -1214,8 +1452,8 @@ struct ContentView: View {
                     }
                     .foregroundStyle(active ? Theme.text
                                             : Theme.secondaryText)
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 6)
+                    .padding(.horizontal, 12)
+                    .frame(height: LayoutGrid.control)
                     .background(active ? Theme.panelAlt : Color.clear)
                     .cornerRadius(Theme.controlRadius)
                     .contentShape(Rectangle())
@@ -1234,8 +1472,8 @@ struct ContentView: View {
                 bottomPanelOpen.toggle()
             }
         }
-        .padding(.horizontal, Theme.stripPaddingH - 4)
-        .padding(.vertical, 4)
+        .padding(.horizontal, LayoutGrid.gap)
+        .padding(.vertical, LayoutGrid.tightGap)
         }
     }
 
@@ -1244,20 +1482,23 @@ struct ContentView: View {
         switch bottomTab {
         case .mixer:
             MixerPanel(store: store)
+        case .tone:
+            TonePanel(store: store) { showLibraryImporter = true }
+        case .instrument:
+            PracticePanel(store: store, live: store.live)
         case .edit:
             EditPanel(store: store)
         case .chords:
-            ChordPanel(store: store)
-        case .scale:
-            ScalePanel(store: store)
-        case .practice:
-            PracticePanel(store: store, live: store.live)
-        case .settings:
+            // Chords + scale/transpose share one tab.
             HStack(spacing: 0) {
-                SettingsPanel(store: store) { showWebFallback = true }
+                ChordPanel(store: store)
+                    .frame(maxWidth: .infinity)
                 verticalHairline
-                HelpPanel()
+                ScalePanel(store: store)
+                    .frame(width: 340)
             }
+        case .settings:
+            SettingsPanel(store: store) { showWebFallback = true }
         }
     }
 
@@ -1323,9 +1564,26 @@ struct ContentView: View {
     }
 
     private func export(_ kind: ExportKind) {
-        guard store.canPlayOrExport, !isExporting else { return }
+        guard store.canPlayOrExport, !isExporting else {
+            // The close/quit prompt waits on saveGpFinished;
+            // never leave it hanging when no panel will appear.
+            if kind == .gp {
+                NotificationCenter.default.post(
+                    name: .saveGpFinished,
+                    object: NSNumber(value: false))
+            }
+            return
+        }
         switch kind {
         case .gp:
+            // Another export panel is already up; don't hijack it
+            // (its completion would report the wrong kind).
+            guard !showExporter else {
+                NotificationCenter.default.post(
+                    name: .saveGpFinished,
+                    object: NSNumber(value: false))
+                return
+            }
             exportKind = kind
             exportDocument = DataDocument(
                 data: ScoreIO.gpData(for: store.score))
@@ -1584,8 +1842,25 @@ struct ContentView: View {
             store.focusMode.toggle()
         case "l":
             store.loopEnabled.toggle()
-        case "b", "h", "s", "v", "x", "p":
+        case "b", "h", "s", "v", "x", "p", "g", "t":  // "l" stays loop toggle
             store.applyTechniqueKey(key)
+        case "q":
+            store.quantizeSelection(grid: .eighth)
+        case "d", "cmd+d":
+            store.duplicateSelectedMeasure()
+        case "r":
+            store.toggleSelectedBeatRest()
+        case "n":
+            store.addNote(string: store.selection.string, fret: 0)
+        case ";":
+            store.setSelectedBeatDots(
+                ((store.selectedBeat?.dots ?? 0) + 1) % 3)
+        case "'":
+            store.cycleSelectedBeatTuplet()
+        case ",":
+            store.stepSelectedBeatDuration(by: -1)
+        case ".":
+            store.stepSelectedBeatDuration(by: 1)
         case "+":
             store.speed = min(1.5, store.speed + 0.05)
             store.scheduleRestartIfPlaying()
@@ -1634,6 +1909,7 @@ struct ContentView: View {
                 case "c": key = "cmd+c"
                 case "v": key = "cmd+v"
                 case "x": key = "cmd+x"
+                case "d": key = "cmd+d"
                 default: return event
                 }
             } else if modifiers == [.command, .shift] {
@@ -1665,9 +1941,11 @@ struct ContentView: View {
                             "up", "down", "delete",
                             "home", "S", "[", "]", "shift+left",
                             "shift+right", "cmd+c", "cmd+v", "cmd+x",
-                            "cmd+shift+f", "l", "b", "h", "s", "v", "x",
-                            "p", "+", "-", "0", "1", "2", "3", "4", "5",
-                            "6", "7", "8", "9"].contains(key) else {
+                            "cmd+shift+f", "cmd+d", "l", "b", "h", "s",
+                            "v", "x", "p", "g", "t", "q", "d", "r", "n",
+                            ";", "'", ",", ".", "+", "-", "0", "1", "2",
+                            "3", "4", "5", "6", "7", "8", "9"]
+                            .contains(key) else {
                 return event
             }
             Task { @MainActor in
@@ -1713,7 +1991,9 @@ struct ContentView: View {
             shortcutButton("cmd+c", key: "c", modifiers: .command)
             shortcutButton("cmd+v", key: "v", modifiers: .command)
             shortcutButton("cmd+x", key: "x", modifiers: .command)
-            ForEach(["b", "h", "s", "v", "x", "p"], id: \.self) { letter in
+            ForEach(["b", "h", "s", "v", "x", "p", "g", "l", "t",
+                     "q", "d", "r", "n", ";", "'", ",", "."],
+                    id: \.self) { letter in
                 shortcutButton(letter,
                                key: KeyEquivalent(Character(letter)))
             }

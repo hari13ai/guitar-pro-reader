@@ -34,18 +34,78 @@ final class DocumentStore: ObservableObject {
     @Published var mutedTracks: Set<Int> = []
     @Published var soloTracks: Set<Int> = []
     @Published var focusTrack: Bool = false
-    @Published var speed: Double = 1.0
+    /// Global preferences (settings page) persist across launches
+    /// as the defaults for new songs; per-song state (hash-keyed)
+    /// still wins when a known song is reopened, and applying it
+    /// must not overwrite the global defaults — see
+    /// `applyingSongState`. Saved values are loaded in init and
+    /// never replaced by the built-in defaults.
+    private var applyingSongState = false
+    private func persistPreference(_ value: Any, forKey key: String) {
+        guard !applyingSongState else { return }
+        UserDefaults.standard.set(value, forKey: key)
+    }
+
+    @Published var speed: Double = 1.0 {
+        didSet { persistPreference(speed, forKey: "pref.speed") }
+    }
     @Published var fixedTempo: Bool = false
-    @Published var metronome: Bool = false
+    @Published var metronome: Bool = false {
+        didSet { persistPreference(metronome, forKey: "pref.metronome") }
+    }
     @Published var loopEnabled: Bool = false
     @Published var loopStartMeasure: Int = 0
     @Published var loopEndMeasure: Int = 3
-    @Published var followPlayback: Bool = true
-    @Published var zoom: Double = 1.0
-    @Published var horizontalScroll: Bool = false
-    @Published var showChords: Bool = true
-    @Published var showStaff: Bool = false
-    @Published var countIn: Bool = false
+    @Published var followPlayback: Bool = true {
+        didSet {
+            persistPreference(followPlayback, forKey: "pref.followPlayback")
+        }
+    }
+    @Published var zoom: Double = 1.0 {
+        didSet { persistPreference(zoom, forKey: "pref.zoom") }
+    }
+    @Published var horizontalScroll: Bool = false {
+        didSet {
+            persistPreference(horizontalScroll,
+                              forKey: "pref.horizontalScroll")
+        }
+    }
+    @Published var showChords: Bool = true {
+        didSet { persistPreference(showChords, forKey: "pref.showChords") }
+    }
+    @Published var showStaff: Bool = false {
+        didSet { persistPreference(showStaff, forKey: "pref.showStaff") }
+    }
+    @Published var countIn: Bool = false {
+        didSet { persistPreference(countIn, forKey: "pref.countIn") }
+    }
+    /// Measures per system (row): 0 = automatic (4 in 4/4, fewer
+    /// for wide meters / very dense measures), otherwise fixed.
+    @Published var measuresPerRow: Int = 0 {
+        didSet {
+            persistPreference(measuresPerRow, forKey: "pref.measuresPerRow")
+        }
+    }
+    /// Technique marks on the score (P.M., bends, slides, …).
+    @Published var showTechniques: Bool = true {
+        didSet {
+            persistPreference(showTechniques, forKey: "pref.showTechniques")
+        }
+    }
+    /// Interface font scale (0.85 / 1.0 / 1.15 / 1.3), applied as
+    /// a Dynamic Type size at the app root. Dark appearance stays
+    /// fixed (dim, easy on the eyes).
+    @Published var uiFontScale: Double = 1.0 {
+        didSet { persistPreference(uiFontScale, forKey: "pref.uiFontScale") }
+    }
+    var uiDynamicTypeSize: DynamicTypeSize {
+        switch uiFontScale {
+        case ..<0.95: return .small
+        case ..<1.08: return .large
+        case ..<1.22: return .xLarge
+        default: return .xxLarge
+        }
+    }
     @Published var repeatExpand: Bool = false
     @Published var transpose: Int = 0
     @Published var capoSimulation: Int = 0
@@ -67,12 +127,19 @@ final class DocumentStore: ObservableObject {
     }
     // Top-5 additions: library/state, backing track, playback modes,
     // keyboard editing.
-    @Published var cursorMode: CursorMode = .beatLine
+    @Published var cursorMode: CursorMode = .beatLine {
+        didSet {
+            persistPreference(cursorMode.rawValue, forKey: "pref.cursorMode")
+        }
+    }
     @Published var focusMode: Bool = false {
         didSet { updateWakeLock() }
     }
     @Published var keepAwake: Bool = true {
-        didSet { updateWakeLock() }
+        didSet {
+            persistPreference(keepAwake, forKey: "pref.keepAwake")
+            updateWakeLock()
+        }
     }
     @Published var synthMuted: Bool = false
     @Published var writeFromFretboard: Bool = false
@@ -117,6 +184,8 @@ final class DocumentStore: ObservableObject {
     }
     @Published private(set) var canUndo = false
     @Published private(set) var canRedo = false
+    @Published private(set) var undoCount = 0
+    @Published private(set) var redoCount = 0
 
     private var undoStack: [Score] = []
     private var redoStack: [Score] = []
@@ -151,6 +220,52 @@ final class DocumentStore: ObservableObject {
         if UserDefaults.standard.object(forKey: "fretboardCollapsed") != nil {
             fretboardCollapsed = UserDefaults.standard
                 .bool(forKey: "fretboardCollapsed")
+        }
+        // Global preferences: a saved value always wins over the
+        // built-in default; assigning in init does not fire didSet,
+        // so loading never writes anything back.
+        let prefs = UserDefaults.standard
+        if prefs.object(forKey: "pref.speed") != nil {
+            speed = min(1.5, max(0.3, prefs.double(forKey: "pref.speed")))
+        }
+        if prefs.object(forKey: "pref.metronome") != nil {
+            metronome = prefs.bool(forKey: "pref.metronome")
+        }
+        if prefs.object(forKey: "pref.followPlayback") != nil {
+            followPlayback = prefs.bool(forKey: "pref.followPlayback")
+        }
+        if prefs.object(forKey: "pref.zoom") != nil {
+            zoom = min(2.5, max(0.5, prefs.double(forKey: "pref.zoom")))
+        }
+        if prefs.object(forKey: "pref.horizontalScroll") != nil {
+            horizontalScroll = prefs.bool(forKey: "pref.horizontalScroll")
+        }
+        if prefs.object(forKey: "pref.showChords") != nil {
+            showChords = prefs.bool(forKey: "pref.showChords")
+        }
+        if prefs.object(forKey: "pref.showStaff") != nil {
+            showStaff = prefs.bool(forKey: "pref.showStaff")
+        }
+        if prefs.object(forKey: "pref.countIn") != nil {
+            countIn = prefs.bool(forKey: "pref.countIn")
+        }
+        if [0, 2, 3, 4, 6].contains(prefs.integer(forKey: "pref.measuresPerRow")),
+           prefs.object(forKey: "pref.measuresPerRow") != nil {
+            measuresPerRow = prefs.integer(forKey: "pref.measuresPerRow")
+        }
+        if prefs.object(forKey: "pref.showTechniques") != nil {
+            showTechniques = prefs.bool(forKey: "pref.showTechniques")
+        }
+        if prefs.object(forKey: "pref.uiFontScale") != nil {
+            uiFontScale = min(1.3, max(0.85,
+                prefs.double(forKey: "pref.uiFontScale")))
+        }
+        if let raw = prefs.string(forKey: "pref.cursorMode"),
+           let saved = CursorMode(rawValue: raw) {
+            cursorMode = saved
+        }
+        if prefs.object(forKey: "pref.keepAwake") != nil {
+            keepAwake = prefs.bool(forKey: "pref.keepAwake")
         }
         // NOTE: playback changes are deliberately NOT forwarded to
         // the store. Forwarding made every 30 Hz cursor tick
@@ -189,12 +304,17 @@ final class DocumentStore: ObservableObject {
             }
             .store(in: &cancellables)
         feedback.bind(store: self, live: live)
-        plugins.onPlaybackUnitsChanged = { [weak self] effects, instruments in
-            self?.playback.setPluginUnits(effects: effects,
-                                          instruments: instruments)
+        plugins.onPlaybackUnitsChanged = {
+            [weak self] effects, instruments,
+            renderCompensation, instrumentCompensations in
+            self?.playback.setPluginUnits(
+                effects: effects, instruments: instruments,
+                renderCompensation: renderCompensation,
+                instrumentCompensations: instrumentCompensations)
         }
-        plugins.onMonitorUnitsChanged = { [weak self] units in
-            self?.live.setMonitorPluginUnits(units)
+        plugins.onMonitorUnitsChanged = { [weak self] units, comp in
+            self?.live.setMonitorPluginUnits(
+                units, compensationSeconds: comp)
         }
         backing.objectWillChange
             .sink { [weak self] _ in
@@ -405,6 +525,10 @@ final class DocumentStore: ObservableObject {
     }
 
     private func applyState(_ state: SongState) {
+        // Per-song values override the global defaults for this
+        // song only; they must not be written back as preferences.
+        applyingSongState = true
+        defer { applyingSongState = false }
         speed = min(1.5, max(0.3, state.speed))
         loopEnabled = state.loopEnabled
         loopStartMeasure = min(max(0, state.loopStartMeasure),
@@ -893,7 +1017,10 @@ final class DocumentStore: ObservableObject {
         if lastTrainerIteration >= 0, iteration > lastTrainerIteration {
             let next = min(trainerTarget / 100, speed + trainerStep / 100)
             if next > speed + 1e-6 {
+                // Trainer-driven speed is not a user preference.
+                applyingSongState = true
                 speed = next
+                applyingSongState = false
                 toastMessage = "\(language.t(.trainerSpeed)) "
                     + "\(Int((next * 100).rounded()))%"
                 play(fromQuarter: 0)
@@ -1062,6 +1189,8 @@ final class DocumentStore: ObservableObject {
     private func updateUndoFlags() {
         canUndo = !undoStack.isEmpty
         canRedo = !redoStack.isEmpty
+        undoCount = undoStack.count
+        redoCount = redoStack.count
     }
 
     private func clampSelection() {
@@ -1286,6 +1415,209 @@ final class DocumentStore: ObservableObject {
         selection.noteIndex = nil
     }
 
+    func setSelectedNoteVelocity(_ velocity: Int) {
+        guard let noteIndex = selection.noteIndex else { return }
+        mutateSelectedBeat { beat in
+            if beat.notes.indices.contains(noteIndex) {
+                beat.notes[noteIndex].velocity =
+                    max(1, min(127, velocity))
+            }
+        }
+    }
+
+    func transposeSelectedNote(by semitones: Int) {
+        guard let noteIndex = selection.noteIndex else { return }
+        mutateSelectedBeat { beat in
+            if beat.notes.indices.contains(noteIndex) {
+                beat.notes[noteIndex].fret = max(
+                    0, min(36, beat.notes[noteIndex].fret + semitones))
+            }
+        }
+    }
+
+    /// Tuplet for the selected beat (0/0 clears; 3/2 = triplet…).
+    func setSelectedBeatTuplet(notes: Int, inTimeOf: Int) {
+        mutateSelectedBeat { beat in
+            beat.tupletNotes = notes
+            beat.tupletInTimeOf = inTimeOf
+        }
+    }
+
+    func cycleSelectedBeatTuplet() {
+        let cycle = [(0, 0), (3, 2), (5, 4), (6, 4), (7, 4), (9, 8)]
+        let current = selectedBeat?.tupletNotes ?? 0
+        let index = cycle.firstIndex { $0.0 == current } ?? 0
+        let next = cycle[(index + 1) % cycle.count]
+        setSelectedBeatTuplet(notes: next.0, inTimeOf: next.1)
+    }
+
+    func stepSelectedBeatDuration(by steps: Int) {
+        guard let beat = selectedBeat else { return }
+        let all = NoteDuration.allCases
+        guard let index = all.firstIndex(of: beat.duration) else { return }
+        let next = all[max(0, min(all.count - 1, index + steps))]
+        setSelectedBeatDuration(next)
+    }
+
+    /// Duplicate the selected measure (all tracks) after itself.
+    func duplicateSelectedMeasure() {
+        let measureIndex = selection.measureIndex
+        mutate { score in
+            for index in score.tracks.indices
+            where score.tracks[index].measures.indices
+                .contains(measureIndex) {
+                var copy = score.tracks[index].measures[measureIndex]
+                copy.id = UUID()
+                copy.voices = copy.voices.map { voice in
+                    voice.map { beat in
+                        var beat = beat
+                        beat.id = UUID()
+                        beat.notes = beat.notes.map { note in
+                            var note = note
+                            note.id = UUID()
+                            return note
+                        }
+                        return beat
+                    }
+                }
+                score.tracks[index].measures.insert(
+                    copy, at: measureIndex + 1)
+            }
+        }
+        selection.measureIndex = measureIndex + 1
+        selection.beatIndex = 0
+        selection.noteIndex = nil
+        syncSelectionNote()
+    }
+
+    /// Quantize: snap note starts in the selected range (or the
+    /// current measure) to the grid, rebuilding beat durations
+    /// from the gaps (Logic-style, notation-safe).
+    func quantizeSelection(grid: NoteDuration) {
+        let trackIndex = selectedTrackIndex
+        let range = selectedMeasureRange
+            ?? selection.measureIndex...selection.measureIndex
+        let gridQ = grid.quarterNotes
+        mutate { score in
+            guard score.tracks.indices.contains(trackIndex) else { return }
+            for measureIndex in range
+            where score.tracks[trackIndex].measures.indices
+                .contains(measureIndex) {
+                var measure = score.tracks[trackIndex]
+                    .measures[measureIndex]
+                let voiceIndex = min(selection.voiceIndex,
+                                     max(0, measure.voices.count - 1))
+                guard measure.voices.indices.contains(voiceIndex)
+                else { continue }
+                measure.voices[voiceIndex] = Self.quantizedVoice(
+                    measure.voices[voiceIndex],
+                    totalQ: measure.quarterNotes, gridQ: gridQ)
+                score.tracks[trackIndex].measures[measureIndex] = measure
+            }
+        }
+        selection.beatIndex = 0
+        syncSelectionNote()
+    }
+
+    static func quantizedVoice(_ voice: [Beat], totalQ: Double,
+                               gridQ: Double) -> [Beat] {
+        var events: [(pos: Double, notes: [Note])] = []
+        var cursor = 0.0
+        for beat in voice {
+            if !beat.isRest, !beat.notes.isEmpty {
+                events.append((cursor, beat.notes))
+            }
+            cursor += beat.quarterNotes
+        }
+        var snapped: [Double: [Note]] = [:]
+        for event in events {
+            let pos = min(max(0, (event.pos / gridQ).rounded() * gridQ),
+                          max(0, totalQ - gridQ))
+            for note in event.notes
+            where !(snapped[pos] ?? []).contains(
+                where: { $0.string == note.string }) {
+                snapped[pos, default: []].append(note)
+            }
+        }
+        func decompose(_ quarters: Double) -> [(NoteDuration, Int)] {
+            var rest = (quarters * 64).rounded() / 64
+            var out: [(NoteDuration, Int)] = []
+            let table: [(NoteDuration, Int, Double)] = [
+                (.whole, 0, 4), (.half, 1, 3), (.half, 0, 2),
+                (.quarter, 1, 1.5), (.quarter, 0, 1),
+                (.eighth, 1, 0.75), (.eighth, 0, 0.5),
+                (.sixteenth, 1, 0.375), (.sixteenth, 0, 0.25),
+                (.thirtySecond, 0, 0.125), (.sixtyFourth, 0, 0.0625),
+            ]
+            for (duration, dots, value) in table {
+                while rest >= value - 1e-9 {
+                    out.append((duration, dots))
+                    rest -= value
+                }
+            }
+            return out
+        }
+        var out: [Beat] = []
+        var current = 0.0
+        func fillRest(until: Double) {
+            for (duration, dots) in decompose(until - current) {
+                let beat = Beat(duration: duration, dots: dots,
+                                isRest: true)
+                out.append(beat)
+                current += beat.quarterNotes
+            }
+        }
+        let positions = snapped.keys.sorted()
+        for (index, pos) in positions.enumerated() {
+            if pos > current + 1e-9 { fillRest(until: pos) }
+            let next = index + 1 < positions.count
+                ? positions[index + 1] : totalQ
+            let span = max(gridQ, next - pos)
+            for (partIndex, part) in decompose(span).enumerated() {
+                let beat = Beat(
+                    duration: part.0, dots: part.1,
+                    isRest: partIndex != 0,
+                    notes: partIndex == 0 ? (snapped[pos] ?? []) : [])
+                out.append(beat)
+                current += beat.quarterNotes
+            }
+        }
+        if current < totalQ - 1e-9 { fillRest(until: totalQ) }
+        return out.isEmpty
+            ? [Beat(duration: .quarter, isRest: true)] : out
+    }
+
+    /// New blank score for step entry: one track with the chosen
+    /// instrument/tuning, rest-filled measures in the chosen meter.
+    func createBlankScore(title: String, trackName: String,
+                          midiProgram: Int, tuning: [Int],
+                          numerator: Int, denominator: Int,
+                          tempo: Double, bars: Int) {
+        let duration: NoteDuration = {
+            switch denominator {
+            case 2: return .half
+            case 8: return .eighth
+            case 16: return .sixteenth
+            default: return .quarter
+            }
+        }()
+        let measures = (0..<max(1, min(256, bars))).map { _ in
+            Measure(numerator: numerator, denominator: denominator,
+                    voices: [(0..<max(1, numerator)).map { _ in
+                        Beat(duration: duration, isRest: true)
+                    }])
+        }
+        let track = Track(name: trackName, midiProgram: midiProgram,
+                          tuning: tuning, measures: measures)
+        let blank = Score(title: title.isEmpty ? "Untitled" : title,
+                          tempo: max(20, min(400, tempo)),
+                          tracks: [track], sourceFormat: "new")
+        load(score: blank, filename: blank.title + ".gp")
+        isDirty = true // not saved yet
+        selection.string = max(1, tuning.count)
+        writeFromFretboard = true
+    }
+
     func setTempo(_ tempo: Double) {
         mutate { $0.setTempo(tempo) }
     }
@@ -1475,6 +1807,9 @@ final class DocumentStore: ObservableObject {
         case "v": technique = .vibrato
         case "x": technique = .deadNote
         case "p": technique = .palmMute
+        case "g": technique = .harmonic
+        case "l": technique = .letRing
+        case "t": technique = .tie
         default: technique = nil
         }
         guard let technique else { return }

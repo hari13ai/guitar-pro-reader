@@ -45,7 +45,7 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
-		F5BF48AA40CAD7891EB709FC /* GuitarProReader.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = GuitarProReader.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		F5BF48AA40CAD7891EB709FC /* InstPro.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = InstPro.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		1E3ADCFFE421A6C7D4654A6D /* GPBank.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GPBank.swift; sourceTree = "<group>"; };
 		1D554F69230775E4D347D938 /* GpBinaryParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GpBinaryParser.swift; sourceTree = "<group>"; };
 		954DEEDE95CFD5F8231DEFE7 /* GpifParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GpifParser.swift; sourceTree = "<group>"; };
@@ -170,7 +170,7 @@
 		2F3A6B1E78F896718625FF06 /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				F5BF48AA40CAD7891EB709FC /* GuitarProReader.app */,
+				F5BF48AA40CAD7891EB709FC /* InstPro.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -205,7 +205,7 @@
 			dependencies = (
 			);
 			name = GuitarProReader;
-			productReference = F5BF48AA40CAD7891EB709FC /* GuitarProReader.app */;
+			productReference = F5BF48AA40CAD7891EB709FC /* InstPro.app */;
 			productType = "com.apple.product-type.application";
 		};
 /* End PBXNativeTarget section */
@@ -371,7 +371,7 @@
 				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/../Frameworks");
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.chang.guitarproreader;
-				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_NAME = InstPro;
 				SUPPORTED_PLATFORMS = "macosx iphoneos iphonesimulator";
 				SWIFT_OBJC_BRIDGING_HEADER = Sources/Vorbis/GPBridging.h;
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -396,7 +396,7 @@
 				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/../Frameworks");
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.chang.guitarproreader;
-				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_NAME = InstPro;
 				SUPPORTED_PLATFORMS = "macosx iphoneos iphonesimulator";
 				SWIFT_OBJC_BRIDGING_HEADER = Sources/Vorbis/GPBridging.h;
 				TARGETED_DEVICE_FAMILY = "1,2";

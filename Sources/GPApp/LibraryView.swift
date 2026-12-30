@@ -103,17 +103,24 @@ struct LibraryView: View {
         } else {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(store.library.groupedByArtist(
-                        filtered,
-                        unknownLabel: language.t(.unknownArtist)),
-                            id: \.artist) { group in
-                        Text(group.artist)
-                            .font(.caption.bold())
-                            .foregroundStyle(Theme.secondaryText)
-                            .padding(.horizontal, Theme.stripPaddingH)
-                            .padding(.top, 14)
-                            .padding(.bottom, 4)
-                        ForEach(group.entries) { entry in
+                    if store.library.groupByArtist {
+                        ForEach(store.library.groupedByArtist(
+                            filtered,
+                            unknownLabel: language.t(.unknownArtist)),
+                                id: \.artist) { group in
+                            Text(group.artist)
+                                .font(.caption.bold())
+                                .foregroundStyle(Theme.secondaryText)
+                                .padding(.horizontal,
+                                         Theme.stripPaddingH)
+                                .padding(.top, 14)
+                                .padding(.bottom, 4)
+                            ForEach(group.entries) { entry in
+                                row(entry)
+                            }
+                        }
+                    } else {
+                        ForEach(filtered) { entry in
                             row(entry)
                         }
                     }

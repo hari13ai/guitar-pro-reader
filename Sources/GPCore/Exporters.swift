@@ -128,6 +128,9 @@ public enum MusicXMLWriter {
                         if !beat.chordFrets.isEmpty {
                             found.insert(.chordDiagrams)
                         }
+                        if beat.hairpin != nil {
+                            found.insert(.techniques)
+                        }
                         for note in beat.notes {
                             if note.techniques.contains(.bend) {
                                 found.insert(.bend)
@@ -135,6 +138,7 @@ public enum MusicXMLWriter {
                             let approximated: Technique = [
                                 .palmMute, .deadNote, .harmonic,
                                 .letRing, .ghostNote, .staccato,
+                                .fadeIn,
                             ]
                             if !note.techniques
                                 .intersection(approximated).isEmpty {
@@ -368,6 +372,9 @@ public enum MusicXMLWriter {
         }
         if note.techniques.contains(.accentuated) {
             inner += "<articulations><accent/></articulations>"
+        }
+        if note.techniques.contains(.heavyAccent) {
+            inner += "<articulations><strong-accent/></articulations>"
         }
         if note.techniques.contains(.staccato) {
             inner += "<articulations><staccato/></articulations>"

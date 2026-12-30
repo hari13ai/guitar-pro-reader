@@ -145,16 +145,23 @@ public enum TabLayoutEngine: Sendable {
     ///   - availableWidth: width to wrap systems into; pass a huge value
     ///     for single-row horizontal scrolling.
     ///   - zoom: multiplies all horizontal metrics.
+    /// - measuresPerRow: 0 = automatic (by time signature, with
+    ///   narrow-window and very-dense-measure caps); >0 fixes the
+    ///   number of measures per system (section / repeat breaks
+    ///   may still end a system early).
     public static func layout(score: Score, trackIndex: Int,
                               availableWidth: Double, zoom: Double,
                               showChords: Bool = true,
-                              showStaff: Bool = false) -> TabLayout {
+                              showStaff: Bool = false,
+                              measuresPerRow: Int = 0) -> TabLayout {
         let stringSpacing = 15.0 * max(0.6, min(2.0, zoom))
         // Room above the tab staff for chord names and, optionally, a
         // standard-notation staff (matches the web layout metrics).
         let staffTopPadding = (showChords ? 54.0 : 30.0)
             + (showStaff ? 58.0 : 0)
-        let systemBottomPadding = 36.0
+        // 48: rhythm stems (+26) and lyrics (+28) plus the
+        // crescendo/decrescendo hairpin lane at tabBottom + 40.
+        let systemBottomPadding = 48.0
         let leftMargin = 48.0
         let track = score.tracks[safe: trackIndex]
         let stringCount = track?.stringCount ?? 6
@@ -194,12 +201,15 @@ public enum TabLayoutEngine: Sendable {
         // 4/4, 3/4, 6/8 -> 4; 5/4 -> 3; 7/4 and wider -> 2.
         // Window/zoom only stretches widths; very narrow -> 2.
         func perSystem(for measure: Measure) -> Int {
+            if measuresPerRow > 0 { return measuresPerRow }
             let q = max(1, measure.quarterNotes)
             var n = q >= 6 ? 2 : (q >= 4.5 ? 3 : 4)
             if wrap, innerWidth < 560 { n = min(n, 2) }
             return n
         }
-        let targetPerSystem = wrap ? 4 : max(1, track.measures.count)
+        let targetPerSystem = wrap
+            ? (measuresPerRow > 0 ? measuresPerRow : 4)
+            : max(1, track.measures.count)
         let minMeasureW = 120 * zoomC
         // Partition into systems: measures never split; section/repeat
         // starts prefer a break, repeat ends break after.
@@ -225,7 +235,7 @@ public enum TabLayoutEngine: Sendable {
             // Very dense measures (32nd/64th runs, tuplets): the row
             // drops to 2 measures so fret numbers stop colliding.
             // 4/4 stays 4 per row unless density forces this.
-            if wrap, !row.isEmpty,
+            if wrap, measuresPerRow <= 0, !row.isEmpty,
                density[mi].beats >= 24 || density[mi].notes >= 44
                 || row.contains(where: {
                     density[$0].beats >= 24 || density[$0].notes >= 44

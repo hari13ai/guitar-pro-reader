@@ -1,5 +1,5 @@
 #!/bin/bash
-# One-click Mac build: compiles GuitarProReader.app (Release, ad-hoc
+# One-click Mac build: compiles InstPro.app (Release, ad-hoc
 # signed, no Apple Developer account needed) and zips it into dist/.
 #
 # Usage:
@@ -23,9 +23,9 @@ if ! xcodebuild -version >/dev/null 2>&1; then
 fi
 
 DERIVED="build/DerivedData"
-APP_PATH="$DERIVED/Build/Products/Release/GuitarProReader.app"
+APP_PATH="$DERIVED/Build/Products/Release/InstPro.app"
 
-echo "==> Building GuitarProReader (Release, macOS, ad-hoc signing)..."
+echo "==> Building InstPro (Release, macOS, ad-hoc signing)..."
 xcodebuild \
     -project GuitarProReader.xcodeproj \
     -scheme GuitarProReader \
@@ -43,7 +43,7 @@ if [ ! -d "$APP_PATH" ]; then
 fi
 
 mkdir -p dist
-ZIP_PATH="dist/GuitarProReader-mac.zip"
+ZIP_PATH="dist/InstPro-mac.zip"
 rm -f "$ZIP_PATH"
 echo "==> Zipping to $ZIP_PATH ..."
 ditto -c -k --keepParent "$APP_PATH" "$ZIP_PATH"

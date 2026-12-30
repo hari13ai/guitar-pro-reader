@@ -46,6 +46,12 @@ enum LibraryFilter: String, CaseIterable {
     case all, favorites, recent
 }
 
+/// Library sort order (settings page). Title is the long-standing
+/// default; a saved choice wins and is never reset at launch.
+enum LibrarySortOrder: String, CaseIterable, Sendable {
+    case title, artist, recent, imported
+}
+
 /// Local score library: imported files are copied into the app
 /// sandbox (Application Support/GuitarProReader/Library) with a JSON
 /// metadata index, so the library survives the originals moving and
@@ -54,6 +60,20 @@ enum LibraryFilter: String, CaseIterable {
 @MainActor
 final class LibraryStore: ObservableObject {
     @Published private(set) var entries: [LibraryEntry] = []
+    @Published var sortOrder: LibrarySortOrder = .title {
+        didSet {
+            UserDefaults.standard.set(sortOrder.rawValue,
+                                      forKey: "librarySortOrder")
+        }
+    }
+    /// Group the library list by artist (default) or show one
+    /// flat list in the chosen sort order.
+    @Published var groupByArtist: Bool = true {
+        didSet {
+            UserDefaults.standard.set(groupByArtist,
+                                      forKey: "libraryGroupByArtist")
+        }
+    }
 
     private var states: [String: SongState] = [:]
 
@@ -94,6 +114,17 @@ final class LibraryStore: ObservableObject {
         ensureDirectories()
         loadIndex()
         loadStates()
+        // Saved preferences win over defaults; assigning in init
+        // does not fire didSet, so nothing is written back.
+        let defaults = UserDefaults.standard
+        if let saved = LibrarySortOrder(
+            rawValue: defaults.string(forKey: "librarySortOrder")
+                ?? "") {
+            sortOrder = saved
+        }
+        if defaults.object(forKey: "libraryGroupByArtist") != nil {
+            groupByArtist = defaults.bool(forKey: "libraryGroupByArtist")
+        }
     }
 
     private func ensureDirectories() {
@@ -389,9 +420,30 @@ final class LibraryStore: ObservableObject {
             }
         }
         if filter != .recent {
-            result.sort {
-                $0.title.localizedCaseInsensitiveCompare($1.title)
-                    == .orderedAscending
+            switch sortOrder {
+            case .title:
+                result.sort {
+                    $0.title.localizedCaseInsensitiveCompare($1.title)
+                        == .orderedAscending
+                }
+            case .artist:
+                result.sort {
+                    let byArtist = $0.artist
+                        .localizedCaseInsensitiveCompare($1.artist)
+                    if byArtist != .orderedSame {
+                        return byArtist == .orderedAscending
+                    }
+                    return $0.title
+                        .localizedCaseInsensitiveCompare($1.title)
+                        == .orderedAscending
+                }
+            case .recent:
+                result.sort {
+                    ($0.lastOpenedAt ?? .distantPast)
+                        > ($1.lastOpenedAt ?? .distantPast)
+                }
+            case .imported:
+                result.sort { $0.importedAt > $1.importedAt }
             }
         }
         return result

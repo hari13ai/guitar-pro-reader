@@ -7,17 +7,48 @@
     <key>com.apple.security.files.user-selected.read-write</key><true/>
     <key>com.apple.security.device.audio-input</key><true/>
     <key>com.apple.security.files.bookmarks.app-scope</key><true/>
-    <!-- Audio Unit hosting: a sandboxed app may only load third-party
-         Audio Units out-of-process unless it carries this temporary
-         exception, which permits in-process hosting (PluginHost tries
-         out-of-process first and falls back to in-process).
-         Signing impact: the entitlement is baked in at code-signing
-         time; ad-hoc / personal-team signing works for local use.
-         For Mac App Store distribution, temporary-exception
-         entitlements require justification during review and may be
-         rejected; a MAS build should drop this key and rely on
-         out-of-process hosting only. Notarized direct distribution
-         (Developer ID) is unaffected. -->
+
+    <!-- Audio Unit hosting. A sandboxed app may only load third-party
+         Audio Units out-of-process (AUv3, and AUv2 via the system
+         hosting service) unless it carries this temporary exception,
+         which permits in-process hosting. PluginHost tries
+         out-of-process first and falls back to in-process, which is
+         where most AUv2 music plugins (and their Cocoa UI) live. -->
     <key>com.apple.security.temporary-exception.audio-unit-host</key><true/>
+
+    <!-- Hardened Runtime library validation would otherwise refuse to
+         load any in-process AU signed by a different team, which is
+         what makes macOS tell the user to lower system security.
+         Disabling library validation for this host process is the
+         standard entitlement DAW/plugin hosts ship so third-party
+         AUs load without touching Gatekeeper. It does not weaken
+         Gatekeeper for the app itself. -->
+    <key>com.apple.security.cs.disable-library-validation</key><true/>
+    <!-- Some AUs JIT-compile (script/DSP engines) in-process. -->
+    <key>com.apple.security.cs.allow-jit</key><true/>
+
+    <!-- In-process AUs share this sandbox: without network access
+         their license-activation checks fail and many then show no
+         UI at all. Out-of-process AUv3s use their own container and
+         are unaffected. -->
+    <key>com.apple.security.network.client</key><true/>
+    <!-- Standard AU preset location, read/written by in-process AUs
+         when the user loads/saves presets from the plugin UI. -->
+    <key>com.apple.security.temporary-exception.files.home-relative-path.read-write</key>
+    <array>
+        <string>/Library/Audio/Presets/</string>
+    </array>
+
+    <!-- Signing impact: entitlements are baked in at code-signing
+         time; ad-hoc / personal-team signing works for local use,
+         and notarized direct distribution (Developer ID) accepts
+         the cs.* exceptions above. For Mac App Store distribution,
+         temporary-exception entitlements (and
+         disable-library-validation) require justification during
+         review and may be rejected; a MAS build should drop them
+         and rely on out-of-process hosting only. None of this asks
+         the user to lower Gatekeeper: if macOS still blocks a
+         specific plugin, the app tells the user to allow just that
+         plugin in System Settings > Privacy & Security. -->
 </dict>
 </plist>

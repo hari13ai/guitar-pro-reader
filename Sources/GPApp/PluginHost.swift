@@ -18,9 +18,20 @@ import UIKit
 //   driven by a MIDI scheduler synced to the transport clock
 //   (the track's built-in render is muted while an AU instrument
 //   is assigned, so the plugin is the track's sound source)
-// - plugin UI via AUAudioUnit.requestViewController (own window on
-//   macOS, presented sheet on iOS), with a generic parameter view
-//   fallback in the panel for units without a custom view
+// - plugin UI in its own window on macOS: first
+//   AUAudioUnit.requestViewController, which on macOS returns an
+//   NSViewController (AUViewController) and is the route for
+//   out-of-process AUv3 (remote view) and in-process AUv3; then the
+//   AUv2 Cocoa UI (kAudioUnitProperty_CocoaUI) for in-process AUv2
+//   units that return no view controller. Generic parameters in
+//   the panel remain the fallback for units with neither.
+// - plugin latency (AUAudioUnit.latency) per slot/channel and
+//   automatic delay compensation (PDC): every channel (render
+//   mix through the master chain, each AU-instrument track, the
+//   monitor chain) is delayed by AVAudioUnitDelay lines in the
+//   engines so all align to the highest-latency channel. Toggle
+//   persisted, default on; latency changes are polled and the
+//   delay lines retimed live without rebuilding the graph.
 // - bypass via AUAudioUnit.shouldBypassEffect
 // - preset/state save+restore via AUAudioUnit.fullState, archived
 //   to Application Support (state blobs can be megabytes, so not
@@ -71,6 +82,15 @@ struct PluginSlot: Identifiable, Equatable {
     var trackIndex: Int? = nil
 }
 
+/// Plugin/channel latency in seconds plus the sample rate used to
+/// express it in samples (the unit's output-bus rate).
+struct PluginLatencyInfo: Equatable {
+    var seconds: Double
+    var sampleRate: Double
+    var samples: Int { Int((seconds * sampleRate).rounded()) }
+    var milliseconds: Double { seconds * 1000 }
+}
+
 @MainActor
 final class PluginHost: ObservableObject {
     @Published private(set) var availableEffects: [PluginDescriptor] = []
@@ -80,16 +100,39 @@ final class PluginHost: ObservableObject {
     @Published private(set) var monitorSlots: [PluginSlot] = []
     @Published private(set) var trackSlots: [PluginSlot] = []
 
+    /// Automatic plugin delay compensation (PDC), default on.
+    @Published var pdcEnabled: Bool {
+        didSet {
+            UserDefaults.standard.set(pdcEnabled,
+                                      forKey: "pluginPDCEnabled")
+            rewirePlayback()
+            rewireMonitor()
+        }
+    }
+
     /// Wiring callbacks (set by DocumentStore). Setting them rewires
-    /// immediately with whatever units are already loaded.
-    var onPlaybackUnitsChanged: (([AVAudioUnit], [AVAudioUnit]) -> Void)? {
+    /// immediately with whatever units are already loaded. The
+    /// Double arguments are PDC delay-line times in seconds: for
+    /// playback, the render path (through the master chain) and one
+    /// per instrument unit, aligned with the instruments array; for
+    /// the monitor chain, its single compensation delay.
+    var onPlaybackUnitsChanged:
+        (([AVAudioUnit], [AVAudioUnit], Double, [Double]) -> Void)? {
         didSet { rewirePlayback() }
     }
-    var onMonitorUnitsChanged: (([AVAudioUnit]) -> Void)? {
+    var onMonitorUnitsChanged: (([AVAudioUnit], Double) -> Void)? {
         didSet { rewireMonitor() }
     }
 
     private var units: [UUID: AVAudioUnit] = [:]
+    /// Whether each loaded unit runs out-of-process (AUv3 / system
+    /// hosting service) vs in-process (most AUv2). Drives the
+    /// in-process reload offer when no UI can be shown.
+    private var loadedOutOfProcess: [UUID: Bool] = [:]
+    /// Slots whose UI should open as soon as (re)instantiation lands.
+    private var pendingUIOpen: Set<UUID> = []
+    private var latencyTimer: Timer?
+    private var lastLatencySnapshot: [UUID: Double] = [:]
     private var currentSongHash: String?
     #if os(macOS)
     private var pluginWindows: [UUID: NSWindow] = [:]
@@ -97,6 +140,8 @@ final class PluginHost: ObservableObject {
     #endif
 
     init() {
+        pdcEnabled = UserDefaults.standard.object(
+            forKey: "pluginPDCEnabled") as? Bool ?? true
         masterSlots = Self.loadPersistedSlots(kind: .master)
         monitorSlots = Self.loadPersistedSlots(kind: .monitor)
         for slot in masterSlots + monitorSlots {
@@ -104,6 +149,30 @@ final class PluginHost: ObservableObject {
                         kind: masterSlots.contains(slot)
                             ? .master : .monitor)
         }
+        // Plugin latency changes with preset/oversampling switches
+        // inside the plugin UI and there is no change notification,
+        // so poll once a second; a change republishes (mixer latency
+        // readouts) and retimes the PDC delay lines live.
+        let timer = Timer(timeInterval: 1.0, repeats: true) {
+            [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.checkLatencyChanges()
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        latencyTimer = timer
+    }
+
+    private func checkLatencyChanges() {
+        var snapshot: [UUID: Double] = [:]
+        for (id, unit) in units {
+            snapshot[id] = unit.auAudioUnit.latency
+        }
+        guard snapshot != lastLatencySnapshot else { return }
+        lastLatencySnapshot = snapshot
+        objectWillChange.send()
+        rewirePlayback()
+        rewireMonitor()
     }
 
     // MARK: Scanning
@@ -207,7 +276,10 @@ final class PluginHost: ObservableObject {
     func removeSlot(_ slot: PluginSlot, kind: PluginChainKind) {
         saveState(slot: slot, kind: kind)
         allNotesOff(slotID: slot.id)
+        closePluginWindow(slotID: slot.id)
         units[slot.id] = nil
+        loadedOutOfProcess[slot.id] = nil
+        pendingUIOpen.remove(slot.id)
         switch kind {
         case .master: masterSlots.removeAll { $0.id == slot.id }
         case .monitor: monitorSlots.removeAll { $0.id == slot.id }
@@ -225,6 +297,8 @@ final class PluginHost: ObservableObject {
             allNotesOff(slotID: slot.id)
         }
         persistSlots(kind: kind)
+        // Bypassed units drop out of the PDC target; retime delays.
+        rewire(kind: kind)
     }
 
     /// Called by DocumentStore when a song loads: swaps the track
@@ -234,7 +308,10 @@ final class PluginHost: ObservableObject {
         for slot in trackSlots {
             saveState(slot: slot, kind: .track)
             allNotesOff(slotID: slot.id)
+            closePluginWindow(slotID: slot.id)
             units[slot.id] = nil
+            loadedOutOfProcess[slot.id] = nil
+            pendingUIOpen.remove(slot.id)
         }
         trackSlots = []
         currentSongHash = hash
@@ -251,38 +328,57 @@ final class PluginHost: ObservableObject {
 
     // MARK: Instantiation + state
 
-    private func instantiate(slot: PluginSlot, kind: PluginChainKind) {
+    private func instantiate(slot: PluginSlot, kind: PluginChainKind,
+                             forceInProcess: Bool = false) {
         let description = slot.descriptor.componentDescription
-        // Out-of-process first (sandbox-safe for third-party AUs);
-        // some units refuse it, so fall back to in-process once.
+        if forceInProcess {
+            instantiateInProcess(slot: slot, kind: kind,
+                                 description: description)
+            return
+        }
+        // Out-of-process first (sandbox-safe for third-party AUs;
+        // the AUv3 route, and AUv2 via the system hosting service);
+        // some units refuse it, so fall back to in-process once,
+        // which the audio-unit-host entitlement permits.
         AVAudioUnit.instantiate(
             with: description, options: [.loadOutOfProcess]
+        ) { [weak self] unit, _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if let unit {
+                    self.loadedOutOfProcess[slot.id] = true
+                    self.finishInstantiate(unit, slot: slot, kind: kind)
+                } else {
+                    self.instantiateInProcess(
+                        slot: slot, kind: kind,
+                        description: description)
+                }
+            }
+        }
+    }
+
+    private func instantiateInProcess(
+        slot: PluginSlot, kind: PluginChainKind,
+        description: AudioComponentDescription) {
+        AVAudioUnit.instantiate(
+            with: description, options: [.loadInProcess]
         ) { [weak self] unit, error in
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 if let unit {
+                    self.loadedOutOfProcess[slot.id] = false
                     self.finishInstantiate(unit, slot: slot, kind: kind)
                 } else {
-                    AVAudioUnit.instantiate(
-                        with: description, options: [.loadInProcess]
-                    ) { [weak self] unit, error in
-                        Task { @MainActor [weak self] in
-                            guard let self else { return }
-                            if let unit {
-                                self.finishInstantiate(
-                                    unit, slot: slot, kind: kind)
-                            } else {
-                                self.updateSlot(slot.id, kind: kind) {
-                                    $0.isLoaded = false
-                                    $0.errorMessage = error?
-                                        .localizedDescription
-                                        ?? "Audio Unit failed to load"
-                                }
-                            }
-                        }
+                    self.pendingUIOpen.remove(slot.id)
+                    let base = error?.localizedDescription
+                        ?? "Audio Unit failed to load"
+                    let hint = LanguageStore()
+                        .t(.pluginLoadFailedHint)
+                    self.updateSlot(slot.id, kind: kind) {
+                        $0.isLoaded = false
+                        $0.errorMessage = base + "\n" + hint
                     }
                 }
-                _ = error
             }
         }
     }
@@ -303,6 +399,11 @@ final class PluginHost: ObservableObject {
             $0.errorMessage = nil
         }
         rewire(kind: kind)
+        if pendingUIOpen.remove(slot.id) != nil,
+           let current = slots(kind: kind)
+               .first(where: { $0.id == slot.id }) {
+            openPluginUI(slot: current, kind: kind)
+        }
     }
 
     private func updateSlot(_ id: UUID, kind: PluginChainKind,
@@ -332,12 +433,161 @@ final class PluginHost: ObservableObject {
 
     private func rewirePlayback() {
         let effects = masterSlots.compactMap { units[$0.id] }
-        let instruments = trackSlots.compactMap { units[$0.id] }
-        onPlaybackUnitsChanged?(effects, instruments)
+        let instrumentSlots = trackSlots.filter { units[$0.id] != nil }
+        let instruments = instrumentSlots.compactMap { units[$0.id] }
+        let plan = pdcPlan
+        let instrumentDelays = instrumentSlots.map {
+            plan.trackCompensation[$0.trackIndex ?? -1] ?? 0
+        }
+        onPlaybackUnitsChanged?(effects, instruments,
+                                plan.masterCompensation,
+                                instrumentDelays)
     }
 
     private func rewireMonitor() {
-        onMonitorUnitsChanged?(monitorSlots.compactMap { units[$0.id] })
+        onMonitorUnitsChanged?(
+            monitorSlots.compactMap { units[$0.id] },
+            pdcPlan.monitorCompensation)
+    }
+
+    // MARK: Latency + PDC (plugin delay compensation)
+    //
+    // Channels: the render mix (through the master effect chain),
+    // each AU-instrument track (straight to the mixer, bypassing
+    // the master chain), and the monitor chain. A channel's
+    // latency is the sum of its loaded, non-bypassed units'
+    // AUAudioUnit.latency (seconds). PDC delays every channel by
+    // (max channel latency - own latency) with AVAudioUnitDelay
+    // lines in the playback/monitor engines, so all channels sound
+    // aligned at the maximum. Tracks without an AU instrument are
+    // part of the render mix and inherit its compensation.
+
+    /// Pure alignment math, mirrored by
+    /// Tools/check_plugin_latency.py: compensation per channel so
+    /// latency + compensation is identical (= the maximum) for all.
+    static func pdcCompensations(channelLatencies: [Double],
+                                 enabled: Bool) -> [Double] {
+        guard enabled, let target = channelLatencies.max()
+        else { return channelLatencies.map { _ in 0 } }
+        return channelLatencies.map { max(0, target - $0) }
+    }
+
+    private struct PDCPlan {
+        var target: Double
+        var masterLatency: Double
+        var monitorLatency: Double
+        var masterCompensation: Double
+        var monitorCompensation: Double
+        var trackLatency: [Int: Double]
+        var trackCompensation: [Int: Double]
+    }
+
+    private func effectiveLatency(_ slot: PluginSlot) -> Double {
+        guard !slot.bypassed, let unit = units[slot.id] else { return 0 }
+        return max(0, unit.auAudioUnit.latency)
+    }
+
+    private var pdcPlan: PDCPlan {
+        let master = masterSlots.reduce(0) { $0 + effectiveLatency($1) }
+        let monitor = monitorSlots.reduce(0) {
+            $0 + effectiveLatency($1)
+        }
+        var trackLatency: [Int: Double] = [:]
+        for slot in trackSlots {
+            if let index = slot.trackIndex {
+                trackLatency[index] = effectiveLatency(slot)
+            }
+        }
+        let trackIndexes = trackLatency.keys.sorted()
+        let channels = [master, monitor]
+            + trackIndexes.map { trackLatency[$0] ?? 0 }
+        let comps = Self.pdcCompensations(channelLatencies: channels,
+                                          enabled: pdcEnabled)
+        var trackCompensation: [Int: Double] = [:]
+        for (offset, index) in trackIndexes.enumerated() {
+            trackCompensation[index] = comps[2 + offset]
+        }
+        return PDCPlan(
+            target: channels.max() ?? 0,
+            masterLatency: master, monitorLatency: monitor,
+            masterCompensation: comps[0],
+            monitorCompensation: comps[1],
+            trackLatency: trackLatency,
+            trackCompensation: trackCompensation)
+    }
+
+    private func sampleRate(for slot: PluginSlot?) -> Double {
+        if let slot, let unit = units[slot.id] {
+            let rate = unit.auAudioUnit.outputBusses.first?
+                .format.sampleRate ?? 0
+            if rate > 0 { return rate }
+            let inputRate = unit.auAudioUnit.inputBusses.first?
+                .format.sampleRate ?? 0
+            if inputRate > 0 { return inputRate }
+        }
+        return 44100
+    }
+
+    /// One plugin's reported latency (nil until loaded).
+    func pluginLatency(for slot: PluginSlot) -> PluginLatencyInfo? {
+        guard let unit = units[slot.id] else { return nil }
+        return PluginLatencyInfo(
+            seconds: max(0, unit.auAudioUnit.latency),
+            sampleRate: sampleRate(for: slot))
+    }
+
+    /// Channel latency for the mixer strips: nil trackIndex is the
+    /// master/render channel; a track with an AU instrument is its
+    /// own channel, a track without one rides the render mix.
+    func channelLatency(trackIndex: Int?) -> PluginLatencyInfo {
+        let plan = pdcPlan
+        if let trackIndex, let latency = plan.trackLatency[trackIndex] {
+            return PluginLatencyInfo(
+                seconds: latency,
+                sampleRate: sampleRate(for: trackSlot(
+                    trackIndex: trackIndex)))
+        }
+        return PluginLatencyInfo(
+            seconds: plan.masterLatency,
+            sampleRate: sampleRate(for: masterSlots.first {
+                units[$0.id] != nil
+            }))
+    }
+
+    /// PDC delay applied to that channel (0 when PDC is off).
+    func channelCompensation(trackIndex: Int?)
+        -> PluginLatencyInfo {
+        let plan = pdcPlan
+        let latency = channelLatency(trackIndex: trackIndex)
+        let seconds: Double
+        if let trackIndex,
+           let comp = plan.trackCompensation[trackIndex] {
+            seconds = comp
+        } else {
+            seconds = plan.masterCompensation
+        }
+        return PluginLatencyInfo(seconds: seconds,
+                                 sampleRate: latency.sampleRate)
+    }
+
+    var monitorLatency: PluginLatencyInfo {
+        PluginLatencyInfo(
+            seconds: pdcPlan.monitorLatency,
+            sampleRate: sampleRate(for: monitorSlots.first {
+                units[$0.id] != nil
+            }))
+    }
+
+    var monitorCompensation: PluginLatencyInfo {
+        PluginLatencyInfo(seconds: pdcPlan.monitorCompensation,
+                          sampleRate: monitorLatency.sampleRate)
+    }
+
+    /// Latency every channel is aligned to when PDC is on.
+    var pdcTargetLatency: PluginLatencyInfo {
+        PluginLatencyInfo(seconds: pdcPlan.target,
+                          sampleRate: channelLatency(
+                              trackIndex: nil).sampleRate)
     }
 
     // MARK: fullState (preset) persistence
@@ -432,44 +682,58 @@ final class PluginHost: ObservableObject {
     }
 
     // MARK: Plugin UI
+    //
+    // macOS routes, in order:
+    // 1. AUAudioUnit.requestViewController — on macOS this returns
+    //    an NSViewController (AUViewController). It is the only
+    //    route for out-of-process AUv3 (the controller is a remote
+    //    view bridged from the plugin process) and also serves
+    //    in-process AUv3. The controller is embedded as the content
+    //    view controller of a dedicated NSWindow.
+    // 2. AUv2 Cocoa UI (kAudioUnitProperty_CocoaUI) for in-process
+    //    AUv2 units that vend no view controller: load the view
+    //    bundle named by AudioUnitCocoaViewInfo, instantiate its
+    //    AUCocoaUIBase factory, and embed the NSView it returns.
+    // 3. Neither: an alert explaining the Privacy & Security
+    //    allow step (never "lower Gatekeeper"), with a button to
+    //    open that settings pane and, when the unit is running
+    //    out-of-process, a reload-in-process retry (some AUv2
+    //    units hosted by the system service vend no UI at all,
+    //    while their in-process Cocoa UI works). Generic
+    //    parameters in the panel remain available either way.
 
-    /// Opens the plugin's own view (requestViewController). Falls
-    /// back to nothing when the unit has no custom view — the panel
-    /// shows generic parameters in that case.
     func openPluginUI(slot: PluginSlot, kind: PluginChainKind) {
         guard let unit = units[slot.id] else { return }
         #if os(macOS)
-        // AUAudioUnit.requestViewController is iOS-only; on macOS
-        // the panel's generic parameter UI is used instead.
-        _ = unit
-        return
-        #else
-        unit.auAudioUnit.requestViewController { [weak self] controller in
+        if let existing = pluginWindows[slot.id] {
+            NSApp.activate(ignoringOtherApps: true)
+            existing.makeKeyAndOrderFront(nil)
+            return
+        }
+        unit.auAudioUnit.requestViewController {
+            [weak self] controller in
             Task { @MainActor [weak self] in
-                guard let self, let controller else { return }
-                #if os(macOS)
-                if let existing = self.pluginWindows[slot.id] {
-                    existing.makeKeyAndOrderFront(nil)
-                    return
+                guard let self,
+                      self.units[slot.id] === unit else { return }
+                if let controller {
+                    self.showPluginWindow(
+                        contentViewController: controller,
+                        slot: slot, kind: kind)
+                } else if let view = self.cocoaUIView(for: unit) {
+                    let wrapper = NSViewController()
+                    wrapper.view = view
+                    self.showPluginWindow(
+                        contentViewController: wrapper,
+                        slot: slot, kind: kind)
+                } else {
+                    self.showPluginUIFailure(slot: slot, kind: kind)
                 }
-                let window = NSWindow(
-                    contentRect: NSRect(x: 0, y: 0, width: 640,
-                                        height: 480),
-                    styleMask: [.titled, .closable, .resizable],
-                    backing: .buffered, defer: false)
-                window.title = slot.descriptor.name
-                window.contentViewController = controller
-                window.center()
-                let delegate = PluginWindowDelegate { [weak self] in
-                    self?.saveState(slot: slot, kind: kind)
-                    self?.pluginWindows[slot.id] = nil
-                    self?.windowDelegates[slot.id] = nil
-                }
-                window.delegate = delegate
-                self.windowDelegates[slot.id] = delegate
-                self.pluginWindows[slot.id] = window
-                window.makeKeyAndOrderFront(nil)
-                #else
+            }
+        }
+        #else
+        unit.auAudioUnit.requestViewController { controller in
+            Task { @MainActor in
+                guard let controller else { return }
                 let scenes = UIApplication.shared.connectedScenes
                     .compactMap { $0 as? UIWindowScene }
                 let root = scenes.flatMap(\.windows)
@@ -479,11 +743,161 @@ final class PluginHost: ObservableObject {
                     presenter = presented
                 }
                 presenter?.present(controller, animated: true)
-                #endif
             }
         }
         #endif
     }
+
+    #if os(macOS)
+    private func showPluginWindow(
+        contentViewController controller: NSViewController,
+        slot: PluginSlot, kind: PluginChainKind) {
+        if let existing = pluginWindows[slot.id] {
+            NSApp.activate(ignoringOtherApps: true)
+            existing.makeKeyAndOrderFront(nil)
+            return
+        }
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 640, height: 480),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered, defer: false)
+        window.title = slot.descriptor.name
+        window.isReleasedWhenClosed = false
+        // Retains the (possibly remote) view controller for the
+        // window's lifetime; dropping it would blank an
+        // out-of-process AUv3 view.
+        window.contentViewController = controller
+        // Size to the plugin's preferred size when it reports one
+        // (remote AUv3 views do), else its view's frame, capped to
+        // the visible screen.
+        var size = controller.preferredContentSize
+        if size.width <= 0 || size.height <= 0 {
+            size = controller.view.frame.size
+        }
+        if size.width <= 0 || size.height <= 0 {
+            size = NSSize(width: 640, height: 480)
+        }
+        if let visible = NSScreen.main?.visibleFrame.size {
+            size.width = min(size.width, visible.width)
+            size.height = min(size.height, visible.height)
+        }
+        window.setContentSize(size)
+        window.center()
+        let delegate = PluginWindowDelegate { [weak self] in
+            self?.saveState(slot: slot, kind: kind)
+            self?.pluginWindows[slot.id] = nil
+            self?.windowDelegates[slot.id] = nil
+        }
+        window.delegate = delegate
+        windowDelegates[slot.id] = delegate
+        pluginWindows[slot.id] = window
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    private func closePluginWindow(slotID: UUID) {
+        pluginWindows[slotID]?.close()
+        pluginWindows[slotID] = nil
+        windowDelegates[slotID] = nil
+    }
+
+    /// AUv2 Cocoa UI: AudioUnitCocoaViewInfo is a CFURL (view
+    /// bundle) followed by one or more CFString class names; the
+    /// first class conforms to AUCocoaUIBase and vends the view.
+    /// Only meaningful in-process — for an out-of-process unit the
+    /// property simply fails and nil is returned.
+    private func cocoaUIView(for unit: AVAudioUnit) -> NSView? {
+        let audioUnit = unit.audioUnit
+        var size: UInt32 = 0
+        guard AudioUnitGetPropertyInfo(
+                audioUnit, kAudioUnitProperty_CocoaUI,
+                kAudioUnitScope_Global, 0, &size, nil) == noErr,
+              size >= UInt32(MemoryLayout<UnsafeRawPointer>.size * 2)
+        else { return nil }
+        let buffer = UnsafeMutableRawPointer.allocate(
+            byteCount: Int(size), alignment: 8)
+        defer { buffer.deallocate() }
+        var ioSize = size
+        guard AudioUnitGetProperty(
+                audioUnit, kAudioUnitProperty_CocoaUI,
+                kAudioUnitScope_Global, 0, buffer, &ioSize) == noErr,
+              ioSize >= UInt32(MemoryLayout<UnsafeRawPointer>.size * 2)
+        else { return nil }
+        let bundlePointer = buffer.load(as: UnsafeRawPointer.self)
+        let classPointer = buffer.load(
+            fromByteOffset: MemoryLayout<UnsafeRawPointer>.size,
+            as: UnsafeRawPointer.self)
+        let bundleURL = Unmanaged<CFURL>.fromOpaque(bundlePointer)
+            .takeUnretainedValue() as URL
+        let className = Unmanaged<CFString>.fromOpaque(classPointer)
+            .takeUnretainedValue() as String
+        guard let bundle = Bundle(url: bundleURL) else { return nil }
+        _ = bundle.load()
+        guard let factoryClass = bundle.classNamed(className)
+                as? NSObject.Type,
+              let factory = factoryClass.init() as? AUCocoaUIBase
+        else { return nil }
+        return factory.uiView(
+            for: audioUnit,
+            withSize: NSSize(width: 640, height: 480))
+    }
+
+    private func showPluginUIFailure(slot: PluginSlot,
+                                     kind: PluginChainKind) {
+        let language = LanguageStore()
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = language.t(.pluginUINoViewTitle)
+            + " — " + slot.descriptor.name
+        alert.informativeText = language.t(.pluginUINoViewBody)
+        alert.addButton(withTitle: language.t(.ok))
+        alert.addButton(withTitle: language.t(.pluginUIOpenSettings))
+        let canReloadInProcess = loadedOutOfProcess[slot.id] == true
+        if canReloadInProcess {
+            alert.addButton(
+                withTitle: language.t(.pluginUIReloadInProcess))
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        let response = alert.runModal()
+        if response == .alertSecondButtonReturn {
+            // Privacy & Security pane (macOS 13+ Settings URL,
+            // legacy preference-pane URL as fallback).
+            let modern = URL(string: "x-apple.systempreferences:"
+                + "com.apple.settings.PrivacySecurity.extension")
+            let legacy = URL(string: "x-apple.systempreferences:"
+                + "com.apple.preference.security?Privacy")
+            if let modern, NSWorkspace.shared.open(modern) {
+                return
+            }
+            if let legacy { NSWorkspace.shared.open(legacy) }
+        } else if canReloadInProcess,
+                  response == .alertThirdButtonReturn {
+            reloadInProcess(slot: slot, kind: kind)
+        }
+    }
+
+    /// Re-instantiates an out-of-process unit in-process (where its
+    /// AUv2 Cocoa UI can load) and opens its UI when it lands. The
+    /// preset state is saved first and restored by the normal
+    /// finishInstantiate path.
+    private func reloadInProcess(slot: PluginSlot,
+                                 kind: PluginChainKind) {
+        saveState(slot: slot, kind: kind)
+        allNotesOff(slotID: slot.id)
+        closePluginWindow(slotID: slot.id)
+        units[slot.id] = nil
+        loadedOutOfProcess[slot.id] = nil
+        updateSlot(slot.id, kind: kind) {
+            $0.isLoaded = false
+            $0.errorMessage = nil
+        }
+        rewire(kind: kind)
+        pendingUIOpen.insert(slot.id)
+        instantiate(slot: slot, kind: kind, forceInProcess: true)
+    }
+    #else
+    private func closePluginWindow(slotID: UUID) {}
+    #endif
 
     // MARK: AU instrument MIDI scheduling
     //

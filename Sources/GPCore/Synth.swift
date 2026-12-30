@@ -709,7 +709,10 @@ public enum Synth: Sendable {
         var amplitude = (isPercussion ? 0.95 : 0.9) * pow(velocity, 0.75)
             * pow(10, sample.gainDb / 20) * gainScale
         if note.techniques.contains(.ghostNote) { amplitude *= 0.35 }
-        if note.techniques.contains(.accentuated) { amplitude *= 1.18 }
+        if note.techniques.contains(.accentuated)
+            || note.techniques.contains(.heavyAccent) {
+            amplitude *= 1.18
+        }
         if note.techniques.contains(.hammerOn)
             || note.techniques.contains(.pullOff) { amplitude *= 0.74 }
 
@@ -965,7 +968,10 @@ enum Voices {
         let velocity = max(0.05, min(1, Double(note.velocity) / 127))
         var amplitude = 0.62 * pow(velocity, 0.8)
         if note.techniques.contains(.ghostNote) { amplitude *= 0.32 }
-        if note.techniques.contains(.accentuated) { amplitude *= 1.22 }
+        if note.techniques.contains(.accentuated)
+            || note.techniques.contains(.heavyAccent) {
+            amplitude *= 1.22
+        }
         if note.techniques.contains(.hammerOn)
             || note.techniques.contains(.pullOff) { amplitude *= 0.72 }
 

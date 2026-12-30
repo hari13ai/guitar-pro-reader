@@ -120,15 +120,50 @@ final class PlaybackController: ObservableObject {
     /// engine at a time).
     private var pluginEffectUnits: [AVAudioUnit] = []
     private var pluginInstrumentUnits: [AVAudioUnit] = []
+    /// PDC delay lines (PluginHost): one after the master chain on
+    /// the render path, one after each AU instrument. Always in
+    /// the graph (delayTime 0 = transparent) so compensation
+    /// changes retime live instead of rebuilding/stopping playback.
+    private var renderCompensation: Double = 0
+    private var instrumentCompensations: [Double] = []
+    private var renderDelayNode: AVAudioUnitDelay?
+    private var instrumentDelayNodes: [AVAudioUnitDelay] = []
+
+    private static func makeDelayNode(seconds: Double)
+        -> AVAudioUnitDelay {
+        let node = AVAudioUnitDelay()
+        // AVAudioUnitDelay caps delayTime at 2 s.
+        node.delayTime = min(max(0, seconds), 2)
+        node.feedback = 0
+        node.wetDryMix = 100
+        node.lowPassCutoff = 20000
+        return node
+    }
 
     func setPluginUnits(effects: [AVAudioUnit],
-                        instruments: [AVAudioUnit]) {
-        guard effects != pluginEffectUnits
-                || instruments != pluginInstrumentUnits else { return }
+                        instruments: [AVAudioUnit],
+                        renderCompensation: Double = 0,
+                        instrumentCompensations: [Double] = []) {
+        if effects == pluginEffectUnits,
+           instruments == pluginInstrumentUnits {
+            // Compensation-only change (latency/bypass/PDC toggle):
+            // retime the delay lines in place, playback continues.
+            self.renderCompensation = renderCompensation
+            self.instrumentCompensations = instrumentCompensations
+            renderDelayNode?.delayTime =
+                min(max(0, renderCompensation), 2)
+            for (node, seconds) in zip(instrumentDelayNodes,
+                                       instrumentCompensations) {
+                node.delayTime = min(max(0, seconds), 2)
+            }
+            return
+        }
         stopInternal(resetPosition: false)
         detachPluginUnits()
         pluginEffectUnits = effects
         pluginInstrumentUnits = instruments
+        self.renderCompensation = renderCompensation
+        self.instrumentCompensations = instrumentCompensations
         if engine.isRunning { engine.stop() }
         buildGraph()
     }
@@ -138,6 +173,14 @@ final class PlaybackController: ObservableObject {
         where unit.engine === engine {
             engine.detach(unit)
         }
+        if let renderDelayNode, renderDelayNode.engine === engine {
+            engine.detach(renderDelayNode)
+        }
+        for node in instrumentDelayNodes where node.engine === engine {
+            engine.detach(node)
+        }
+        renderDelayNode = nil
+        instrumentDelayNodes = []
     }
 
     private func buildGraph() {
@@ -158,13 +201,29 @@ final class PlaybackController: ObservableObject {
                            format: chainTail === player ? format : nil)
             chainTail = unit
         }
-        engine.connect(chainTail, to: engine.mainMixerNode,
+        // PDC delay line on the render path, after the master
+        // chain, aligning the mix with the AU-instrument tracks.
+        let renderDelay = Self.makeDelayNode(
+            seconds: renderCompensation)
+        engine.attach(renderDelay)
+        engine.connect(chainTail, to: renderDelay,
                        format: chainTail === player ? format : nil)
+        engine.connect(renderDelay, to: engine.mainMixerNode,
+                       format: nil)
+        renderDelayNode = renderDelay
         engine.connect(previewPlayer, to: engine.mainMixerNode,
                        format: format)
-        for unit in pluginInstrumentUnits {
+        instrumentDelayNodes = []
+        for (index, unit) in pluginInstrumentUnits.enumerated() {
             engine.attach(unit)
-            engine.connect(unit, to: engine.mainMixerNode, format: nil)
+            let delay = Self.makeDelayNode(
+                seconds: index < instrumentCompensations.count
+                    ? instrumentCompensations[index] : 0)
+            engine.attach(delay)
+            engine.connect(unit, to: delay, format: nil)
+            engine.connect(delay, to: engine.mainMixerNode,
+                           format: nil)
+            instrumentDelayNodes.append(delay)
         }
         player.volume = accompanimentVolume
     }

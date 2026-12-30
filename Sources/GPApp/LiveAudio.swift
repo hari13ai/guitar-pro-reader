@@ -13,6 +13,47 @@ struct AudioDeviceInfo: Identifiable, Equatable, Sendable {
     var coreAudioID: UInt32? = nil
 }
 
+/// I/O buffer sizes offered for the external interface, in frames
+/// (Logic / Guitar Pro style). 256 is the balanced default for a
+/// fresh install; a saved choice always wins over the default.
+enum AudioBufferSize: Int, CaseIterable, Sendable {
+    case frames64 = 64
+    case frames128 = 128
+    case frames256 = 256
+    case frames512 = 512
+    case frames1024 = 1024
+
+    /// Small buffers are the low-latency mode (64 / 128 frames).
+    var isLowLatency: Bool { rawValue <= 128 }
+
+    /// One step up, for CPU-overload protection; nil at the top.
+    var next: AudioBufferSize? {
+        Self.allCases.first { $0.rawValue > rawValue }
+    }
+}
+
+/// Sample-rate preference. Default follows the device (whatever the
+/// interface / system route is already running at); an explicit rate
+/// is requested from the device and the actual rate is read back,
+/// because interfaces may refuse or round the request.
+enum AudioSampleRatePreference: Int, CaseIterable, Sendable {
+    case followDevice = 0
+    case hz44100 = 44100
+    case hz48000 = 48000
+    case hz96000 = 96000
+
+    var hertz: Double? {
+        self == .followDevice ? nil : Double(rawValue)
+    }
+}
+
+/// Notice shown after overload protection raised the buffer (or
+/// wanted to, at the 1024-frame ceiling).
+struct AudioOverloadNotice: Equatable, Sendable {
+    var bufferSize: AudioBufferSize
+    var atMaximum: Bool
+}
+
 /// Device enumeration and selection.
 ///
 /// macOS: CoreAudio HAL enumeration; input/output devices are set on
@@ -72,13 +113,15 @@ enum AudioDeviceManager {
             &id, UInt32(MemoryLayout<AudioDeviceID>.size))
     }
 
-    /// Ask the device for a small I/O buffer while monitoring, so
-    /// note-feedback latency stays low (256 frames at 48 kHz is
-    /// 5.3 ms). Devices may refuse; the status is ignored and the
-    /// previous size simply stays in effect.
+    /// Ask the device for an I/O buffer size while monitoring
+    /// (256 frames at 48 kHz is 5.3 ms one way). This is a
+    /// device-global CoreAudio property, so it is best-effort:
+    /// devices may refuse or clamp it, therefore the actual size
+    /// is read back and returned for display.
+    @discardableResult
     static func setBufferFrameSize(_ deviceID: UInt32?, frames: UInt32,
-                                   input: Bool) {
-        guard let deviceID else { return }
+                                   input: Bool) -> Int? {
+        guard let deviceID else { return nil }
         var address = AudioObjectPropertyAddress(
             mSelector: kAudioDevicePropertyBufferFrameSize,
             mScope: input ? kAudioDevicePropertyScopeInput
@@ -88,6 +131,92 @@ enum AudioDeviceManager {
         AudioObjectSetPropertyData(
             AudioDeviceID(deviceID), &address, 0, nil,
             UInt32(MemoryLayout<UInt32>.size), &value)
+        return bufferFrameSize(deviceID, input: input)
+    }
+
+    /// Actual I/O buffer size the device is running at, if readable.
+    static func bufferFrameSize(_ deviceID: UInt32?,
+                                input: Bool) -> Int? {
+        guard let deviceID else { return nil }
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyBufferFrameSize,
+            mScope: input ? kAudioDevicePropertyScopeInput
+                : kAudioDevicePropertyScopeOutput,
+            mElement: kAudioObjectPropertyElementMain)
+        var value: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        guard AudioObjectGetPropertyData(
+            AudioDeviceID(deviceID), &address, 0, nil,
+            &size, &value) == noErr, value > 0 else { return nil }
+        return Int(value)
+    }
+
+    /// The device's current nominal sample rate, if readable.
+    static func nominalSampleRate(_ deviceID: UInt32?) -> Double? {
+        guard let deviceID else { return nil }
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyNominalSampleRate,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain)
+        var value: Float64 = 0
+        var size = UInt32(MemoryLayout<Float64>.size)
+        guard AudioObjectGetPropertyData(
+            AudioDeviceID(deviceID), &address, 0, nil,
+            &size, &value) == noErr, value > 0 else { return nil }
+        return value
+    }
+
+    /// Whether the device advertises the given nominal rate.
+    /// Unreadable capability lists count as "try it" (best effort);
+    /// the read-back after setting is the ground truth.
+    static func supportsSampleRate(_ deviceID: UInt32?,
+                                   hertz: Double) -> Bool {
+        guard let deviceID else { return true }
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyAvailableNominalSampleRates,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain)
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(
+            AudioDeviceID(deviceID), &address, 0, nil,
+            &size) == noErr, size > 0 else { return true }
+        let count = Int(size) / MemoryLayout<AudioValueRange>.size
+        guard count > 0 else { return true }
+        var ranges = [AudioValueRange](
+            repeating: AudioValueRange(mMinimum: 0, mMaximum: 0),
+            count: count)
+        guard AudioObjectGetPropertyData(
+            AudioDeviceID(deviceID), &address, 0, nil,
+            &size, &ranges) == noErr else { return true }
+        return ranges.contains {
+            hertz >= $0.mMinimum - 1 && hertz <= $0.mMaximum + 1
+        }
+    }
+
+    /// Request a nominal sample rate (device-global; affects other
+    /// apps using the interface too). Only attempted when the
+    /// property is settable and the rate is advertised; the actual
+    /// rate is read back and returned either way.
+    @discardableResult
+    static func setNominalSampleRate(_ deviceID: UInt32?,
+                                     hertz: Double) -> Double? {
+        guard let deviceID,
+              supportsSampleRate(deviceID, hertz: hertz)
+        else { return nominalSampleRate(deviceID) }
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyNominalSampleRate,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain)
+        var settable: DarwinBoolean = false
+        guard AudioObjectIsPropertySettable(
+            AudioDeviceID(deviceID), &address, &settable) == noErr,
+            settable.boolValue
+        else { return nominalSampleRate(deviceID) }
+        var value = Float64(hertz)
+        AudioObjectSetPropertyData(
+            AudioDeviceID(deviceID), &address, 0, nil,
+            UInt32(MemoryLayout<Float64>.size), &value)
+        return nominalSampleRate(deviceID)
     }
 
     private static func coreAudioDevices() -> [AudioDeviceInfo] {
@@ -153,6 +282,99 @@ enum AudioDeviceManager {
     #endif
 }
 
+/// CPU-overload / glitch monitor for the monitor chain.
+///
+/// There is no AVAudioEngine render-load API, so load is estimated
+/// from what is observable on the input path: (1) analysis
+/// processing time as a fraction of the audio chunk's real-time
+/// duration (EWMA), and (2) input callbacks arriving far later
+/// than the chunk duration predicts (dropout / scheduling
+/// trouble). Sustained load above 85%, or three late callbacks
+/// inside two seconds, asks the controller to step the I/O buffer
+/// up one size. A grace period after (re)start and a cooldown
+/// after each step keep startup transients and the restart itself
+/// from retriggering. Thread-safe; fed from the analysis queue.
+final class AudioOverloadMonitor: @unchecked Sendable {
+    private let lock = NSLock()
+    private var loadEWMA = 0.0
+    private var sustainedOverload = 0
+    private var lastArrivalNs: UInt64 = 0
+    private var lastChunkSeconds = 0.0
+    private var lateArrivalsNs: [UInt64] = []
+    private var armedAfterNs: UInt64 = 0
+    private var cooldownUntilNs: UInt64 = 0
+
+    /// Forget history and stay quiet for `graceSeconds` (engine
+    /// start / buffer-change restart transients are not overload).
+    func reset(graceSeconds: Double) {
+        lock.lock()
+        defer { lock.unlock() }
+        loadEWMA = 0
+        sustainedOverload = 0
+        lastArrivalNs = 0
+        lastChunkSeconds = 0
+        lateArrivalsNs = []
+        armedAfterNs = DispatchTime.now().uptimeNanoseconds
+            + UInt64(max(0, graceSeconds) * 1_000_000_000)
+    }
+
+    /// Record one input chunk. Returns the smoothed load
+    /// (0...1+, fraction of real time) and whether the buffer
+    /// should step up now.
+    func record(arrivalNs: UInt64, processingNs: UInt64,
+                frames: Int, sampleRate: Double)
+        -> (load: Double, shouldStepUp: Bool) {
+        lock.lock()
+        defer { lock.unlock() }
+        let chunkSeconds = sampleRate > 0
+            ? Double(frames) / sampleRate : 0
+        guard chunkSeconds > 0 else { return (loadEWMA, false) }
+        let instantLoad = Double(processingNs) / 1_000_000_000
+            / chunkSeconds
+        loadEWMA += (min(instantLoad, 2) - loadEWMA) * 0.08
+
+        var late = false
+        if lastArrivalNs > 0, lastChunkSeconds > 0,
+           arrivalNs > lastArrivalNs {
+            let interval = Double(arrivalNs - lastArrivalNs)
+                / 1_000_000_000
+            // Generous threshold: a callback is only "late" when
+            // it misses its slot by a wide margin, so ordinary
+            // scheduler jitter never counts as a glitch.
+            late = interval > max(lastChunkSeconds * 2,
+                                  lastChunkSeconds + 0.008)
+        }
+        lastArrivalNs = arrivalNs
+        lastChunkSeconds = chunkSeconds
+
+        guard arrivalNs >= armedAfterNs,
+              arrivalNs >= cooldownUntilNs else {
+            return (loadEWMA, false)
+        }
+        if loadEWMA > 0.85 {
+            sustainedOverload += 1
+        } else {
+            sustainedOverload = 0
+        }
+        if late {
+            lateArrivalsNs.append(arrivalNs)
+        }
+        lateArrivalsNs.removeAll {
+            arrivalNs > $0 + 2_000_000_000
+        }
+        // ~40 chunks of sustained overload (≈0.2–0.4 s of audio)
+        // or three dropouts in two seconds.
+        let shouldStepUp = sustainedOverload >= 40
+            || lateArrivalsNs.count >= 3
+        if shouldStepUp {
+            sustainedOverload = 0
+            lateArrivalsNs = []
+            cooldownUntilNs = arrivalNs + 6_000_000_000
+        }
+        return (loadEWMA, shouldStepUp)
+    }
+}
+
 /// Guitar monitoring + tuner + pitch tracking for note feedback.
 /// Owns a dedicated AVAudioEngine so the playback graph is never
 /// disturbed. Starting is guarded against double-taps and the chain
@@ -186,7 +408,10 @@ final class LiveAudioController: ObservableObject {
                                       forKey: "liveInputChannel")
         }
     }
-    @Published var preset: MonitorPreset = .clean {
+    /// Flat by default: direct passthrough, no amp/EQ coloration.
+    /// Amp presets and effects only apply when the user picks them;
+    /// a saved preference (loaded in init) is never overwritten.
+    @Published var preset: MonitorPreset = .bypass {
         didSet {
             UserDefaults.standard.set(preset.rawValue,
                                       forKey: "livePreset")
@@ -197,18 +422,20 @@ final class LiveAudioController: ObservableObject {
             UserDefaults.standard.set(inputGain, forKey: "liveInputGain")
         }
     }
-    @Published var gateThreshold: Double = 0.01 {
+    /// 0 = noise gate off (true passthrough, no chopped attacks).
+    @Published var gateThreshold: Double = 0 {
         didSet {
             UserDefaults.standard.set(gateThreshold, forKey: "liveGate")
         }
     }
-    @Published var guitarVolume: Double = 0.9 {
+    @Published var guitarVolume: Double = 1.0 {
         didSet {
             UserDefaults.standard.set(guitarVolume,
                                       forKey: "liveGuitarVolume")
         }
     }
-    @Published var reverbMix: Double = 0.18 {
+    /// Effects default off; raising the slider enables them.
+    @Published var reverbMix: Double = 0 {
         didSet {
             UserDefaults.standard.set(reverbMix, forKey: "liveReverbMix")
         }
@@ -222,6 +449,103 @@ final class LiveAudioController: ObservableObject {
         didSet {
             UserDefaults.standard.set(delayTime, forKey: "liveDelayTime")
         }
+    }
+    /// I/O buffer size for the interface. Balanced 256 by default;
+    /// a saved choice (loaded in init) is never overwritten by the
+    /// default, by low-latency toggling, or at launch. Only an
+    /// explicit picker change, the low-latency switch, or overload
+    /// protection (with an on-screen notice) changes it.
+    @Published var bufferSize: AudioBufferSize = .frames256 {
+        didSet {
+            UserDefaults.standard.set(bufferSize.rawValue,
+                                      forKey: "liveBufferSize")
+        }
+    }
+    /// Sample-rate preference; follows the device by default.
+    @Published var sampleRatePreference: AudioSampleRatePreference
+        = .followDevice {
+        didSet {
+            UserDefaults.standard.set(sampleRatePreference.rawValue,
+                                      forKey: "liveSampleRate")
+        }
+    }
+    /// Step the buffer up automatically on CPU overload / glitches.
+    @Published var overloadProtectionEnabled: Bool = true {
+        didSet {
+            UserDefaults.standard.set(overloadProtectionEnabled,
+                                      forKey: "liveOverloadProtection")
+        }
+    }
+    /// Actual values read back from the device / session (the
+    /// request is best-effort; these are what is really running).
+    @Published private(set) var actualInputBufferFrames: Int? = nil
+    @Published private(set) var actualOutputBufferFrames: Int? = nil
+    @Published private(set) var currentSampleRate: Double? = nil
+    /// Explicit rates the selected device(s) advertise; empty
+    /// means unknown (offer all, read back the result).
+    @Published private(set) var supportedSampleRates: [Int] = []
+    /// Smoothed render/analysis load, 0...1+ of real time.
+    @Published private(set) var renderLoad: Double = 0
+    /// Set when overload protection raised the buffer; the panel
+    /// shows it until dismissed or the buffer is changed manually.
+    @Published private(set) var overloadNotice: AudioOverloadNotice?
+        = nil
+    /// Buffer to return to when low-latency mode is switched off,
+    /// so toggling never loses the user's previous choice.
+    private var bufferBeforeLowLatency: AudioBufferSize? = nil
+
+    var lowLatencyMode: Bool { bufferSize.isLowLatency }
+
+    /// Estimated one-way buffer latency in milliseconds (buffer
+    /// only; converter and driver safety offsets are not included).
+    var estimatedBufferLatencyMs: Double? {
+        guard let rate = currentSampleRate, rate > 0 else {
+            return nil
+        }
+        let frames = actualInputBufferFrames ?? bufferSize.rawValue
+        return Double(frames) / rate * 1000
+    }
+
+    /// Low-latency switch: on = 128 frames (64 stays 64 if already
+    /// chosen), off = back to the buffer in use before, or the
+    /// balanced 256 when there is none.
+    func setLowLatencyMode(_ enabled: Bool) {
+        if enabled {
+            guard !bufferSize.isLowLatency else { return }
+            bufferBeforeLowLatency = bufferSize
+            UserDefaults.standard.set(bufferSize.rawValue,
+                                      forKey: "liveBufferBeforeLowLatency")
+            bufferSize = .frames128
+        } else {
+            guard bufferSize.isLowLatency else { return }
+            let restore = bufferBeforeLowLatency
+            bufferSize = (restore != nil && !restore!.isLowLatency)
+                ? restore! : .frames256
+        }
+        overloadNotice = nil
+        applyAudioSettings()
+    }
+
+    func dismissOverloadNotice() {
+        overloadNotice = nil
+    }
+
+    /// Explicit picker changes (as opposed to overload step-ups,
+    /// which set `bufferSize` directly and must keep their notice
+    /// on screen instead of being dismissed by the picker's
+    /// change handler).
+    func userSetBufferSize(_ size: AudioBufferSize) {
+        guard size != bufferSize else { return }
+        bufferSize = size
+        overloadNotice = nil
+        applyAudioSettings()
+    }
+
+    func userSetSampleRatePreference(
+        _ preference: AudioSampleRatePreference) {
+        guard preference != sampleRatePreference else { return }
+        sampleRatePreference = preference
+        applyAudioSettings()
     }
 
     enum MonitorPreset: String, CaseIterable {
@@ -238,15 +562,29 @@ final class LiveAudioController: ObservableObject {
     /// (PluginHost monitor chain). The engine is recreated on every
     /// start, so units are detached on stop and re-attached here.
     private var monitorPluginUnits: [AVAudioUnit] = []
+    /// PDC delay for the monitor chain (PluginHost): aligns the
+    /// monitor channel with the highest-latency playback channel.
+    /// Always inserted in the graph so changes retime live.
+    private var monitorCompensationSeconds: Double = 0
+    private var monitorPDCNode: AVAudioUnitDelay?
 
-    func setMonitorPluginUnits(_ units: [AVAudioUnit]) {
-        guard units != monitorPluginUnits else { return }
+    func setMonitorPluginUnits(_ units: [AVAudioUnit],
+                               compensationSeconds: Double = 0) {
+        if units == monitorPluginUnits {
+            monitorCompensationSeconds = compensationSeconds
+            // Live retime; if the graph has no delay node yet the
+            // next start picks the value up.
+            monitorPDCNode?.delayTime =
+                min(max(0, compensationSeconds), 2)
+            return
+        }
         if let engine {
             for unit in monitorPluginUnits where unit.engine === engine {
                 engine.detach(unit)
             }
         }
         monitorPluginUnits = units
+        monitorCompensationSeconds = compensationSeconds
         restartIfMonitoring()
     }
 
@@ -258,6 +596,7 @@ final class LiveAudioController: ObservableObject {
     private var sampleRate: Double = 48000
     private nonisolated let analysisQueue = DispatchQueue(
         label: "guitarproreader.pitch-analysis", qos: .userInitiated)
+    private nonisolated let overloadMonitor = AudioOverloadMonitor()
 
     init() {
         let defaults = UserDefaults.standard
@@ -286,6 +625,25 @@ final class LiveAudioController: ObservableObject {
         if defaults.object(forKey: "liveDelayTime") != nil {
             delayTime = defaults.double(forKey: "liveDelayTime")
         }
+        // Audio settings: only a previously saved value replaces
+        // the balanced defaults (256 frames, follow device rate,
+        // overload protection on). Assigning in init does not fire
+        // didSet, so nothing is written back over saved prefs.
+        if let saved = AudioBufferSize(
+            rawValue: defaults.integer(forKey: "liveBufferSize")) {
+            bufferSize = saved
+        }
+        if let saved = AudioSampleRatePreference(
+            rawValue: defaults.integer(forKey: "liveSampleRate")) {
+            sampleRatePreference = saved
+        }
+        if defaults.object(forKey: "liveOverloadProtection") != nil {
+            overloadProtectionEnabled = defaults.bool(
+                forKey: "liveOverloadProtection")
+        }
+        bufferBeforeLowLatency = AudioBufferSize(
+            rawValue: defaults.integer(
+                forKey: "liveBufferBeforeLowLatency"))
     }
 
     /// Channels offered for the selected input device (1...8).
@@ -332,6 +690,117 @@ final class LiveAudioController: ObservableObject {
         if inputChannel > selectableInputChannels {
             inputChannel = 0
         }
+        refreshDeviceAudioInfo()
+    }
+
+    /// Read the selected device's actual buffer size / sample rate
+    /// (and which explicit rates it advertises) for display. While
+    /// monitoring, the engine format is the ground truth and this
+    /// only refreshes the capability list.
+    func refreshDeviceAudioInfo() {
+        #if os(macOS)
+        let input = inputDevices.first { $0.id == selectedInputID }
+        let output = outputDevices.first { $0.id == selectedOutputID }
+        let candidates = [44100, 48000, 96000]
+        if input == nil, output == nil {
+            supportedSampleRates = []
+        } else {
+            supportedSampleRates = candidates.filter { rate in
+                let hertz = Double(rate)
+                if let input, !AudioDeviceManager.supportsSampleRate(
+                    input.coreAudioID, hertz: hertz) {
+                    return false
+                }
+                if let output, output.id != input?.id,
+                   !AudioDeviceManager.supportsSampleRate(
+                       output.coreAudioID, hertz: hertz) {
+                    return false
+                }
+                return true
+            }
+        }
+        actualInputBufferFrames = AudioDeviceManager.bufferFrameSize(
+            input?.coreAudioID, input: true)
+            ?? actualInputBufferFrames
+        actualOutputBufferFrames = AudioDeviceManager.bufferFrameSize(
+            output?.coreAudioID, input: false)
+            ?? actualOutputBufferFrames
+        guard !isMonitoring else { return }
+        currentSampleRate = AudioDeviceManager.nominalSampleRate(
+            input?.coreAudioID)
+            ?? AudioDeviceManager.nominalSampleRate(
+                output?.coreAudioID)
+        #else
+        let session = AVAudioSession.sharedInstance()
+        supportedSampleRates = []
+        guard !isMonitoring else { return }
+        currentSampleRate = session.sampleRate > 0
+            ? session.sampleRate : nil
+        if let rate = currentSampleRate,
+           session.ioBufferDuration > 0 {
+            let frames = Int((session.ioBufferDuration * rate)
+                .rounded())
+            actualInputBufferFrames = frames
+            actualOutputBufferFrames = frames
+        }
+        #endif
+    }
+
+    /// Apply buffer / sample-rate settings. While monitoring the
+    /// chain is rebuilt so the new values take effect; while idle
+    /// the request is sent to the device immediately (macOS) or
+    /// stored as the session preference (iOS) and the actual
+    /// values are read back for display.
+    func applyAudioSettings() {
+        if isMonitoring {
+            restartIfMonitoring()
+            return
+        }
+        #if os(macOS)
+        let input = inputDevices.first { $0.id == selectedInputID }
+        let output = outputDevices.first { $0.id == selectedOutputID }
+        if let hertz = sampleRatePreference.hertz {
+            AudioDeviceManager.setNominalSampleRate(
+                input?.coreAudioID, hertz: hertz)
+            if output?.id != input?.id {
+                AudioDeviceManager.setNominalSampleRate(
+                    output?.coreAudioID, hertz: hertz)
+            }
+        }
+        actualInputBufferFrames = AudioDeviceManager.setBufferFrameSize(
+            input?.coreAudioID,
+            frames: UInt32(bufferSize.rawValue), input: true)
+        actualOutputBufferFrames = AudioDeviceManager.setBufferFrameSize(
+            output?.coreAudioID,
+            frames: UInt32(bufferSize.rawValue), input: false)
+        #else
+        let session = AVAudioSession.sharedInstance()
+        if let hertz = sampleRatePreference.hertz {
+            try? session.setPreferredSampleRate(hertz)
+        }
+        let rate = sampleRatePreference.hertz
+            ?? (session.sampleRate > 0 ? session.sampleRate : 48000)
+        try? session.setPreferredIOBufferDuration(
+            Double(bufferSize.rawValue) / rate)
+        #endif
+        refreshDeviceAudioInfo()
+    }
+
+    /// Overload protection fired: step the buffer up one size,
+    /// remember it (so the next launch does not glitch again),
+    /// rebuild the chain, and tell the user via the panel notice.
+    /// The user can lower the buffer manually at any time.
+    private func handleOverloadStepUp() {
+        guard overloadProtectionEnabled, isMonitoring else { return }
+        guard let next = bufferSize.next else {
+            overloadNotice = AudioOverloadNotice(
+                bufferSize: bufferSize, atMaximum: true)
+            return
+        }
+        bufferSize = next
+        overloadNotice = AudioOverloadNotice(
+            bufferSize: next, atMaximum: false)
+        restartIfMonitoring()
     }
 
     func toggleMonitoring() {
@@ -364,14 +833,21 @@ final class LiveAudioController: ObservableObject {
             for unit in monitorPluginUnits where unit.engine === engine {
                 engine.detach(unit)
             }
+            if let monitorPDCNode, monitorPDCNode.engine === engine {
+                engine.detach(monitorPDCNode)
+            }
         }
+        monitorPDCNode = nil
         engine = nil
         inputMixer = nil
         gateMixer = nil
         isMonitoring = false
         inputLevel = 0
+        renderLoad = 0
         detectedFrequency = nil
         pitchTracker.reset()
+        overloadMonitor.reset(graceSeconds: 2.5)
+        refreshDeviceAudioInfo()
         #if os(iOS)
         let session = AVAudioSession.sharedInstance()
         try? session.setCategory(.playback, mode: .default)
@@ -397,9 +873,17 @@ final class LiveAudioController: ObservableObject {
         try? session.setCategory(.playAndRecord, mode: .default,
                                  options: [.defaultToSpeaker,
                                            .allowBluetoothA2DP])
-        // Small I/O buffer: ~5 ms at 48 kHz for note feedback.
-        try? session.setPreferredIOBufferDuration(0.005)
-        try? session.setPreferredSampleRate(48000)
+        // Requested sample rate (follow-device leaves the route's
+        // rate alone) and I/O buffer duration = frames / rate.
+        // Both are preferences; the actual values are read back
+        // from the session after activation below.
+        if let hertz = sampleRatePreference.hertz {
+            try? session.setPreferredSampleRate(hertz)
+        }
+        let preferredRate = sampleRatePreference.hertz
+            ?? (session.sampleRate > 0 ? session.sampleRate : 48000)
+        try? session.setPreferredIOBufferDuration(
+            Double(bufferSize.rawValue) / preferredRate)
         if let port = session.availableInputs?.first(where: {
             $0.uid == selectedInputID
         }) {
@@ -415,16 +899,38 @@ final class LiveAudioController: ObservableObject {
         self.engine = engine
         let input = engine.inputNode
         #if os(macOS)
-        if let device = inputDevices.first(where: { $0.id == selectedInputID }) {
-            AudioDeviceManager.setDevice(device.coreAudioID, on: input)
-            AudioDeviceManager.setBufferFrameSize(
-                device.coreAudioID, frames: 256, input: true)
+        let inputDevice = inputDevices.first {
+            $0.id == selectedInputID
         }
-        if let device = outputDevices.first(where: { $0.id == selectedOutputID }) {
-            AudioDeviceManager.setDevice(device.coreAudioID,
+        let outputDevice = outputDevices.first {
+            $0.id == selectedOutputID
+        }
+        // Sample rate first (changing it can reset the buffer),
+        // then the I/O buffer size; both best-effort with the
+        // actual values read back for display.
+        if let hertz = sampleRatePreference.hertz {
+            AudioDeviceManager.setNominalSampleRate(
+                inputDevice?.coreAudioID, hertz: hertz)
+            if outputDevice?.id != inputDevice?.id {
+                AudioDeviceManager.setNominalSampleRate(
+                    outputDevice?.coreAudioID, hertz: hertz)
+            }
+        }
+        if let inputDevice {
+            AudioDeviceManager.setDevice(inputDevice.coreAudioID,
+                                         on: input)
+            actualInputBufferFrames = AudioDeviceManager
+                .setBufferFrameSize(
+                    inputDevice.coreAudioID,
+                    frames: UInt32(bufferSize.rawValue), input: true)
+        }
+        if let outputDevice {
+            AudioDeviceManager.setDevice(outputDevice.coreAudioID,
                                          on: engine.outputNode)
-            AudioDeviceManager.setBufferFrameSize(
-                device.coreAudioID, frames: 256, input: false)
+            actualOutputBufferFrames = AudioDeviceManager
+                .setBufferFrameSize(
+                    outputDevice.coreAudioID,
+                    frames: UInt32(bufferSize.rawValue), input: false)
         }
         #endif
 
@@ -445,6 +951,22 @@ final class LiveAudioController: ObservableObject {
             return
         }
         sampleRate = inputFormat.sampleRate
+        currentSampleRate = sampleRate
+        #if os(iOS)
+        // Actual session values (the preferences above may have
+        // been rounded by the route / interface).
+        let activeSession = AVAudioSession.sharedInstance()
+        if activeSession.sampleRate > 0 {
+            currentSampleRate = activeSession.sampleRate
+        }
+        if activeSession.ioBufferDuration > 0,
+           let rate = currentSampleRate {
+            let frames = Int((activeSession.ioBufferDuration * rate)
+                .rounded())
+            actualInputBufferFrames = frames
+            actualOutputBufferFrames = frames
+        }
+        #endif
         guard let monoFormat = AVAudioFormat(
             standardFormatWithSampleRate: sampleRate, channels: 1)
         else { return }
@@ -517,6 +1039,7 @@ final class LiveAudioController: ObservableObject {
         // Hosted AU effects after the built-in chain. The built-in
         // chain is mono; AU effects are fed a stereo format (the
         // engine upmixes) since most third-party effects are stereo.
+        var tailFormat = chainFormat
         if !monitorPluginUnits.isEmpty,
            let stereoFormat = AVAudioFormat(
                standardFormatWithSampleRate: sampleRate, channels: 2) {
@@ -525,10 +1048,19 @@ final class LiveAudioController: ObservableObject {
                 engine.connect(chainTail, to: unit, format: stereoFormat)
                 chainTail = unit
             }
-            engine.connect(chainTail, to: output, format: stereoFormat)
-        } else {
-            engine.connect(chainTail, to: output, format: chainFormat)
+            tailFormat = stereoFormat
         }
+        // PDC delay line after the monitor plugin chain.
+        let pdcDelay = AVAudioUnitDelay()
+        pdcDelay.delayTime = min(
+            max(0, monitorCompensationSeconds), 2)
+        pdcDelay.feedback = 0
+        pdcDelay.wetDryMix = 100
+        pdcDelay.lowPassCutoff = 20000
+        engine.attach(pdcDelay)
+        engine.connect(chainTail, to: pdcDelay, format: tailFormat)
+        engine.connect(pdcDelay, to: output, format: tailFormat)
+        monitorPDCNode = pdcDelay
         engine.connect(output, to: engine.mainMixerNode, format: nil)
 
         applyMix()
@@ -549,6 +1081,10 @@ final class LiveAudioController: ObservableObject {
         do {
             try engine.start()
             isMonitoring = true
+            // Startup transients are not overload: arm the
+            // monitor after a grace period.
+            overloadMonitor.reset(graceSeconds: 2.5)
+            refreshDeviceAudioInfo()
         } catch {
             isMonitoring = false
         }
@@ -556,6 +1092,7 @@ final class LiveAudioController: ObservableObject {
 
     nonisolated private func processTap(_ buffer: AVAudioPCMBuffer,
                                         selectedChannel: Int) {
+        let arrivalNs = DispatchTime.now().uptimeNanoseconds
         guard let channels = buffer.floatChannelData else { return }
         let frames = Int(buffer.frameLength)
         guard frames > 0 else { return }
@@ -579,15 +1116,28 @@ final class LiveAudioController: ObservableObject {
         let rate = buffer.format.sampleRate
         analysisQueue.async { [weak self] in
             guard let self else { return }
+            let processStartNs = DispatchTime.now().uptimeNanoseconds
             let pitchFrames = self.pitchTracker.process(
                 samples: mono, sampleRate: rate)
+            let processingNs = DispatchTime.now().uptimeNanoseconds
+                - processStartNs
+            let overload = self.overloadMonitor.record(
+                arrivalNs: arrivalNs, processingNs: processingNs,
+                frames: frames, sampleRate: rate)
+            if overload.shouldStepUp {
+                Task { @MainActor [weak self] in
+                    self?.handleOverloadStepUp()
+                }
+            }
             guard !pitchFrames.isEmpty else { return }
             Task { @MainActor [weak self] in
                 guard let self, self.isMonitoring else { return }
                 for frame in pitchFrames {
                     // Noise gate with smoothing, per hop so it no
                     // longer lags a whole tap buffer behind.
-                    let target = frame.rms > self.gateThreshold
+                    // Threshold 0 disables the gate entirely.
+                    let target = self.gateThreshold <= 0
+                        || frame.rms > self.gateThreshold
                         ? 1.0 : 0.0
                     self.gateOpen += (target - self.gateOpen) * 0.35
                     self.gateMixer?.volume = Float(
@@ -599,6 +1149,7 @@ final class LiveAudioController: ObservableObject {
                    let frame = pitchFrames.last {
                     self.lastPublish = now
                     self.inputLevel = min(1, frame.rms * 4)
+                    self.renderLoad = overload.load
                     self.detectedFrequency = frame.primary?.frequency
                 }
             }

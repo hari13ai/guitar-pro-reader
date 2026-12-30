@@ -458,6 +458,7 @@ struct TabCanvasView: View {
             visibleMeasures: visible.measures,
             showChords: store.showChords,
             showStaff: store.showStaff,
+            showTechniques: store.showTechniques,
             selection: store.selection,
             selectedRange: store.selectedMeasureRange,
             loopEnabled: store.loopEnabled,
@@ -589,6 +590,7 @@ struct ScoreCanvasView: View, Equatable {
         var visibleMeasures: ClosedRange<Int>
         var showChords: Bool
         var showStaff: Bool
+        var showTechniques: Bool
         var selection: Selection
         var selectedRange: ClosedRange<Int>?
         var loopEnabled: Bool
@@ -932,6 +934,34 @@ struct ScoreCanvasView: View, Equatable {
                         voiceIndex: voiceIndex,
                         beatIndex: beatIndex) else { continue }
                     beatX.append(position.x)
+                    let systemIndex = layout.system(
+                        forMeasure: measureIndex)?.index
+                    func neighbour(_ measureOffset: Int,
+                                   _ beat: Int) -> (Beat, CGFloat)? {
+                        let targetMeasure = measureIndex + measureOffset
+                        guard let target = track.measures[
+                                safe: targetMeasure],
+                              target.voices.indices.contains(voiceIndex),
+                              target.voices[voiceIndex].indices
+                                .contains(beat),
+                              layout.system(forMeasure: targetMeasure)?
+                                .index == systemIndex,
+                              let targetPosition = index.beatPosition(
+                                measureIndex: targetMeasure,
+                                voiceIndex: voiceIndex,
+                                beatIndex: beat)
+                        else { return nil }
+                        return (target.voices[voiceIndex][beat],
+                                targetPosition.x)
+                    }
+                    let prevBeat = beatIndex > 0
+                        ? neighbour(0, beatIndex - 1)?.0
+                        : neighbour(-1, (track.measures[
+                            safe: measureIndex - 1]?.voices[
+                                safe: voiceIndex]?.count ?? 1) - 1)?.0
+                    let next = beatIndex + 1 < voice.count
+                        ? neighbour(0, beatIndex + 1)
+                        : neighbour(1, 0)
                     drawBeat(context: &context, beat: beat, track: track,
                              x: position.x, slotWidth: position.width,
                              tabTop: tabTop,
@@ -939,7 +969,9 @@ struct ScoreCanvasView: View, Equatable {
                              layout: layout, flat: flat,
                              measureIndex: measureIndex,
                              voiceIndex: voiceIndex, beatIndex: beatIndex,
-                             isPrimary: isPrimary)
+                             isPrimary: isPrimary,
+                             prevBeat: prevBeat,
+                             nextBeat: next?.0, nextX: next?.1)
                 }
                 // Beam groups for eighth-and-shorter primary beats
                 if isPrimary {
@@ -997,7 +1029,9 @@ struct ScoreCanvasView: View, Equatable {
                           tabTop: CGFloat,
                           staffTop: CGFloat, layout: TabLayout,
                           flat: Bool, measureIndex: Int, voiceIndex: Int,
-                          beatIndex: Int, isPrimary: Bool) {
+                          beatIndex: Int, isPrimary: Bool,
+                          prevBeat: Beat?, nextBeat: Beat?,
+                          nextX: CGFloat?) {
         let alpha = isPrimary ? 1.0 : 0.55
         // Note-feedback state for this beat (nil when judging is off).
         let judgeVerdict = feedback.verdict(
@@ -1032,6 +1066,16 @@ struct ScoreCanvasView: View, Equatable {
                     + CGFloat(track.stringCount - 1) * layout.stringSpacing + 28),
                 anchor: .leading)
         }
+        drawHairpin(context: &context, beat: beat, x: x,
+                    slotWidth: slotWidth, tabTop: tabTop,
+                    layout: layout, track: track,
+                    prevBeat: prevBeat, nextBeat: nextBeat,
+                    nextX: nextX, alpha: alpha)
+        if inputs.showTechniques {
+            drawBeatTechniqueLabels(context: &context, beat: beat, x: x,
+                                    tabTop: tabTop, prevBeat: prevBeat,
+                                    alpha: alpha)
+        }
         if beat.isRest || beat.notes.isEmpty {
             context.draw(
                 Text("𝄾").font(.system(size: 16))
@@ -1045,22 +1089,26 @@ struct ScoreCanvasView: View, Equatable {
             return
         }
 
-        let sounding = beat.notes.filter {
-            !$0.techniques.contains(.tie)
-        }
         for note in beat.notes {
             let y = tabTop + CGFloat(note.string - 1) * layout.stringSpacing
             let isSelected = measureIndex == inputs.selection.measureIndex
                 && voiceIndex == inputs.selection.voiceIndex
                 && beatIndex == inputs.selection.beatIndex
                 && note.string == inputs.selection.string
-            let label: String
+            // Fret label, web parity: dead = x, ghost/tie = (n),
+            // harmonic = <n> (wrapping the ghost parentheses).
+            var label: String
             if note.techniques.contains(.deadNote) {
                 label = "x"
-            } else if note.techniques.contains(.tie) {
-                label = "(\(note.fret))"
             } else {
                 label = "\(note.fret)"
+                if note.techniques.contains(.ghostNote)
+                    || note.techniques.contains(.tie) {
+                    label = "(\(label))"
+                }
+                if note.techniques.contains(.harmonic) {
+                    label = "<\(label)>"
+                }
             }
             let width = CGFloat(label.count) * 7 + 4
             // Knock out the string line behind the number.
@@ -1095,37 +1143,24 @@ struct ScoreCanvasView: View, Equatable {
                     }
                 }
             }
-            var text = Text(label)
-                .font(.system(size: fretSize,
-                              weight: noteBold ? .bold : .regular,
-                              design: .monospaced))
-                .foregroundColor(noteColor.opacity(alpha))
-            if note.techniques.contains(.ghostNote),
+            if note.techniques.contains(.ghostNote), !isSelected,
                judgeVerdict == nil || judgeVerdict == .pending {
-                text = Text("(\(label))")
-                    .font(.system(size: 12, design: .monospaced))
-                    .foregroundColor(Theme.secondaryText.opacity(alpha))
+                noteColor = Theme.secondaryText
             }
-            context.draw(text, at: CGPoint(x: x + width / 2, y: y),
-                         anchor: .center)
-            // Technique marks
-            var marks = ""
-            if note.techniques.contains(.hammerOn) { marks += "H" }
-            if note.techniques.contains(.pullOff) { marks += "P" }
-            if note.techniques.contains(.slide) { marks += "/" }
-            if note.techniques.contains(.vibrato) { marks += "~" }
-            if note.techniques.contains(.harmonic) { marks += "◇" }
-            if note.techniques.contains(.palmMute) { marks += "PM" }
-            if note.techniques.contains(.letRing) { marks += "let" }
-            if note.techniques.contains(.bend) {
-                marks += "b\(note.bendSemitones == floor(note.bendSemitones) ? String(Int(note.bendSemitones)) : String(note.bendSemitones))"
-            }
-            if !marks.isEmpty {
-                context.draw(
-                    Text(marks).font(.system(size: 9))
-                        .foregroundColor(Theme.accent.opacity(alpha)),
-                    at: CGPoint(x: x + width / 2, y: y - 12),
-                    anchor: .center)
+            context.draw(
+                Text(label)
+                    .font(.system(size: fretSize,
+                                  weight: noteBold ? .bold : .regular,
+                                  design: .monospaced))
+                    .foregroundColor(noteColor.opacity(alpha)),
+                at: CGPoint(x: x + width / 2, y: y),
+                anchor: .center)
+            if inputs.showTechniques {
+                drawNoteTechniques(context: &context, note: note,
+                                   beat: beat, x: x, labelWidth: width,
+                                   y: y, slotWidth: slotWidth,
+                                   layout: layout, nextBeat: nextBeat,
+                                   nextX: nextX, alpha: alpha)
             }
         }
 
@@ -1171,7 +1206,239 @@ struct ScoreCanvasView: View, Equatable {
                     at: CGPoint(x: x + 6, y: tabTop - 10), anchor: .center)
             }
         }
-        _ = sounding
+    }
+
+    /// Crescendo/decrescendo wedge under the tab (below rhythm
+    /// stems and lyrics; TabLayout reserves the lane). GPIF marks
+    /// every beat under the hairpin, so each beat draws one segment
+    /// whose opening height grows/shrinks across the run; segments
+    /// meet at the next beat, and a run ending at a system break
+    /// closes at the slot edge.
+    private func drawHairpin(context: inout GraphicsContext, beat: Beat,
+                             x: CGFloat, slotWidth: CGFloat,
+                             tabTop: CGFloat, layout: TabLayout,
+                             track: Track, prevBeat: Beat?,
+                             nextBeat: Beat?, nextX: CGFloat?,
+                             alpha: Double) {
+        guard let hairpin = beat.hairpin else { return }
+        let tabBottom = tabTop + CGFloat(track.stringCount - 1)
+            * layout.stringSpacing
+        let centerY = tabBottom + 40
+        let startX = x + 6
+        let continues = nextBeat?.hairpin == hairpin && nextX != nil
+        let endX = continues ? (nextX ?? x) + 6
+            : x + max(slotWidth, 20)
+        guard endX > startX + 4 else { return }
+        let startedBefore = prevBeat?.hairpin == hairpin
+        // Half-heights at segment ends; a lone beat gets the full
+        // wedge, run segments interpolate between neighbours.
+        let openStart: CGFloat = startedBefore ? 3 : 0.5
+        let openEnd: CGFloat = continues ? 4.5 : 6
+        let (h0, h1) = hairpin == .crescendo
+            ? (openStart, openEnd) : (openEnd, openStart)
+        var path = Path()
+        path.move(to: CGPoint(x: startX, y: centerY - h0))
+        path.addLine(to: CGPoint(x: endX, y: centerY - h1))
+        path.move(to: CGPoint(x: startX, y: centerY + h0))
+        path.addLine(to: CGPoint(x: endX, y: centerY + h1))
+        context.stroke(path,
+                       with: .color(Theme.secondaryText.opacity(alpha)),
+                       lineWidth: 1.1)
+    }
+
+    /// Beat-level run labels above the top string: P.M. (palm
+    /// mute / 制音), let ring (延音), fade in (渐强). Only the
+    /// first beat of a consecutive run is labelled (web parity),
+    /// so a long muted passage does not repeat the text into its
+    /// neighbours; the label repeats after a system break because
+    /// the caller passes no previous beat across systems.
+    private func drawBeatTechniqueLabels(
+        context: inout GraphicsContext, beat: Beat, x: CGFloat,
+        tabTop: CGFloat, prevBeat: Beat?, alpha: Double) {
+        func runStart(_ technique: Technique) -> Bool {
+            beat.notes.contains { $0.techniques.contains(technique) }
+                && !(prevBeat?.notes.contains {
+                    $0.techniques.contains(technique)
+                } ?? false)
+        }
+        var labels: [String] = []
+        if runStart(.palmMute) { labels.append("P.M.") }
+        if runStart(.letRing) { labels.append("let ring") }
+        if runStart(.fadeIn) { labels.append("fade in") }
+        guard !labels.isEmpty else { return }
+        // Tuplet numbers sit at x + 6 on the same lane; shift past.
+        let labelX = x + (beat.tupletNotes > 0 ? 16 : 0)
+        context.draw(
+            Text(labels.joined(separator: " · "))
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundColor(Theme.secondaryText.opacity(alpha)),
+            at: CGPoint(x: labelX, y: tabTop - 14),
+            anchor: .leading)
+    }
+
+    /// Per-note technique marks, in collision-avoiding lanes:
+    /// articulations (staccato •, accent >, heavy accent ^) and the
+    /// vibrato wave above the fret number — shifted right when the
+    /// string above carries a note in the same chord — the bend
+    /// arrow + amount to the right of the number, and slide /
+    /// hammer-on / pull-off / tie connectors to the next
+    /// same-string note (falling back to /, h, p, ⌒ when that note
+    /// is on another system or missing).
+    private func drawNoteTechniques(
+        context: inout GraphicsContext, note: Note, beat: Beat,
+        x: CGFloat, labelWidth: CGFloat, y: CGFloat,
+        slotWidth: CGFloat, layout: TabLayout,
+        nextBeat: Beat?, nextX: CGFloat?, alpha: Double) {
+        let techniques = note.techniques
+        let occupiedAbove = beat.notes.contains {
+            $0.string == note.string - 1
+        }
+        let centerX = x + labelWidth / 2
+        let markY = y - 11
+        var laneX = occupiedAbove ? x + labelWidth + 4 : centerX
+        let laneAnchor: UnitPoint = occupiedAbove ? .leading : .center
+
+        var articulations = ""
+        if techniques.contains(.staccato) { articulations += "•" }
+        if techniques.contains(.heavyAccent) {
+            articulations += "^"
+        } else if techniques.contains(.accentuated) {
+            articulations += ">"
+        }
+        if !articulations.isEmpty {
+            context.draw(
+                Text(articulations)
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundColor(Theme.noteText.opacity(alpha)),
+                at: CGPoint(x: laneX, y: markY), anchor: laneAnchor)
+            laneX += occupiedAbove ? 12 : 14
+        }
+
+        if techniques.contains(.vibrato) {
+            // Wave glyph drawn as a path: 〜 renders inconsistently
+            // across fonts and can come out as a missing-glyph box.
+            let waveWidth: CGFloat = 14
+            let waveX = occupiedAbove || !articulations.isEmpty
+                ? laneX : centerX - waveWidth / 2
+            var wave = Path()
+            let steps = 16
+            for step in 0...steps {
+                let fraction = CGFloat(step) / CGFloat(steps)
+                let point = CGPoint(
+                    x: waveX + waveWidth * fraction,
+                    y: markY + sin(fraction * .pi * 2) * 2.2)
+                if step == 0 { wave.move(to: point) }
+                else { wave.addLine(to: point) }
+            }
+            context.stroke(wave,
+                           with: .color(Theme.accent.opacity(alpha)),
+                           lineWidth: 1.3)
+        }
+
+        if techniques.contains(.bend) {
+            let amount = note.bendSemitones > 0 ? note.bendSemitones : 1
+            let amountText = amount >= 2 ? "full"
+                : amount >= 1.5 ? "1½"
+                : amount >= 1 ? "1"
+                : amount >= 0.5 ? "½" : "¼"
+            let arrowX = x + labelWidth + 3
+            let arrowTop = y - min(17, layout.stringSpacing * 1.15)
+            var arrow = Path()
+            arrow.move(to: CGPoint(x: arrowX, y: y - 2))
+            arrow.addLine(to: CGPoint(x: arrowX, y: arrowTop))
+            arrow.move(to: CGPoint(x: arrowX - 3, y: arrowTop + 5))
+            arrow.addLine(to: CGPoint(x: arrowX, y: arrowTop))
+            arrow.addLine(to: CGPoint(x: arrowX + 3, y: arrowTop + 5))
+            context.stroke(arrow,
+                           with: .color(Theme.accent.opacity(alpha)),
+                           lineWidth: 1.4)
+            let textWidth = CGFloat(amountText.count) * 6 + 4
+            context.fill(
+                Path(CGRect(x: arrowX + 4, y: y - 15,
+                            width: textWidth, height: 12)),
+                with: .color(Theme.background))
+            context.draw(
+                Text(amountText)
+                    .font(.system(size: 9.5, design: .monospaced))
+                    .foregroundColor(Theme.accent.opacity(alpha)),
+                at: CGPoint(x: arrowX + 6, y: y - 9),
+                anchor: .leading)
+        }
+
+        let wantsConnector = techniques.contains(.slide)
+            || techniques.contains(.hammerOn)
+            || techniques.contains(.pullOff)
+            || techniques.contains(.tie)
+        guard wantsConnector else { return }
+        let nextNote = nextBeat?.notes.first { $0.string == note.string }
+        let startX = x + labelWidth + (techniques.contains(.bend)
+                                       ? 16 : 2)
+        if let nextX, let nextNote, nextX - 2 > startX + 4 {
+            let endX = nextX - 2
+            if techniques.contains(.slide) {
+                var line = Path()
+                line.move(to: CGPoint(x: startX, y: y))
+                line.addLine(to: CGPoint(x: endX, y: y))
+                context.stroke(
+                    line,
+                    with: .color(Theme.secondaryText.opacity(alpha)),
+                    lineWidth: 1.2)
+            } else {
+                // Hammer/pull/tie slur arc, height capped so long
+                // ties stay a shallow arc (web parity).
+                let distance = endX - startX
+                let arcHeight = min(20, max(7, distance * 0.28))
+                var arc = Path()
+                arc.move(to: CGPoint(x: startX, y: y - 4))
+                arc.addQuadCurve(
+                    to: CGPoint(x: endX, y: y - 4),
+                    control: CGPoint(x: (startX + endX) / 2,
+                                     y: y - 4 - arcHeight * 2))
+                context.stroke(
+                    arc,
+                    with: .color(Theme.secondaryText.opacity(alpha)),
+                    lineWidth: 1.2)
+                if techniques.contains(.hammerOn)
+                    || techniques.contains(.pullOff) {
+                    // GP binary/GPIF Hopo marks the origin only;
+                    // direction follows the pitch change.
+                    let isPull = techniques.contains(.pullOff)
+                        || nextNote.fret < note.fret
+                    context.draw(
+                        Text(isPull ? "p" : "h")
+                            .font(.system(size: 11, design: .serif)
+                                .italic())
+                            .foregroundColor(
+                                Theme.secondaryText.opacity(alpha)),
+                        at: CGPoint(x: (startX + endX) / 2,
+                                    y: y - 8 - arcHeight),
+                        anchor: .center)
+                }
+            }
+        } else {
+            // No visible destination: keep a compact fallback mark
+            // so the technique never silently disappears.
+            let fallback: String
+            if techniques.contains(.slide) {
+                fallback = "/"
+            } else if techniques.contains(.pullOff) {
+                fallback = "p"
+            } else if techniques.contains(.hammerOn) {
+                fallback = "h"
+            } else {
+                fallback = "⌒"
+            }
+            let fallbackX = occupiedAbove || !articulations.isEmpty
+                || techniques.contains(.vibrato)
+                ? x + labelWidth + 4 : centerX
+            context.draw(
+                Text(fallback)
+                    .font(.system(size: 11, weight: .semibold,
+                                  design: .serif).italic())
+                    .foregroundColor(Theme.accent.opacity(alpha)),
+                at: CGPoint(x: fallbackX, y: markY),
+                anchor: fallbackX == centerX ? .center : .leading)
+        }
     }
 
     private func drawRhythm(context: inout GraphicsContext, beat: Beat,
@@ -1601,6 +1868,7 @@ final class TabLayoutBox {
         let newKey = "\(store.scoreRevision)|\(store.selectedTrackIndex)"
             + "|\(widthBucket)|\(store.zoom)|\(store.showChords)"
             + "|\(store.showStaff)|\(store.horizontalScroll)"
+            + "|\(store.measuresPerRow)"
         if newKey == key, let cachedLayout {
             return (cachedLayout, cachedIndex)
         }
@@ -1610,7 +1878,8 @@ final class TabLayoutBox {
             availableWidth: store.horizontalScroll
                 ? 100000 : Double(widthBucket),
             zoom: store.zoom, showChords: store.showChords,
-            showStaff: store.showStaff)
+            showStaff: store.showStaff,
+            measuresPerRow: store.measuresPerRow)
         var index = TabLayoutIndex()
         for beat in layout.beats {
             index.beatByKey[(beat.measureIndex << 20)

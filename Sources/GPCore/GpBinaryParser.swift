@@ -581,7 +581,10 @@ public enum GpBinaryParser {
             if flags & 0x04 != 0 {
                 beat.text = try reader.intByteSizeString()
             }
-            if flags & 0x08 != 0 { try skipBeatEffects() }
+            var beatTechniques: Technique = []
+            if flags & 0x08 != 0 {
+                beatTechniques = try parseBeatEffects()
+            }
             if flags & 0x10 != 0 { try readMixTableChange() }
 
             let stringMask = try reader.byte()
@@ -597,6 +600,11 @@ public enum GpBinaryParser {
                 // a real v5.10 file.
                 let transpose = try reader.int16()
                 if transpose & 0x0800 != 0 { _ = try reader.byte() }
+            }
+            if !beatTechniques.isEmpty {
+                for index in notes.indices {
+                    notes[index].techniques.formUnion(beatTechniques)
+                }
             }
             beat.notes = notes
             beat.isRest = restType != nil || notes.isEmpty
@@ -624,7 +632,13 @@ public enum GpBinaryParser {
                 }
             }
             if hasType {
-                note.fret = max(0, try reader.signedByte())
+                let rawFret = try reader.signedByte()
+                if rawFret < 0 {
+                    // Dead/muted note encoded as fret -1 (some files
+                    // omit the type-3 marker); draw x, not 0 or ?.
+                    note.techniques.insert(.deadNote)
+                }
+                note.fret = max(0, rawFret)
             }
             if flags & 0x80 != 0 {
                 try reader.skip(2) // fingering
@@ -636,8 +650,11 @@ public enum GpBinaryParser {
                 _ = try reader.byte() // padding
             }
             if flags & 0x04 != 0 { note.techniques.insert(.ghostNote) }
-            if flags & 0x40 != 0 || flags & 0x02 != 0 {
+            if flags & 0x40 != 0 {
                 note.techniques.insert(.accentuated)
+            }
+            if flags & 0x02 != 0 {
+                note.techniques.insert(.heavyAccent)
             }
             if flags & 0x08 != 0 {
                 try parseNoteEffects(into: &note)
@@ -748,11 +765,23 @@ public enum GpBinaryParser {
             return (trimmed, Array(frets.prefix(stringCount)), baseFret)
         }
 
-        private mutating func skipBeatEffects() throws {
+        /// GP3-5 beat effects. Byte 1: 0x01 vibrato, 0x02 wide
+        /// vibrato, 0x04 natural harmonic, 0x08 artificial harmonic,
+        /// 0x10 fade in, 0x20 slap/pop/tap (type byte), 0x40 stroke
+        /// (two speed bytes). Byte 2 (GP4+): 0x01 rasgueado, 0x02
+        /// pickstroke (direction byte), 0x04 tremolo bar (bend
+        /// payload). Vibrato/harmonic/fade-in apply to every note
+        /// of the beat and are returned for the caller to merge;
+        /// the rest are consumed to stay in sync.
+        private mutating func parseBeatEffects() throws -> Technique {
             let effect1 = try reader.byte()
             let effect2 = major >= 4 ? try reader.byte() : 0
+            var techniques: Technique = []
+            if effect1 & 0x03 != 0 { techniques.insert(.vibrato) }
+            if effect1 & 0x0C != 0 { techniques.insert(.harmonic) }
+            if effect1 & 0x10 != 0 { techniques.insert(.fadeIn) }
             if effect1 & 0x20 != 0 {
-                _ = try reader.byte() // string effect type
+                _ = try reader.byte() // slap/pop/tap type
                 if major < 4 { _ = try reader.int32() }
             }
             if effect2 & 0x04 != 0 {
@@ -764,6 +793,7 @@ public enum GpBinaryParser {
             if effect2 & 0x02 != 0 {
                 _ = try reader.byte() // pickstroke direction
             }
+            return techniques
         }
 
         private mutating func readMixTableChange() throws {

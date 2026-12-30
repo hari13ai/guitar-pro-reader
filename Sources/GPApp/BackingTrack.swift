@@ -138,7 +138,7 @@ final class WakeLockController {
             let result = IOPMAssertionCreateWithName(
                 kIOPMAssertionTypeNoDisplaySleep as CFString,
                 IOPMAssertionLevel(kIOPMAssertionLevelOn),
-                "GuitarProReader practice" as CFString,
+                "InstPro practice" as CFString,
                 &newID)
             if result == kIOReturnSuccess {
                 assertionID = newID

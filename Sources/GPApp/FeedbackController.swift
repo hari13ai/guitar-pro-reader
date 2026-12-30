@@ -32,6 +32,37 @@ struct FeedbackFlash: Equatable {
     var date: Date
 }
 
+/// Judging tolerance preset (Yousician-style difficulty):
+/// pitch tolerance in cents plus the timing window as a fraction
+/// of the beat. Standard matches the long-standing defaults
+/// (±50 cents, ±40% window), so existing users see no change
+/// unless they pick another preset.
+enum JudgeTolerance: String, CaseIterable, Sendable {
+    case strict, standard, relaxed
+
+    var toleranceCents: Double {
+        switch self {
+        case .strict: return 35
+        case .standard: return 50
+        case .relaxed: return 75
+        }
+    }
+    var windowFraction: Double {
+        switch self {
+        case .strict: return 0.30
+        case .standard: return 0.40
+        case .relaxed: return 0.45
+        }
+    }
+    var onTimeFraction: Double {
+        switch self {
+        case .strict: return 0.10
+        case .standard: return 0.15
+        case .relaxed: return 0.20
+        }
+    }
+}
+
 /// Yousician-style note feedback: compares the live pitch input
 /// against the selected track's expected notes at the playhead,
 /// colours the score, optionally waits for the correct note before
@@ -81,6 +112,15 @@ final class FeedbackController: ObservableObject {
         didSet {
             UserDefaults.standard.set(latencyCompensationMs,
                                       forKey: "feedbackLatencyMs")
+        }
+    }
+    /// Pitch / timing tolerance preset; applied to the judge
+    /// engine immediately and remembered across launches.
+    @Published var tolerance: JudgeTolerance {
+        didSet {
+            UserDefaults.standard.set(tolerance.rawValue,
+                                      forKey: "feedbackTolerance")
+            applyTolerance()
         }
     }
     /// 0...1; maps to the pitch tracker's RMS gate.
@@ -133,11 +173,21 @@ final class FeedbackController: ObservableObject {
             ? 35 : defaults.double(forKey: "feedbackLatencyMs")
         sensitivity = defaults.object(forKey: "feedbackSensitivity")
             == nil ? 0.5 : defaults.double(forKey: "feedbackSensitivity")
+        tolerance = JudgeTolerance(
+            rawValue: defaults.string(forKey: "feedbackTolerance")
+                ?? "") ?? .standard
+        applyTolerance()
         if let data = defaults.data(forKey: "feedbackBestScores"),
            let decoded = try? JSONDecoder().decode(
                [String: FeedbackBestScore].self, from: data) {
             bestScores = decoded
         }
+    }
+
+    private func applyTolerance() {
+        engine.config.toleranceSemitones = tolerance.toleranceCents / 100
+        engine.config.windowFraction = tolerance.windowFraction
+        engine.config.onTimeFraction = tolerance.onTimeFraction
     }
 
     func bind(store: DocumentStore, live: LiveAudioController) {

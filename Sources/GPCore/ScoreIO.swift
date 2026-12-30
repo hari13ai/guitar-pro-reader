@@ -116,6 +116,12 @@ enum GpifWriter {
                         if let velocity = beat.notes.map(\.velocity).max() {
                             element += "<Dynamic>\(dynamicName(velocity))</Dynamic>"
                         }
+                        if let hairpin = beat.hairpin {
+                            element += "<Hairpin>"
+                                + (hairpin == .crescendo
+                                   ? "Crescendo" : "Decrescendo")
+                                + "</Hairpin>"
+                        }
                         element += "</Beat>"
                         beatXml.append(element)
                     }
@@ -270,7 +276,11 @@ enum GpifWriter {
                 + "<DestinationValue>\(value)</DestinationValue></Bend>"
         }
         if note.techniques.contains(.accentuated) { element += "<Accent/>" }
+        if note.techniques.contains(.heavyAccent) {
+            element += "<HeavyAccent/>"
+        }
         if note.techniques.contains(.staccato) { element += "<Staccato/>" }
+        if note.techniques.contains(.fadeIn) { element += "<FadeIn/>" }
         element += "</Note>"
         return element
     }

@@ -1,6 +1,6 @@
-# Cloud macOS build for GuitarProReader.
+# Cloud macOS build for InstPro (internal target: GuitarProReader).
 # Runs on GitHub's macOS runner so no local Mac/Xcode is needed.
-# Produces an ad-hoc signed GuitarProReader.app (zip) as a build artifact.
+# Produces an ad-hoc signed InstPro.app (zip) as a build artifact.
 # First launch on the user's Mac: right-click the app -> Open
 # (ad-hoc signing, no Apple Developer account involved).
 name: Build macOS app
@@ -56,17 +56,17 @@ jobs:
 
       - name: Package .app as zip
         run: |
-          APP="build/DerivedData/Build/Products/Release/GuitarProReader.app"
+          APP="build/DerivedData/Build/Products/Release/InstPro.app"
           test -d "$APP"
           mkdir -p dist
-          ditto -c -k --keepParent "$APP" dist/GuitarProReader-mac.zip
+          ditto -c -k --keepParent "$APP" dist/InstPro-mac.zip
           ls -lh dist/
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: GuitarProReader-mac
-          path: dist/GuitarProReader-mac.zip
+          name: InstPro-mac
+          path: dist/InstPro-mac.zip
           # Zip is already compressed; store as-is.
           compression-level: 0
           # Private-repo artifact storage is limited (500 MB shared);

@@ -1,5 +1,21 @@
 import SwiftUI
 
+/// 8 pt layout grid shared by the top bars, mixer strips and the
+/// inspector (Logic Pro / Guitar Pro 8 style): one control height,
+/// group gaps twice the intra-group gap, fixed label/value columns
+/// so sliders and strips line up instead of each inventing sizes.
+enum LayoutGrid {
+    static let gap: CGFloat = 8          // between groups / sections
+    static let tightGap: CGFloat = 4     // inside one control group
+    static let groupGap: CGFloat = 16    // divider slot between groups
+    static let edge: CGFloat = 16        // bar / panel outer padding
+    static let control: CGFloat = 32     // unified control height
+    static let smallControl: CGFloat = 24
+    static let stripWidth: CGFloat = 104 // mixer channel strip
+    static let labelColumn: CGFloat = 72 // inspector slider labels
+    static let valueColumn: CGFloat = 48 // inspector slider values
+}
+
 // MARK: - Shared bits
 
 /// Reliable hover tooltip: SwiftUI .help on macOS waits ~2s and is
@@ -59,7 +75,7 @@ struct PanelSection<Content: View>: View {
     var title: String
     @ViewBuilder var content: Content
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: LayoutGrid.gap) {
             Text(title)
                 .font(.caption.bold())
                 .foregroundStyle(Theme.secondaryText)
@@ -68,7 +84,7 @@ struct PanelSection<Content: View>: View {
             content
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(Theme.panelPadding)
+        .padding(12)
         .panelCard()
     }
 }
@@ -82,6 +98,7 @@ struct MSButton: View {
     var onColor: Color
     var accessibility: String
     var help: String? = nil
+    var width: CGFloat = 28
     var action: () -> Void
 
     var body: some View {
@@ -89,7 +106,8 @@ struct MSButton: View {
             Text(label)
                 .font(.caption2.bold())
                 .foregroundStyle(isOn ? Color.white : Theme.secondaryText)
-                .frame(width: 20, height: 18)
+                .frame(width: width, height: LayoutGrid.smallControl)
+                .contentShape(Rectangle())
                 .background(isOn ? onColor : Theme.panelAlt)
                 .cornerRadius(Theme.controlRadius)
                 .overlay(RoundedRectangle(
@@ -110,24 +128,27 @@ struct LabeledSlider: View {
     var onCommit: (() -> Void)? = nil
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: LayoutGrid.gap) {
             Text(label)
                 .font(.caption)
                 .foregroundStyle(Theme.secondaryText)
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .minimumScaleFactor(0.8)
-                .frame(width: 80, alignment: .leading)
+                .frame(width: LayoutGrid.labelColumn, alignment: .leading)
+                .hoverTip(label)
             Slider(value: $value, in: range) { editing in
                 if !editing { onCommit?() }
             }
+            .controlSize(.small)
             Text(String(format: format, value))
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(Theme.text)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
-                .frame(width: 44, alignment: .trailing)
+                .frame(width: LayoutGrid.valueColumn, alignment: .trailing)
         }
+        .frame(height: LayoutGrid.smallControl)
     }
 }
 
@@ -154,8 +175,12 @@ struct TonePanel: View {
     }
 
     var body: some View {
+        // Bottom-panel tab (音色/音源): sections side by side on
+        // wide windows, stacked when narrow.
         ScrollView {
-            VStack(spacing: Theme.panelSpacing) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 300),
+                                         spacing: LayoutGrid.gap)],
+                      alignment: .leading, spacing: LayoutGrid.gap) {
                 PanelSection(title: language.t(.toneTab)) {
                     if let track = store.selectedTrack {
                         Text(track.name)
@@ -165,28 +190,40 @@ struct TonePanel: View {
                             .truncationMode(.tail)
                             .hoverTip(track.name)
                     }
-                    Picker(language.t(.preset), selection: Binding(
-                        get: { tone.kind },
-                        set: { kind in
-                            var preset = ToneSettings.preset(kind: kind)
-                            preset.source = tone.source
-                            store.setTone(preset, for: trackIndex)
-                        })) {
-                        ForEach(store.selectedTrack?.isPercussion == true
-                                ? [.drums]
-                                : ToneKind.allCases.filter { $0 != .drums },
-                                id: \.self) { kind in
-                            Text(language.t(kind.localizationKey)).tag(kind)
+                    pickerRow(label: language.t(.preset)) {
+                        Picker(language.t(.preset), selection: Binding(
+                            get: { tone.kind },
+                            set: { kind in
+                                var preset = ToneSettings.preset(kind: kind)
+                                preset.source = tone.source
+                                store.setTone(preset, for: trackIndex)
+                            })) {
+                            ForEach(store.selectedTrack?.isPercussion == true
+                                    ? [.drums]
+                                    : ToneKind.allCases.filter { $0 != .drums },
+                                    id: \.self) { kind in
+                                Text(language.t(kind.localizationKey))
+                                    .tag(kind)
+                            }
                         }
+                        .pickerStyle(.menu)
+                        .labelsHidden()
                     }
-                    Picker(language.t(.pickup), selection: Binding(
-                        get: { tone.pickup },
-                        set: { pickup in update { $0.pickup = pickup } })) {
-                        Text(language.t(.pickupNeck)).tag(Pickup.neck)
-                        Text(language.t(.pickupMiddle)).tag(Pickup.middle)
-                        Text(language.t(.pickupBridge)).tag(Pickup.bridge)
+                    pickerRow(label: language.t(.pickup)) {
+                        Picker(language.t(.pickup), selection: Binding(
+                            get: { tone.pickup },
+                            set: { pickup in
+                                update { $0.pickup = pickup }
+                            })) {
+                            Text(language.t(.pickupNeck)).tag(Pickup.neck)
+                            Text(language.t(.pickupMiddle))
+                                .tag(Pickup.middle)
+                            Text(language.t(.pickupBridge))
+                                .tag(Pickup.bridge)
+                        }
+                        .pickerStyle(.menu)
+                        .labelsHidden()
                     }
-                    .pickerStyle(.menu)
                     LabeledSlider(label: language.t(.gain),
                                   value: binding(\.gain), range: 0...1.5)
                     LabeledSlider(label: language.t(.brightness),
@@ -209,27 +246,36 @@ struct TonePanel: View {
                         .foregroundStyle(Theme.secondaryText)
                 }
                 PanelSection(title: language.t(.soundSource)) {
-                    Picker(language.t(.soundSource), selection: Binding(
-                        get: { sourceTag },
-                        set: { tag in setSource(tag) })) {
-                        Text(language.t(.sourceBundled)).tag("bundled")
-                        Text(language.t(.sourceSynth)).tag("synth")
-                        if store.samples.isBankLoaded {
-                            Text(language.t(.sourceGpBank)).tag("gp")
-                        }
-                    }
-                    .pickerStyle(.menu)
-                    if store.samples.isBankLoaded {
-                        Picker(language.t(.currentTrackInstrument),
-                               selection: Binding(
-                                get: { currentSetId },
-                                set: { setId in
-                                    update { $0.source = .gpBank(setId: setId) }
-                                })) {
-                            ForEach(store.samples.sortedSets) { set in
-                                Text(set.name.isEmpty ? set.id : set.name)
-                                    .tag(set.id)
+                    pickerRow(label: language.t(.soundSource)) {
+                        Picker(language.t(.soundSource), selection: Binding(
+                            get: { sourceTag },
+                            set: { tag in setSource(tag) })) {
+                            Text(language.t(.sourceBundled)).tag("bundled")
+                            Text(language.t(.sourceSynth)).tag("synth")
+                            if store.samples.isBankLoaded {
+                                Text(language.t(.sourceGpBank)).tag("gp")
                             }
+                        }
+                        .pickerStyle(.menu)
+                        .labelsHidden()
+                    }
+                    if store.samples.isBankLoaded {
+                        pickerRow(label: language.t(.currentTrackInstrument)) {
+                            Picker(language.t(.currentTrackInstrument),
+                                   selection: Binding(
+                                    get: { currentSetId },
+                                    set: { setId in
+                                        update {
+                                            $0.source = .gpBank(setId: setId)
+                                        }
+                                    })) {
+                                ForEach(store.samples.sortedSets) { set in
+                                    Text(set.name.isEmpty ? set.id : set.name)
+                                        .tag(set.id)
+                                }
+                            }
+                            .pickerStyle(.menu)
+                            .labelsHidden()
                         }
                         Text("\(language.t(.gpLibraryLoaded)): "
                              + "\(store.samples.librarySummary.folder ?? "")"
@@ -250,6 +296,30 @@ struct TonePanel: View {
             }
             .padding(Theme.panelPadding)
         }
+        .font(.caption)
+        .toggleStyle(.switch)
+        .controlSize(.small)
+        .background(Theme.controlBar)
+    }
+
+    /// Label column shared with LabeledSlider, picker fills the rest
+    /// of the row at the unified small-control height.
+    private func pickerRow<Content: View>(
+        label: String, @ViewBuilder content: () -> Content
+    ) -> some View {
+        HStack(spacing: LayoutGrid.gap) {
+            Text(label)
+                .font(.caption)
+                .foregroundStyle(Theme.secondaryText)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .minimumScaleFactor(0.8)
+                .frame(width: LayoutGrid.labelColumn, alignment: .leading)
+                .hoverTip(label)
+            content()
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(height: LayoutGrid.smallControl)
     }
 
     private var sourceTag: String {
@@ -308,7 +378,7 @@ struct PluginPanelSection: View {
             if plugins.hasScanned,
                plugins.availableEffects.isEmpty,
                plugins.availableInstruments.isEmpty {
-                HStack(spacing: 6) {
+                HStack(spacing: LayoutGrid.gap) {
                     ProgressView().controlSize(.small)
                     Text(language.t(.pluginScanning))
                         .font(.caption2)
@@ -326,7 +396,7 @@ struct PluginPanelSection: View {
 
     private func chainView(kind: PluginChainKind,
                            title: String) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: LayoutGrid.gap) {
             Text(title)
                 .font(.caption.bold())
                 .foregroundColor(Theme.text)
@@ -368,7 +438,7 @@ struct PluginPanelSection: View {
     private var trackInstrumentView: some View {
         let trackIndex = store.selectedTrackIndex
         let current = plugins.trackSlot(trackIndex: trackIndex)
-        return VStack(alignment: .leading, spacing: 6) {
+        return VStack(alignment: .leading, spacing: LayoutGrid.gap) {
             Text(language.t(.pluginTrackInstrument))
                 .font(.caption.bold())
                 .foregroundColor(Theme.text)
@@ -412,7 +482,7 @@ struct PluginPanelSection: View {
     private func slotRow(slot: PluginSlot,
                          kind: PluginChainKind) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
+            HStack(spacing: LayoutGrid.gap) {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(slot.descriptor.name)
                         .font(.caption.weight(.semibold))
@@ -445,7 +515,7 @@ struct PluginPanelSection: View {
                     .foregroundColor(Theme.judgeRed)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            HStack(spacing: 10) {
+            HStack(spacing: LayoutGrid.gap) {
                 Button(language.t(.pluginOpenUI)) {
                     plugins.openPluginUI(slot: slot, kind: kind)
                 }
@@ -479,15 +549,17 @@ struct PluginPanelSection: View {
             .parameterTree?.allParameters ?? []
         if slot.isLoaded, !parameters.isEmpty {
             DisclosureGroup(language.t(.pluginGenericParams)) {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: LayoutGrid.gap) {
                     ForEach(Array(parameters.prefix(64)),
                             id: \.address) { parameter in
-                        HStack(spacing: 8) {
+                        HStack(spacing: LayoutGrid.gap) {
                             Text(parameter.displayName)
                                 .font(.caption2)
                                 .foregroundColor(Theme.secondaryText)
-                                .frame(width: 96, alignment: .leading)
+                                .frame(width: 88, alignment: .leading)
                                 .lineLimit(1)
+                                .truncationMode(.tail)
+                                .hoverTip(parameter.displayName)
                             Slider(
                                 value: Binding(
                                     get: { Double(parameter.value) },
@@ -501,8 +573,11 @@ struct PluginPanelSection: View {
                                         parameter.value))
                                 .font(.caption2.monospacedDigit())
                                 .foregroundColor(Theme.text)
-                                .frame(width: 44, alignment: .trailing)
+                                .lineLimit(1)
+                                .frame(width: LayoutGrid.valueColumn,
+                                       alignment: .trailing)
                         }
+                        .frame(height: LayoutGrid.smallControl)
                     }
                 }
                 .padding(.top, 4)
@@ -519,189 +594,511 @@ struct EditPanel: View {
     @ObservedObject var store: DocumentStore
     @EnvironmentObject private var language: LanguageStore
     @State private var titleDraft: String = ""
+    @State private var velocityDraft: Double = 95
+    @State private var quantizeGrid: NoteDuration = .eighth
+    // New-score form state
+    @State private var newTitle: String = ""
+    @State private var newInstrument: Int = 0
+    @State private var newTuning: Int = 0
+    @State private var newNumerator: Int = 4
+    @State private var newDenominator: Int = 4
+    @State private var newTempo: Double = 120
+    @State private var newBars: Int = 8
+
+    /// Instrument presets for blank scores: (name, GM program,
+    /// [(tuning label, open-string pitches high→low)]).
+    private static let instruments:
+        [(name: String, program: Int,
+          tunings: [(label: String, pitches: [Int])])] = [
+        ("Electric Guitar", 29, [
+            ("EADGBE", [64, 59, 55, 50, 45, 40]),
+            ("Drop D", [64, 59, 55, 50, 45, 38]),
+            ("Eb", [63, 58, 54, 49, 44, 39]),
+            ("DADGAD", [62, 57, 55, 50, 45, 38]),
+            ("Open G", [62, 59, 55, 50, 43, 38])]),
+        ("Acoustic Guitar", 25, [
+            ("EADGBE", [64, 59, 55, 50, 45, 40]),
+            ("Drop D", [64, 59, 55, 50, 45, 38]),
+            ("DADGAD", [62, 57, 55, 50, 45, 38])]),
+        ("Nylon Guitar", 24, [
+            ("EADGBE", [64, 59, 55, 50, 45, 40]),
+            ("Drop D", [64, 59, 55, 50, 45, 38])]),
+        ("Bass", 33, [
+            ("EADG", [43, 38, 33, 28]),
+            ("Drop D", [43, 38, 33, 26]),
+            ("Eb", [42, 37, 32, 27])]),
+        ("Bass 5-string", 33, [
+            ("BEADG", [43, 38, 33, 28, 23]),
+            ("EADGC", [48, 43, 38, 33, 28])]),
+        ("Ukulele", 25, [
+            ("GCEA", [69, 64, 60, 67]),
+            ("Low G", [69, 64, 60, 55])]),
+    ]
 
     var body: some View {
         ScrollView {
-            VStack(spacing: Theme.panelSpacing) {
-                PanelSection(title: language.t(.editTitle)) {
-                    Text(language.selectionLabel(
-                        measure: store.selection.measureIndex + 1,
-                        beat: store.selection.beatIndex + 1)
-                         + " · " + language.t(.voice)
-                         + " \(store.selection.voiceIndex + 1)")
-                        .font(.caption)
-                        .foregroundStyle(Theme.secondaryText)
-                    if let note = store.selectedNote {
-                        Text(language.stringFretLabel(string: note.string,
-                                                      fret: note.fret))
-                            .font(.headline)
-                            .foregroundStyle(Theme.selection)
-                        Stepper("\(language.t(.fret)): \(note.fret)",
-                                value: Binding(
-                                    get: { note.fret },
-                                    set: { store.setSelectedNoteFret($0) }),
-                                in: 0...36)
-                        Stepper("\(language.t(.string)): \(note.string)",
-                                value: Binding(
-                                    get: { note.string },
-                                    set: { store.setSelectedNoteString($0) }),
-                                in: 1...(store.selectedTrack?.stringCount ?? 6))
-                        Button(language.t(.deleteNote), role: .destructive) {
-                            store.deleteSelectedNote()
-                        }
-                    } else {
-                        Text(language.t(.selectNoteHint))
-                            .font(.caption)
-                            .foregroundStyle(Theme.secondaryText)
-                        Button(language.t(.addNote)) {
-                            store.addNote(string: store.selection.string,
-                                          fret: 0)
-                        }
-                    }
-                    if let beat = store.selectedBeat {
-                        Picker(language.t(.duration), selection: Binding(
-                            get: { beat.duration },
-                            set: { store.setSelectedBeatDuration($0) })) {
-                            ForEach(NoteDuration.allCases, id: \.self) { duration in
-                                Text(durationLabel(duration)).tag(duration)
-                            }
-                        }
-                        Stepper("\(language.t(.dots)): \(beat.dots)",
-                                value: Binding(
-                                    get: { beat.dots },
-                                    set: { store.setSelectedBeatDots($0) }),
-                                in: 0...2)
-                        Toggle(language.t(.rest), isOn: Binding(
-                            get: { beat.isRest },
-                            set: { _ in store.toggleSelectedBeatRest() }))
-                    }
-                }
-                PanelSection(title: language.t(.techniques)) {
-                    let techniques: [(Technique, LKey)] = [
-                        (.hammerOn, .techHammerOn), (.pullOff, .techPullOff),
-                        (.slide, .techSlide), (.vibrato, .techVibrato),
-                        (.palmMute, .techPalmMute), (.deadNote, .techDead),
-                        (.letRing, .techLetRing), (.harmonic, .techHarmonic),
-                        (.bend, .techBend), (.ghostNote, .techGhost),
-                        (.accentuated, .techAccent), (.tie, .techTie),
-                        (.staccato, .techStaccato),
-                    ]
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 86))],
-                              spacing: 6) {
-                        ForEach(techniques, id: \.1) { technique, key in
-                            let active = store.selectedNote?
-                                .techniques.contains(technique) ?? false
-                            Button(language.t(key)) {
-                                store.toggleTechnique(technique)
-                            }
-                            .buttonStyle(.bordered)
-                            .tint(active ? Theme.selectionBlue : Theme.secondaryText)
-                            .disabled(store.selectedNote == nil)
-                        }
-                    }
-                    if let note = store.selectedNote {
-                        LabeledSlider(
-                            label: language.t(.bendAmount),
-                            value: Binding(
-                                get: { note.bendSemitones },
-                                set: { store.setBendSemitones($0) }),
-                            range: 0...4, format: "%.1f")
-                        Text(language.t(.semitones))
-                            .font(.caption2)
-                            .foregroundStyle(Theme.secondaryText)
-                    }
-                }
-                PanelSection(title: language.t(.editKeyboard)) {
-                    Text(language.t(.editKeyboardHint))
-                        .font(.caption2)
-                        .foregroundStyle(Theme.secondaryText)
-                    Toggle(language.t(.writeFromFretboard),
-                           isOn: $store.writeFromFretboard)
-                    Text(language.t(.writeFromFretboardHint))
-                        .font(.caption2)
-                        .foregroundStyle(Theme.secondaryText)
-                    HStack {
-                        Button(language.t(.copySelection)) {
-                            store.copySelection()
-                        }
-                        Button(language.t(.cutSelection)) {
-                            store.cutSelection()
-                        }
-                        Button(language.t(.pasteSelection)) {
-                            store.pasteSelection()
-                        }
-                        .disabled(!store.hasClipboard)
-                    }
-                    if store.measureIssues.isEmpty {
-                        Text(language.t(.measureIssuesNone))
-                            .font(.caption2)
-                            .foregroundStyle(Theme.secondaryText)
-                    } else {
-                        Text(language.t(.measureIssues) + ": "
-                             + "\(store.measureIssues.count)")
-                            .font(.caption)
-                            .foregroundStyle(Color(red: 0.85, green: 0.45,
-                                                   blue: 0.42))
-                        ForEach(Array(store.measureIssues.prefix(6)
-                            .enumerated()), id: \.offset) { _, issue in
-                            Text("\(language.t(.measures)) "
-                                 + "\(issue.measureIndex + 1) · "
-                                 + language.t(issue.isTooLong
-                                              ? .measureTooLong
-                                              : .measureTooShort)
-                                 + " (\(String(format: "%.2f", issue.actualQuarters))"
-                                 + " / \(String(format: "%.2f", issue.expectedQuarters)))")
-                                .font(.caption2.monospacedDigit())
-                                .foregroundStyle(Theme.secondaryText)
-                        }
-                        Button(language.t(.jumpToIssue)) {
-                            store.jumpToFirstIssue()
-                        }
-                    }
-                }
-                PanelSection(title: language.t(.editTitle)) {
-                    HStack {
-                        Button(language.t(.insertBeat)) {
-                            store.insertBeatAfterSelection()
-                        }
-                        Button(language.t(.deleteBeat)) {
-                            store.deleteSelectedBeat()
-                        }
-                    }
-                    HStack {
-                        Button(language.t(.insertMeasure)) {
-                            store.addMeasureAfterSelection()
-                        }
-                        Button(language.t(.deleteMeasure)) {
-                            store.deleteSelectedMeasure()
-                        }
-                    }
-                    HStack {
-                        Button(language.t(.undo)) { store.undo() }
-                            .disabled(!store.canUndo)
-                        Button(language.t(.redo)) { store.redo() }
-                            .disabled(!store.canRedo)
-                    }
-                }
-                PanelSection(title: language.t(.scoreInfo)) {
-                    TextField(language.t(.scoreTitleField), text: $titleDraft,
-                              onCommit: {
-                                  if titleDraft != store.score.title {
-                                      store.setTitle(titleDraft)
-                                  }
-                              })
-                        .textFieldStyle(.roundedBorder)
-                        .onAppear { titleDraft = store.score.title }
-                        .onChange(of: store.score.title) { titleDraft = $0 }
-                    Stepper("\(language.t(.tempoBpm)): "
-                            + "\(Int(store.score.tempo.rounded()))",
-                            value: Binding(
-                                get: { store.score.tempo },
-                                set: { store.setTempo($0) }),
-                            in: 30...300, step: 1)
+            VStack(spacing: LayoutGrid.gap) {
+                statusSection
+                LazyVGrid(columns: [GridItem(
+                    .adaptive(minimum: 304), spacing: LayoutGrid.gap)],
+                    alignment: .leading, spacing: LayoutGrid.gap) {
+                    newScoreSection
+                    noteSection
+                    techniqueSection
+                    measureSection
+                    keyboardSection
+                    scoreInfoSection
                 }
             }
-            .padding(Theme.panelPadding)
+            .padding(LayoutGrid.gap)
+        }
+        .onAppear {
+            velocityDraft = Double(store.selectedNote?.velocity ?? 95)
+        }
+        .onChange(of: store.selectedNote?.velocity) { value in
+            if let value { velocityDraft = Double(value) }
+        }
+    }
+
+    // MARK: Status bar (selection + undo/redo depth + dirty)
+
+    private var statusSection: some View {
+        PanelSection(title: language.t(.editTitle)) {
+            HStack(spacing: LayoutGrid.gap) {
+                Circle()
+                    .fill(store.isDirty ? Color.yellow
+                          : Theme.secondaryText)
+                    .frame(width: 8, height: 8)
+                    .hoverTip(language.bilingual(
+                        store.isDirty ? .unsavedState : .savedState))
+                Text(language.selectionLabel(
+                    measure: store.selection.measureIndex + 1,
+                    beat: store.selection.beatIndex + 1)
+                     + " · " + language.t(.voice)
+                     + " \(store.selection.voiceIndex + 1)"
+                     + (store.selectedNote.map {
+                        " · " + language.stringFretLabel(
+                            string: $0.string, fret: $0.fret)
+                        + " · " + language.t(.velocity)
+                        + " \($0.velocity)"
+                     } ?? ""))
+                    .font(.caption.bold())
+                    .foregroundStyle(Theme.selection)
+                Spacer()
+                Text(language.t(.undoSteps) + " \(store.undoCount)"
+                     + " · " + language.t(.redoSteps)
+                     + " \(store.redoCount)"
+                     + " · " + language.t(store.isDirty
+                                           ? .unsavedState
+                                           : .savedState))
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(Theme.secondaryText)
+                Button(language.t(.undo) + " ⌘Z") { store.undo() }
+                    .disabled(!store.canUndo)
+                    .hoverTip(language.bilingual(.undo) + " (⌘Z)")
+                Button(language.t(.redo) + " ⇧⌘Z") { store.redo() }
+                    .disabled(!store.canRedo)
+                    .hoverTip(language.bilingual(.redo) + " (⇧⌘Z)")
+            }
+        }
+    }
+
+    // MARK: New blank score
+
+    private var newScoreSection: some View {
+        PanelSection(title: language.t(.newScore)) {
+            TextField(language.t(.scoreTitleField), text: $newTitle)
+                .textFieldStyle(.roundedBorder)
+                .hoverTip(language.bilingual(.scoreTitleField))
+            HStack(spacing: LayoutGrid.gap) {
+                Picker(language.t(.instrument),
+                       selection: $newInstrument) {
+                    ForEach(Array(Self.instruments.enumerated()),
+                            id: \.offset) { index, instrument in
+                        Text(instrument.name).tag(index)
+                    }
+                }
+                .hoverTip(language.bilingual(.instrument))
+                .onChange(of: newInstrument) { _ in newTuning = 0 }
+                Picker(language.t(.tuningPreset),
+                       selection: $newTuning) {
+                    ForEach(Array(Self.instruments[newInstrument]
+                        .tunings.enumerated()), id: \.offset) {
+                        index, tuning in
+                        Text(tuning.label).tag(index)
+                    }
+                }
+                .hoverTip(language.bilingual(.tuningPreset))
+            }
+            HStack(spacing: LayoutGrid.gap) {
+                Picker(language.t(.timeSignature),
+                       selection: $newNumerator) {
+                    ForEach([2, 3, 4, 5, 6, 7, 9, 12], id: \.self) {
+                        Text("\($0)").tag($0)
+                    }
+                }
+                Picker("", selection: $newDenominator) {
+                    ForEach([2, 4, 8, 16], id: \.self) {
+                        Text("\($0)").tag($0)
+                    }
+                }
+                .labelsHidden()
+                Stepper("\(language.t(.tempoBpm)) \(Int(newTempo))",
+                        value: $newTempo, in: 20...400, step: 1)
+                Stepper("\(language.t(.barsCount)) \(newBars)",
+                        value: $newBars, in: 1...256)
+            }
+            .hoverTip(language.bilingual(.timeSignature))
+            Button(language.t(.createBlank)) {
+                let instrument = Self.instruments[newInstrument]
+                let tuning = instrument.tunings[
+                    min(newTuning, instrument.tunings.count - 1)]
+                store.createBlankScore(
+                    title: newTitle, trackName: instrument.name,
+                    midiProgram: instrument.program,
+                    tuning: tuning.pitches,
+                    numerator: newNumerator,
+                    denominator: newDenominator,
+                    tempo: newTempo, bars: newBars)
+            }
+            .hoverTip(language.bilingual(.createBlank))
+            Text(language.t(.stepEntryHint))
+                .font(.caption2)
+                .foregroundStyle(Theme.secondaryText)
+        }
+    }
+
+    // MARK: Note / duration / dots / tuplet / velocity
+
+    private var noteSection: some View {
+        PanelSection(title: language.t(.duration)) {
+            if let note = store.selectedNote {
+                HStack(spacing: LayoutGrid.gap) {
+                    Stepper("\(language.t(.fret)): \(note.fret)",
+                            value: Binding(
+                                get: { note.fret },
+                                set: { store.setSelectedNoteFret($0) }),
+                            in: 0...36)
+                    Stepper("\(language.t(.string)): \(note.string)",
+                            value: Binding(
+                                get: { note.string },
+                                set: { store.setSelectedNoteString($0) }),
+                            in: 1...(store.selectedTrack?.stringCount
+                                     ?? 6))
+                }
+            } else {
+                Text(language.t(.selectNoteHint))
+                    .font(.caption)
+                    .foregroundStyle(Theme.secondaryText)
+            }
+            if let beat = store.selectedBeat {
+                // Duration segmented row (GP-style), 8pt grid.
+                HStack(spacing: LayoutGrid.tightGap) {
+                    ForEach(NoteDuration.allCases, id: \.self) {
+                        duration in
+                        toggleButton(
+                            label: durationShortLabel(duration),
+                            active: beat.duration == duration,
+                            tip: language.bilingual(.duration)
+                                + " · " + durationLabel(duration)
+                        ) { store.setSelectedBeatDuration(duration) }
+                    }
+                }
+                HStack(spacing: LayoutGrid.gap) {
+                    HStack(spacing: LayoutGrid.tightGap) {
+                        ForEach(0...2, id: \.self) { dots in
+                            toggleButton(
+                                label: dots == 0 ? "·0"
+                                    : String(repeating: "·",
+                                             count: dots),
+                                active: beat.dots == dots,
+                                tip: language.bilingual(.dots)
+                                    + " \(dots) (;)"
+                            ) { store.setSelectedBeatDots(dots) }
+                        }
+                    }
+                    Picker(language.t(.tuplet), selection: Binding(
+                        get: { beat.tupletNotes },
+                        set: { notes in
+                            let inTimeOf: Int
+                            switch notes {
+                            case 3: inTimeOf = 2
+                            case 5, 6, 7: inTimeOf = 4
+                            case 9: inTimeOf = 8
+                            default: inTimeOf = 0
+                            }
+                            store.setSelectedBeatTuplet(
+                                notes: notes, inTimeOf: inTimeOf)
+                        })) {
+                        Text(language.t(.tupletNone)).tag(0)
+                        Text("3:2").tag(3)
+                        Text("5:4").tag(5)
+                        Text("6:4").tag(6)
+                        Text("7:4").tag(7)
+                        Text("9:8").tag(9)
+                    }
+                    .hoverTip(language.bilingual(.tuplet) + " (')")
+                    Toggle(language.t(.rest), isOn: Binding(
+                        get: { beat.isRest },
+                        set: { _ in store.toggleSelectedBeatRest() }))
+                        .hoverTip(language.bilingual(.rest) + " (R)")
+                }
+            }
+            LabeledSlider(
+                label: language.t(.velocity),
+                value: $velocityDraft, range: 1...127, format: "%.0f",
+                onCommit: {
+                    store.setSelectedNoteVelocity(Int(velocityDraft))
+                })
+                .hoverTip(language.bilingual(.velocity) + " 1–127")
+                .disabled(store.selectedNote == nil)
+            HStack(spacing: LayoutGrid.gap) {
+                Button(language.t(.addNote) + " N") {
+                    store.addNote(string: store.selection.string,
+                                  fret: 0)
+                }
+                .hoverTip(language.bilingual(.addNote) + " (N)")
+                Button(language.t(.deleteNote), role: .destructive) {
+                    store.deleteSelectedNote()
+                }
+                .disabled(store.selectedNote == nil)
+                .hoverTip(language.bilingual(.deleteNote)
+                          + " (Delete)")
+                Button("−♯") { store.transposeSelectedNote(by: -1) }
+                    .disabled(store.selectedNote == nil)
+                    .hoverTip(language.bilingual(.transpose) + " −1")
+                Button("+♯") { store.transposeSelectedNote(by: 1) }
+                    .disabled(store.selectedNote == nil)
+                    .hoverTip(language.bilingual(.transpose) + " +1")
+            }
+        }
+    }
+
+    // MARK: Techniques (grouped, clear selected state)
+
+    private var techniqueSection: some View {
+        PanelSection(title: language.t(.techniques)) {
+            techniqueGroup(titleKey: .techGroupFretting, items: [
+                (.bend, .techBend, "B"), (.slide, .techSlide, "S"),
+                (.hammerOn, .techHammerOn, "H"),
+                (.pullOff, .techPullOff, "H"),
+                (.vibrato, .techVibrato, "V"),
+                (.harmonic, .techHarmonic, "G"),
+            ])
+            techniqueGroup(titleKey: .techGroupMute, items: [
+                (.palmMute, .techPalmMute, "P"),
+                (.deadNote, .techDead, "X"),
+                (.letRing, .techLetRing, "L"),
+                (.ghostNote, .techGhost, ""),
+            ])
+            techniqueGroup(titleKey: .techGroupExpression, items: [
+                (.tie, .techTie, "T"),
+                (.accentuated, .techAccent, ""),
+                (.staccato, .techStaccato, ""),
+            ])
+            if let note = store.selectedNote {
+                LabeledSlider(
+                    label: language.t(.bendAmount),
+                    value: Binding(
+                        get: { note.bendSemitones },
+                        set: { store.setBendSemitones($0) }),
+                    range: 0...4, format: "%.1f")
+                    .hoverTip(language.bilingual(.bendAmount))
+            }
+        }
+    }
+
+    private func techniqueGroup(
+        titleKey: LKey,
+        items: [(Technique, LKey, String)]) -> some View {
+        VStack(alignment: .leading, spacing: LayoutGrid.tightGap) {
+            Text(language.t(titleKey))
+                .font(.caption2.bold())
+                .foregroundStyle(Theme.secondaryText)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 88))],
+                      spacing: LayoutGrid.tightGap) {
+                ForEach(items, id: \.1) { technique, key, shortcut in
+                    let active = store.selectedNote?
+                        .techniques.contains(technique) ?? false
+                    toggleButton(
+                        label: language.t(key)
+                            + (shortcut.isEmpty ? "" : " \(shortcut)"),
+                        active: active,
+                        tip: language.bilingual(key)
+                            + (shortcut.isEmpty ? ""
+                               : " (\(shortcut))")
+                    ) { store.toggleTechnique(technique) }
+                    .disabled(store.selectedNote == nil)
+                }
+            }
+        }
+    }
+
+    /// Segmented toggle with an unmistakable selected state:
+    /// filled blue + white bold text vs. flat gray.
+    private func toggleButton(label: String, active: Bool,
+                              tip: String,
+                              action: @escaping () -> Void)
+        -> some View {
+        Button(action: action) {
+            Text(label)
+                .font(.caption.bold())
+                .foregroundStyle(active ? Color.white : Theme.text)
+                .frame(maxWidth: .infinity,
+                       minHeight: LayoutGrid.smallControl)
+                .contentShape(Rectangle())
+                .background(active ? Theme.selectionBlue
+                            : Theme.panelAlt)
+                .cornerRadius(Theme.controlRadius)
+                .overlay(RoundedRectangle(
+                    cornerRadius: Theme.controlRadius)
+                    .stroke(active ? Theme.selectionBlue
+                            : Theme.hairline, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(active ? .isSelected : [])
+        .hoverTip(tip)
+    }
+
+    // MARK: Measures / selection / quantize
+
+    private var measureSection: some View {
+        PanelSection(title: language.t(.measureOps)) {
+            HStack(spacing: LayoutGrid.gap) {
+                Button(language.t(.insertBeat)) {
+                    store.insertBeatAfterSelection()
+                }
+                .hoverTip(language.bilingual(.insertBeat))
+                Button(language.t(.deleteBeat)) {
+                    store.deleteSelectedBeat()
+                }
+                .hoverTip(language.bilingual(.deleteBeat))
+            }
+            HStack(spacing: LayoutGrid.gap) {
+                Button(language.t(.insertMeasure)) {
+                    store.addMeasureAfterSelection()
+                }
+                .hoverTip(language.bilingual(.insertMeasure))
+                Button(language.t(.duplicateMeasure) + " D") {
+                    store.duplicateSelectedMeasure()
+                }
+                .hoverTip(language.bilingual(.duplicateMeasure)
+                          + " (D)")
+                Button(language.t(.deleteMeasure),
+                       role: .destructive) {
+                    store.deleteSelectedMeasure()
+                }
+                .hoverTip(language.bilingual(.deleteMeasure))
+            }
+            HStack(spacing: LayoutGrid.gap) {
+                Button(language.t(.copySelection)) {
+                    store.copySelection()
+                }
+                .hoverTip(language.bilingual(.copySelection)
+                          + " (⌘C)")
+                Button(language.t(.cutSelection)) {
+                    store.cutSelection()
+                }
+                .hoverTip(language.bilingual(.cutSelection)
+                          + " (⌘X)")
+                Button(language.t(.pasteSelection)) {
+                    store.pasteSelection()
+                }
+                .disabled(!store.hasClipboard)
+                .hoverTip(language.bilingual(.pasteSelection)
+                          + " (⌘V)")
+            }
+            HStack(spacing: LayoutGrid.gap) {
+                Picker(language.t(.quantizeGrid),
+                       selection: $quantizeGrid) {
+                    ForEach([NoteDuration.quarter, .eighth,
+                             .sixteenth, .thirtySecond],
+                            id: \.self) { duration in
+                        Text(durationLabel(duration)).tag(duration)
+                    }
+                }
+                .hoverTip(language.bilingual(.quantizeGrid))
+                Button(language.t(.quantize) + " Q") {
+                    store.quantizeSelection(grid: quantizeGrid)
+                }
+                .hoverTip(language.bilingual(.quantize) + " (Q)")
+            }
+            if store.measureIssues.isEmpty {
+                Text(language.t(.measureIssuesNone))
+                    .font(.caption2)
+                    .foregroundStyle(Theme.secondaryText)
+            } else {
+                Text(language.t(.measureIssues) + ": "
+                     + "\(store.measureIssues.count)")
+                    .font(.caption)
+                    .foregroundStyle(Color(red: 0.85, green: 0.45,
+                                           blue: 0.42))
+                ForEach(Array(store.measureIssues.prefix(6)
+                    .enumerated()), id: \.offset) { _, issue in
+                    Text("\(language.t(.measures)) "
+                         + "\(issue.measureIndex + 1) · "
+                         + language.t(issue.isTooLong
+                                      ? .measureTooLong
+                                      : .measureTooShort)
+                         + " (\(String(format: "%.2f", issue.actualQuarters))"
+                         + " / \(String(format: "%.2f", issue.expectedQuarters)))")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(Theme.secondaryText)
+                }
+                Button(language.t(.jumpToIssue)) {
+                    store.jumpToFirstIssue()
+                }
+            }
+        }
+    }
+
+    // MARK: Keyboard / score info
+
+    private var keyboardSection: some View {
+        PanelSection(title: language.t(.editKeyboard)) {
+            Text(language.t(.editKeyboardHint))
+                .font(.caption2)
+                .foregroundStyle(Theme.secondaryText)
+            Toggle(language.t(.writeFromFretboard),
+                   isOn: $store.writeFromFretboard)
+                .hoverTip(language.bilingual(.writeFromFretboard))
+            Text(language.t(.writeFromFretboardHint))
+                .font(.caption2)
+                .foregroundStyle(Theme.secondaryText)
+        }
+    }
+
+    private var scoreInfoSection: some View {
+        PanelSection(title: language.t(.scoreInfo)) {
+            TextField(language.t(.scoreTitleField), text: $titleDraft,
+                      onCommit: {
+                          if titleDraft != store.score.title {
+                              store.setTitle(titleDraft)
+                          }
+                      })
+                .textFieldStyle(.roundedBorder)
+                .onAppear { titleDraft = store.score.title }
+                .onChange(of: store.score.title) { titleDraft = $0 }
+            Stepper("\(language.t(.tempoBpm)): "
+                    + "\(Int(store.score.tempo.rounded()))",
+                    value: Binding(
+                        get: { store.score.tempo },
+                        set: { store.setTempo($0) }),
+                    in: 30...300, step: 1)
+        }
+    }
+
+    private func durationShortLabel(_ duration: NoteDuration)
+        -> String {
+        switch duration {
+        case .whole: return "1"
+        case .half: return "2"
+        case .quarter: return "4"
+        case .eighth: return "8"
+        case .sixteenth: return "16"
+        case .thirtySecond: return "32"
+        case .sixtyFourth: return "64"
         }
     }
 
@@ -718,9 +1115,11 @@ struct EditPanel: View {
     }
 }
 
-// MARK: - Practice / live panel
 
-struct LivePanel: View {
+/// Input/output device + channel pickers, shared by the
+/// Instrument tab and the Settings audio section so the sound
+/// source / interface options live in one place (bottom panel).
+struct AudioDevicePickers: View {
     @ObservedObject var store: DocumentStore
     @ObservedObject var live: LiveAudioController
     @EnvironmentObject private var language: LanguageStore
@@ -734,68 +1133,246 @@ struct LivePanel: View {
     }
 
     var body: some View {
+        Picker(language.t(.inputDevice),
+               selection: $live.selectedInputID) {
+            ForEach(live.inputDevices) { device in
+                Text("\(device.name) (\(device.inputChannels)ch)")
+                    .tag(device.id)
+            }
+        }
+        .hoverTip(language.t(.tipInputDevice))
+        .onChange(of: live.selectedInputID) { _ in
+            live.refreshDeviceAudioInfo()
+            live.restartIfMonitoring()
+        }
+        if live.inputDevices.isEmpty {
+            Text(language.t(.noInputDevice))
+                .font(.caption)
+                .foregroundStyle(Theme.secondaryText)
+        }
+        Picker(language.t(.inputChannel),
+               selection: $live.inputChannel) {
+            Text(language.t(.channelMono)).tag(0)
+            ForEach(1...live.selectableInputChannels,
+                    id: \.self) { channel in
+                Text(channel == 1
+                     ? language.t(.channel1)
+                     : channel == 2
+                         ? language.t(.channel2)
+                         : language.channelLabel(channel))
+                    .tag(channel)
+            }
+        }
+        .pickerStyle(.menu)
+        .hoverTip(language.t(.tipInputChannel))
+        .onChange(of: live.inputChannel) { _ in
+            live.restartIfMonitoring()
+        }
+        // Custom binding: routing changes only when the user picks
+        // a device. refreshDevices() on tab appear assigns
+        // selectedOutputID directly and must not reroute playback
+        // (that silenced all sound when the first listed device
+        // was not the one the user was listening to).
+        Picker(language.t(.outputDevice),
+               selection: Binding(
+                get: { live.selectedOutputID },
+                set: { id in
+                    live.selectedOutputID = id
+                    #if os(macOS)
+                    if let device = live.outputDevices
+                        .first(where: { $0.id == id }) {
+                        store.playback.setOutputDevice(
+                            device.coreAudioID)
+                    }
+                    #endif
+                    live.refreshDeviceAudioInfo()
+                    live.restartIfMonitoring()
+                })) {
+            ForEach(live.outputDevices) { device in
+                Text(device.name).tag(device.id)
+            }
+        }
+        .hoverTip(language.t(.tipOutputDevice))
+        Text(language.t(outputHintKey))
+            .font(.caption2)
+            .foregroundStyle(Theme.secondaryText)
+    }
+}
+
+/// External-interface low-latency settings (Logic / Guitar Pro
+/// style): buffer size, sample rate, low-latency mode and CPU
+/// overload protection, with the actual device values read back.
+/// Used by both the Instrument tab and Settings > Audio.
+struct AudioSettingsControls: View {
+    @ObservedObject var store: DocumentStore
+    @ObservedObject var live: LiveAudioController
+    @EnvironmentObject private var language: LanguageStore
+    var includeDevices: Bool = false
+    var includeMonitorButton: Bool = false
+
+    var body: some View {
+        if includeDevices {
+            AudioDevicePickers(store: store, live: live)
+        }
+        if includeMonitorButton {
+            HStack {
+                Button(live.isMonitoring
+                       ? language.t(.stopMonitor)
+                       : language.t(.startMonitor)) {
+                    live.toggleMonitoring()
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(Theme.playGreen)
+                .disabled(live.isStarting)
+                Button(language.t(.authorizeDevices)) {
+                    live.refreshDevices()
+                    store.toastMessage = language.t(.deviceListUpdated)
+                }
+            }
+            if live.permissionDenied {
+                Text(language.t(.micDenied))
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+        }
+        Picker(language.t(.bufferSize),
+               selection: Binding(
+                get: { live.bufferSize },
+                set: { live.userSetBufferSize($0) })) {
+            ForEach(AudioBufferSize.allCases, id: \.self) { size in
+                Text(size == .frames256
+                     ? "\(size.rawValue) \(language.t(.samplesUnit))"
+                        + " (\(language.t(.bufferBalanced)))"
+                     : "\(size.rawValue) \(language.t(.samplesUnit))")
+                    .tag(size)
+            }
+        }
+        .pickerStyle(.menu)
+        .hoverTip(language.t(.tipBufferSize))
+        Picker(language.t(.sampleRate),
+               selection: Binding(
+                get: { live.sampleRatePreference },
+                set: { live.userSetSampleRatePreference($0) })) {
+            Text(language.t(.sampleRateFollow))
+                .tag(AudioSampleRatePreference.followDevice)
+            ForEach([AudioSampleRatePreference.hz44100, .hz48000,
+                     .hz96000], id: \.self) { rate in
+                Text(rateLabel(rate.rawValue))
+                    .tag(rate)
+                    .disabled(isRateUnsupported(rate))
+            }
+        }
+        .pickerStyle(.menu)
+        .hoverTip(language.t(.tipSampleRate))
+        if !live.supportedSampleRates.isEmpty,
+           live.supportedSampleRates.count < 3 {
+            Text(language.t(.sampleRateDeviceHint))
+                .font(.caption2)
+                .foregroundStyle(Theme.secondaryText)
+        }
+        Toggle(language.t(.lowLatencyMode),
+               isOn: Binding(
+                get: { live.lowLatencyMode },
+                set: { live.setLowLatencyMode($0) }))
+            .hoverTip(language.t(.tipLowLatencyMode))
+        Toggle(language.t(.overloadProtection),
+               isOn: $live.overloadProtectionEnabled)
+            .hoverTip(language.t(.tipOverloadProtection))
+        actualValues
+        if live.isMonitoring {
+            HStack(spacing: 8) {
+                Text(language.t(.renderLoad))
+                    .font(.caption)
+                    .foregroundStyle(Theme.secondaryText)
+                LevelBar(level: min(1, live.renderLoad))
+                Text("\(Int((live.renderLoad * 100).rounded()))%")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(live.renderLoad > 0.85
+                                     ? Theme.judgeRed : Theme.text)
+            }
+            .hoverTip(language.t(.tipOverloadProtection))
+        }
+        if let notice = live.overloadNotice {
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(Theme.chord)
+                Text(notice.atMaximum
+                     ? language.t(.overloadAtMaximum)
+                     : language.t(.overloadRaised)
+                        + " \(notice.bufferSize.rawValue) "
+                        + language.t(.samplesUnit))
+                    .font(.caption)
+                    .foregroundStyle(Theme.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer()
+                Button(language.t(.close)) {
+                    live.dismissOverloadNotice()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+        }
+        Text(language.t(.latencyHint))
+            .font(.caption2)
+            .foregroundStyle(Theme.secondaryText)
+    }
+
+    /// Actual device values (requests are best-effort): current
+    /// sample rate, actual buffer, estimated one-way latency.
+    private var actualValues: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            if let rate = live.currentSampleRate {
+                Text("\(language.t(.currentSampleRate)): "
+                     + rateLabel(Int(rate.rounded())))
+            }
+            if let frames = live.actualInputBufferFrames {
+                Text("\(language.t(.actualBuffer)): \(frames) "
+                     + language.t(.samplesUnit)
+                     + outputBufferSuffix)
+            }
+            if let ms = live.estimatedBufferLatencyMs {
+                Text("\(language.t(.estimatedLatency)): "
+                     + String(format: "%.1f ms", ms))
+            }
+        }
+        .font(.caption.monospacedDigit())
+        .foregroundStyle(Theme.secondaryText)
+    }
+
+    private var outputBufferSuffix: String {
+        guard let output = live.actualOutputBufferFrames,
+              output != live.actualInputBufferFrames else {
+            return ""
+        }
+        return " / \(output) \(language.t(.samplesUnit))"
+    }
+
+    private func rateLabel(_ hertz: Int) -> String {
+        hertz % 1000 == 0
+            ? "\(hertz / 1000) kHz"
+            : String(format: "%.1f kHz", Double(hertz) / 1000)
+    }
+
+    private func isRateUnsupported(
+        _ rate: AudioSampleRatePreference) -> Bool {
+        !live.supportedSampleRates.isEmpty
+            && !live.supportedSampleRates.contains(rate.rawValue)
+            && live.sampleRatePreference != rate
+    }
+}
+
+// MARK: - Practice / live panel
+
+struct LivePanel: View {
+    @ObservedObject var store: DocumentStore
+    @ObservedObject var live: LiveAudioController
+    @EnvironmentObject private var language: LanguageStore
+
+    var body: some View {
         ScrollView {
             VStack(spacing: Theme.panelSpacing) {
                 PanelSection(title: language.t(.liveTitle)) {
-                    Picker(language.t(.inputDevice),
-                           selection: $live.selectedInputID) {
-                        ForEach(live.inputDevices) { device in
-                            Text("\(device.name) (\(device.inputChannels)ch)")
-                                .tag(device.id)
-                        }
-                    }
-                    .onChange(of: live.selectedInputID) { _ in
-                        live.restartIfMonitoring()
-                    }
-                    if live.inputDevices.isEmpty {
-                        Text(language.t(.noInputDevice))
-                            .font(.caption)
-                            .foregroundStyle(Theme.secondaryText)
-                    }
-                    Picker(language.t(.inputChannel),
-                           selection: $live.inputChannel) {
-                        Text(language.t(.channelMono)).tag(0)
-                        ForEach(1...live.selectableInputChannels,
-                                id: \.self) { channel in
-                            Text(channel == 1
-                                 ? language.t(.channel1)
-                                 : channel == 2
-                                     ? language.t(.channel2)
-                                     : language.channelLabel(channel))
-                                .tag(channel)
-                        }
-                    }
-                    .pickerStyle(.menu)
-                    .onChange(of: live.inputChannel) { _ in
-                        live.restartIfMonitoring()
-                    }
-                    // Custom binding: routing changes only when the
-                    // user picks a device. refreshDevices() on tab
-                    // appear assigns selectedOutputID directly and
-                    // must not reroute playback (that silenced all
-                    // sound when the first listed device was not
-                    // the one the user was listening to).
-                    Picker(language.t(.outputDevice),
-                           selection: Binding(
-                            get: { live.selectedOutputID },
-                            set: { id in
-                                live.selectedOutputID = id
-                                #if os(macOS)
-                                if let device = live.outputDevices
-                                    .first(where: { $0.id == id }) {
-                                    store.playback.setOutputDevice(
-                                        device.coreAudioID)
-                                }
-                                #endif
-                                live.restartIfMonitoring()
-                            })) {
-                        ForEach(live.outputDevices) { device in
-                            Text(device.name).tag(device.id)
-                        }
-                    }
-                    Text(language.t(outputHintKey))
-                        .font(.caption2)
-                        .foregroundStyle(Theme.secondaryText)
+                    AudioDevicePickers(store: store, live: live)
                     HStack {
                         Button(live.isMonitoring
                                ? language.t(.stopMonitor)
@@ -825,9 +1402,14 @@ struct LivePanel: View {
                         LevelBar(level: live.inputLevel)
                     }
                 }
+                PanelSection(title: language.t(.audioSettingsTitle)) {
+                    AudioSettingsControls(store: store, live: live)
+                }
                 PanelSection(title: language.t(.monitorPreset)) {
                     Picker(language.t(.monitorPreset),
                            selection: $live.preset) {
+                        Text(language.t(.presetBypass))
+                            .tag(LiveAudioController.MonitorPreset.bypass)
                         Text(language.t(.presetClean))
                             .tag(LiveAudioController.MonitorPreset.clean)
                         Text(language.t(.presetCrunch))
@@ -836,8 +1418,6 @@ struct LivePanel: View {
                             .tag(LiveAudioController.MonitorPreset.lead)
                         Text(language.t(.presetAcoustic))
                             .tag(LiveAudioController.MonitorPreset.acoustic)
-                        Text(language.t(.presetBypass))
-                            .tag(LiveAudioController.MonitorPreset.bypass)
                     }
                     .pickerStyle(.menu)
                     .onChange(of: live.preset) { _ in
@@ -873,9 +1453,6 @@ struct LivePanel: View {
                         .font(.caption2)
                         .foregroundStyle(Theme.secondaryText)
                     Text(language.t(.standardTuning))
-                        .font(.caption2)
-                        .foregroundStyle(Theme.secondaryText)
-                    Text(language.t(.latencyHint))
                         .font(.caption2)
                         .foregroundStyle(Theme.secondaryText)
                 }
@@ -996,7 +1573,7 @@ struct VerticalFader: View {
                     .frame(width: 6, height: height * clamped)
                 RoundedRectangle(cornerRadius: 3)
                     .fill(Theme.text)
-                    .frame(width: 26, height: 12)
+                    .frame(width: 28, height: 12)
                     .overlay(RoundedRectangle(cornerRadius: 3)
                         .stroke(Color.black.opacity(0.45), lineWidth: 1))
                     .offset(y: -(height - 12) * clamped)
@@ -1033,7 +1610,7 @@ struct PanKnob: View {
                 .offset(y: -7)
                 .rotationEffect(.degrees(value * 135))
         }
-        .frame(width: 30, height: 30)
+        .frame(width: LayoutGrid.control, height: LayoutGrid.control)
         .contentShape(Circle())
         .gesture(DragGesture(minimumDistance: 1)
             .onChanged { gesture in
@@ -1060,7 +1637,7 @@ struct VerticalLevelMeter: View {
                 RoundedRectangle(cornerRadius: 1)
                     .fill(color(for: threshold)
                           .opacity(level >= threshold ? 1 : 0.16))
-                    .frame(width: 7)
+                    .frame(width: 8)
                     .frame(maxHeight: .infinity)
             }
         }
@@ -1078,7 +1655,10 @@ struct VerticalLevelMeter: View {
 /// Compact AU plugin slot inside a mixer channel strip (Logic-style
 /// insert slot): track strips pick an AU instrument as the track's
 /// sound source, the master strip adds AU effects to the master
-/// chain. Bypass + open-UI controls appear once a plugin is loaded.
+/// chain. Fixed height (header 16 + latency 14 + content 36 +
+/// padding) so every
+/// strip's pan/fader rows line up; a master chain longer than one
+/// slot scrolls inside the slot instead of pushing the fader down.
 struct MixerPluginSlot: View {
     @ObservedObject var store: DocumentStore
     @ObservedObject private var plugins: PluginHost
@@ -1097,30 +1677,34 @@ struct MixerPluginSlot: View {
         trackIndex.flatMap { plugins.trackSlot(trackIndex: $0) }
     }
     private var masterSlots: [PluginSlot] { plugins.slots(kind: .master) }
+    private var addDisabled: Bool {
+        isMaster ? plugins.availableEffects.isEmpty
+                 : plugins.availableInstruments.isEmpty
+    }
 
     var body: some View {
-        VStack(spacing: 3) {
-            HStack(spacing: 3) {
+        VStack(spacing: LayoutGrid.tightGap) {
+            HStack(spacing: LayoutGrid.tightGap) {
                 Image(systemName: "puzzlepiece.extension")
                     .font(.caption2)
                 Text(language.t(.pluginSlot))
                     .font(.caption2.bold())
                     .lineLimit(1)
+                Spacer(minLength: 0)
+                if isMaster, !masterSlots.isEmpty {
+                    addMenu(iconOnly: true)
+                }
             }
             .foregroundStyle(Theme.secondaryText)
-            if isMaster {
-                ForEach(masterSlots) { slot in
-                    slotControls(slot: slot, kind: .master)
-                }
-                addMenu
-            } else if let slot = trackSlot {
-                slotControls(slot: slot, kind: .track)
-            } else {
-                addMenu
-            }
+            .frame(height: 16)
+            latencyLine
+                .frame(height: 14)
+            slotContent
+                .frame(height: 36)
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 4)
+        .padding(.horizontal, LayoutGrid.gap)
+        .padding(.vertical, LayoutGrid.tightGap)
         .background(Theme.background.opacity(0.55))
         .cornerRadius(Theme.controlRadius)
         .overlay(RoundedRectangle(cornerRadius: Theme.controlRadius)
@@ -1130,45 +1714,132 @@ struct MixerPluginSlot: View {
         .onAppear { plugins.scanIfNeeded() }
     }
 
-    private var addMenu: some View {
-        Menu {
+    /// Plugin latency + PDC compensation for this channel, e.g.
+    /// "512smp 10.7ms +256"; the master strip also carries the
+    /// PDC on/off switch. Values come from PluginHost and refresh
+    /// live when plugin latency/bypass/chain changes.
+    private var latencyLine: some View {
+        let latency = plugins.channelLatency(trackIndex: trackIndex)
+        let comp = plugins.channelCompensation(trackIndex: trackIndex)
+        let monitor = plugins.monitorLatency
+        let monitorComp = plugins.monitorCompensation
+        let tip = language.t(.tipPluginLatency) + "\n"
+            + language.t(.pluginLatency) + " \(latency.samples) smp · "
+            + String(format: "%.1f", latency.milliseconds) + " ms · "
+            + language.t(.pluginCompensation) + " +\(comp.samples) smp"
+            + (isMaster
+               ? "\n" + language.t(.tipPluginPDC) + "\n"
+                   + language.t(.pluginMonitorChain) + ": "
+                   + "\(monitor.samples) smp · "
+                   + String(format: "%.1f", monitor.milliseconds)
+                   + " ms · " + language.t(.pluginCompensation)
+                   + " +\(monitorComp.samples) smp"
+               : "")
+        return HStack(spacing: 2) {
+            Text("\(latency.samples)smp "
+                 + String(format: "%.1f", latency.milliseconds)
+                 + "ms")
+                .lineLimit(1)
+            Spacer(minLength: 0)
+            Text("+\(comp.samples)")
+                .foregroundStyle(plugins.pdcEnabled
+                                 ? Theme.playGreen
+                                 : Theme.secondaryText)
+                .lineLimit(1)
             if isMaster {
-                ForEach(grouped(plugins.availableEffects),
-                        id: \.manufacturer) { group in
-                    Menu(group.manufacturer) {
-                        ForEach(group.items) { descriptor in
-                            Button(descriptor.name) {
-                                plugins.addEffect(descriptor,
-                                                  kind: .master)
-                            }
-                        }
-                    }
-                }
-            } else if let trackIndex {
-                ForEach(grouped(plugins.availableInstruments),
-                        id: \.manufacturer) { group in
-                    Menu(group.manufacturer) {
-                        ForEach(group.items) { descriptor in
-                            Button(descriptor.name) {
-                                plugins.setTrackInstrument(
-                                    descriptor, trackIndex: trackIndex)
-                                store.scheduleRestartIfPlaying()
-                            }
+                Toggle("PDC", isOn: $plugins.pdcEnabled)
+                    .toggleStyle(.switch)
+                    .controlSize(.mini)
+                    .fixedSize()
+                    .accessibilityLabel("PDC")
+                    .hoverTip(language.t(.tipPluginPDC))
+            }
+        }
+        .font(.caption2.monospacedDigit())
+        .foregroundStyle(Theme.secondaryText)
+        .minimumScaleFactor(0.7)
+        .hoverTip(tip)
+    }
+
+    @ViewBuilder
+    private var slotContent: some View {
+        if isMaster {
+            if masterSlots.isEmpty {
+                addMenu(iconOnly: false)
+            } else {
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(spacing: LayoutGrid.tightGap) {
+                        ForEach(masterSlots) { slot in
+                            slotControls(slot: slot, kind: .master)
                         }
                     }
                 }
             }
+        } else if let slot = trackSlot {
+            slotControls(slot: slot, kind: .track)
+        } else {
+            addMenu(iconOnly: false)
+        }
+    }
+
+    private func addMenu(iconOnly: Bool) -> some View {
+        Menu {
+            menuItems
         } label: {
-            Label(language.t(.pluginAddEffect),
-                  systemImage: "plus.circle")
-                .font(.caption2)
-                .lineLimit(1)
+            if iconOnly {
+                Image(systemName: "plus.circle")
+                    .font(.caption)
+                    .frame(width: 20, height: 16)
+                    .contentShape(Rectangle())
+            } else {
+                HStack(spacing: LayoutGrid.tightGap) {
+                    Image(systemName: "plus.circle")
+                        .font(.caption2)
+                    Text(language.t(.pluginAddEffect))
+                        .font(.caption2)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
+                .frame(maxWidth: .infinity)
+                .frame(height: LayoutGrid.smallControl)
+                .background(Theme.panelAlt)
+                .cornerRadius(Theme.controlRadius)
+                .contentShape(Rectangle())
+            }
         }
         .menuStyle(.borderlessButton)
-        .disabled(isMaster ? plugins.availableEffects.isEmpty
-                           : plugins.availableInstruments.isEmpty)
-        .hoverTip(language.t(isMaster ? .tipPluginMasterSlot
-                                       : .tipPluginSlot))
+        .disabled(addDisabled)
+        .opacity(addDisabled ? 0.45 : 1)
+        .accessibilityLabel(language.t(.pluginAddEffect))
+    }
+
+    @ViewBuilder
+    private var menuItems: some View {
+        if isMaster {
+            ForEach(grouped(plugins.availableEffects),
+                    id: \.manufacturer) { group in
+                Menu(group.manufacturer) {
+                    ForEach(group.items) { descriptor in
+                        Button(descriptor.name) {
+                            plugins.addEffect(descriptor, kind: .master)
+                        }
+                    }
+                }
+            }
+        } else if let trackIndex {
+            ForEach(grouped(plugins.availableInstruments),
+                    id: \.manufacturer) { group in
+                Menu(group.manufacturer) {
+                    ForEach(group.items) { descriptor in
+                        Button(descriptor.name) {
+                            plugins.setTrackInstrument(
+                                descriptor, trackIndex: trackIndex)
+                            store.scheduleRestartIfPlaying()
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private func grouped(_ items: [PluginDescriptor])
@@ -1187,9 +1858,10 @@ struct MixerPluginSlot: View {
                                  ? Theme.secondaryText : Theme.text)
                 .lineLimit(1)
                 .truncationMode(.tail)
+                .frame(maxWidth: .infinity)
                 .hoverTip(slot.descriptor.name + " · "
                           + slot.descriptor.manufacturerName)
-            HStack(spacing: 6) {
+            HStack(spacing: 16) {
                 Button {
                     plugins.setBypassed(!slot.bypassed, slot: slot,
                                         kind: kind)
@@ -1200,17 +1872,23 @@ struct MixerPluginSlot: View {
                         .foregroundStyle(slot.bypassed
                                          ? Theme.secondaryText
                                          : Theme.playGreen)
+                        .frame(width: 20, height: 20)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(language.t(.pluginBypass))
                 .hoverTip(language.t(.pluginBypass))
                 Button {
                     plugins.openPluginUI(slot: slot, kind: kind)
                 } label: {
                     Image(systemName: "slider.horizontal.3")
                         .font(.caption)
+                        .frame(width: 20, height: 20)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .disabled(!slot.isLoaded)
+                .accessibilityLabel(language.t(.pluginOpenUI))
                 .hoverTip(language.t(.pluginOpenUI))
                 Button(role: .destructive) {
                     plugins.removeSlot(slot, kind: kind)
@@ -1220,11 +1898,87 @@ struct MixerPluginSlot: View {
                 } label: {
                     Image(systemName: "xmark.circle")
                         .font(.caption)
+                        .frame(width: 20, height: 20)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(language.t(.pluginRemove))
                 .hoverTip(language.t(.pluginRemove))
             }
         }
+    }
+}
+
+/// One mixer channel strip skeleton, shared by track and master
+/// strips so every row lands on the same baseline: color bar (4),
+/// two-line track name (28), preset slot (24), plugin slot (82, incl. latency line),
+/// pan (32), fader + meter (80), value (16), M/S footer (24),
+/// 8 pt gaps, 104 pt wide overall.
+private struct ChannelStrip<Preset: View, Plugin: View, Pan: View,
+                            Fader: View, Footer: View>: View {
+    var color: Color
+    var name: String
+    var selected: Bool
+    var emphasized: Bool
+    var valueText: String
+    var onTap: (() -> Void)? = nil
+    @ViewBuilder var preset: Preset
+    @ViewBuilder var plugin: Plugin
+    @ViewBuilder var pan: Pan
+    @ViewBuilder var fader: Fader
+    @ViewBuilder var footer: Footer
+
+    var body: some View {
+        Group {
+            if let onTap {
+                strip.onTapGesture { onTap() }
+            } else {
+                strip
+            }
+        }
+    }
+
+    private var strip: some View {
+        VStack(spacing: LayoutGrid.gap) {
+            Rectangle()
+                .fill(color)
+                .frame(height: 4)
+                .cornerRadius(2)
+            Text(name)
+                .font(.caption.bold())
+                .foregroundStyle(selected || emphasized
+                                 ? Theme.text : Theme.secondaryText)
+                .lineLimit(2)
+                .multilineTextAlignment(.center)
+                .truncationMode(.tail)
+                .minimumScaleFactor(0.85)
+                .frame(maxWidth: .infinity)
+                .frame(height: 28)
+                .hoverTip(name)
+            preset
+                .frame(height: LayoutGrid.smallControl)
+            plugin
+                .frame(height: 82)
+            pan
+                .frame(height: LayoutGrid.control)
+            fader
+                .frame(height: 80)
+            Text(valueText)
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(Theme.secondaryText)
+                .lineLimit(1)
+                .frame(height: 16)
+            footer
+                .frame(height: LayoutGrid.smallControl)
+        }
+        .padding(LayoutGrid.gap)
+        .frame(width: LayoutGrid.stripWidth)
+        .background(selected || emphasized ? Theme.panelAlt : Theme.panel)
+        .cornerRadius(Theme.panelRadius)
+        .overlay(RoundedRectangle(cornerRadius: Theme.panelRadius)
+            .stroke(selected ? Theme.selectionBlue : Theme.hairline,
+                    lineWidth: 1))
+        .contentShape(Rectangle())
     }
 }
 
@@ -1244,15 +1998,15 @@ struct MixerPanel: View {
 
     var body: some View {
         ScrollView([.horizontal, .vertical], showsIndicators: false) {
-            HStack(alignment: .top, spacing: Theme.panelSpacing - 4) {
+            HStack(alignment: .top, spacing: LayoutGrid.gap) {
                 ForEach(Array(store.score.tracks.enumerated()),
                         id: \.offset) { index, track in
                     trackStrip(index: index, track: track)
                 }
                 masterStrip
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
+            .padding(.horizontal, LayoutGrid.edge)
+            .padding(.vertical, LayoutGrid.gap)
         }
         .background(Theme.controlBar)
     }
@@ -1264,168 +2018,224 @@ struct MixerPanel: View {
     }
 
     private func trackStrip(index: Int, track: Track) -> some View {
-        let role = Mixer.role(track: track, tone: store.tone(for: index),
+        let tone = store.tone(for: index)
+        let role = Mixer.role(track: track, tone: tone,
                               allTracks: store.score.tracks,
                               trackIndex: index)
-        let selected = index == store.selectedTrackIndex
-        return VStack(spacing: 5) {
-            Rectangle()
-                .fill(Theme.trackColor(index))
-                .frame(height: 4)
-                .cornerRadius(2)
-            Text(track.name.isEmpty ? "\(index + 1)" : track.name)
-                .font(.caption.bold())
-                .foregroundStyle(selected ? Theme.text
-                                          : Theme.secondaryText)
-                .lineLimit(1)
-            Text(language.t(role.localizationKey))
-                .font(.caption2)
-                .foregroundStyle(Theme.secondaryText)
-                .lineLimit(1)
-            PanKnob(value: store.effectivePan(trackIndex: index)) { pan in
+        return ChannelStrip(
+            color: Theme.trackColor(index),
+            name: track.name.isEmpty ? "\(index + 1)" : track.name,
+            selected: index == store.selectedTrackIndex,
+            emphasized: false,
+            valueText: "\(Int((track.volume * 100).rounded()))%",
+            onTap: { store.selectedTrackIndex = index }
+        ) {
+            presetMenu(index: index, track: track, tone: tone,
+                       role: role)
+        } plugin: {
+            MixerPluginSlot(store: store, trackIndex: index)
+        } pan: {
+            panRow(value: store.effectivePan(trackIndex: index),
+                   interactive: true) { pan in
                 store.setTrackPan(pan, trackIndex: index)
             }
-            .accessibilityLabel(language.t(.pan))
-            Text(panLabel(store.effectivePan(trackIndex: index)))
-                .font(.caption2.monospacedDigit())
-                .foregroundStyle(Theme.secondaryText)
-            HStack(alignment: .bottom, spacing: 6) {
-                VerticalFader(value: track.volume, range: 0...1.2) { volume in
-                    store.setTrackVolume(volume, trackIndex: index)
-                }
-                .frame(width: 30)
-                .accessibilityLabel(language.t(.volume))
-                VerticalLevelMeter(level: store.level(trackIndex: index))
-                    .accessibilityLabel(language.t(.level))
+        } fader: {
+            faderRow(value: track.volume, range: 0...1.2,
+                     level: store.level(trackIndex: index),
+                     accessibility: language.t(.volume)) { volume in
+                store.setTrackVolume(volume, trackIndex: index)
             }
-            .frame(height: 92)
-            Text("\(Int((track.volume * 100).rounded()))%")
-                .font(.caption2.monospacedDigit())
-                .foregroundStyle(Theme.secondaryText)
-            HStack(spacing: 4) {
+        } footer: {
+            HStack(spacing: LayoutGrid.gap) {
                 MSButton(label: "M",
                          isOn: store.mutedTracks.contains(index),
                          onColor: Color(red: 0.78, green: 0.25, blue: 0.22),
                          accessibility: language.t(.mute),
-                         help: language.t(.tipMute)) {
+                         help: language.t(.tipMute),
+                         width: 40) {
                     store.toggleMute(trackIndex: index)
                 }
                 MSButton(label: "S",
                          isOn: store.soloTracks.contains(index),
                          onColor: Color(red: 0.85, green: 0.62, blue: 0.18),
                          accessibility: language.t(.solo),
-                         help: language.t(.tipSolo)) {
+                         help: language.t(.tipSolo),
+                         width: 40) {
                     store.toggleSolo(trackIndex: index)
                 }
             }
-            MixerPluginSlot(store: store, trackIndex: index)
         }
-        .frame(width: 96)
-        .padding(.horizontal, 6)
-        .padding(.vertical, 7)
-        .background(selected ? Theme.panelAlt : Theme.panel)
-        .cornerRadius(Theme.panelRadius)
-        .overlay(RoundedRectangle(cornerRadius: Theme.panelRadius)
-            .stroke(selected ? Theme.selectionBlue : Theme.hairline,
-                    lineWidth: selected ? 1.5 : 1))
-        .contentShape(Rectangle())
-        .onTapGesture { store.selectedTrackIndex = index }
     }
 
     private var masterStrip: some View {
-        VStack(spacing: 5) {
-            Rectangle()
-                .fill(Theme.secondaryText)
-                .frame(height: 4)
-                .cornerRadius(2)
-            Text(language.t(.master))
-                .font(.caption.bold())
-                .foregroundStyle(Theme.text)
-                .lineLimit(1)
+        ChannelStrip(
+            color: Theme.secondaryText,
+            name: language.t(.master),
+            selected: false,
+            emphasized: true,
+            valueText: "\(Int((store.accompanimentVolume * 100).rounded()))%"
+        ) {
+            // Same preset slot geometry as track strips; the master
+            // fader drives the accompaniment volume.
             Text(language.t(.accompanimentVolume))
                 .font(.caption2)
                 .foregroundStyle(Theme.secondaryText)
                 .lineLimit(1)
-            Spacer().frame(height: 30)
-            Text("C")
-                .font(.caption2.monospacedDigit())
-                .foregroundStyle(Theme.secondaryText)
-            VerticalFader(value: store.accompanimentVolume,
-                          range: 0...1.5) { volume in
+                .minimumScaleFactor(0.8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, LayoutGrid.gap)
+                .frame(height: LayoutGrid.smallControl)
+                .background(Theme.background.opacity(0.55))
+                .cornerRadius(Theme.controlRadius)
+                .overlay(RoundedRectangle(
+                    cornerRadius: Theme.controlRadius)
+                    .stroke(Theme.hairline, lineWidth: 1))
+                .hoverTip(language.t(.accompanimentVolume))
+        } plugin: {
+            MixerPluginSlot(store: store, trackIndex: nil)
+        } pan: {
+            panRow(value: 0, interactive: false) { _ in }
+        } fader: {
+            faderRow(value: store.accompanimentVolume, range: 0...1.5,
+                     level: 0,
+                     accessibility: language.t(.accompanimentVolume)) {
+                volume in
                 store.accompanimentVolume = volume
             }
-            .frame(width: 30, height: 92)
-            .accessibilityLabel(language.t(.accompanimentVolume))
-            Text("\(Int((store.accompanimentVolume * 100).rounded()))%")
-                .font(.caption2.monospacedDigit())
-                .foregroundStyle(Theme.secondaryText)
-            MixerPluginSlot(store: store, trackIndex: nil)
+        } footer: {
+            // Reserved M/S row: keeps the master strip the same
+            // height as track strips without inventing a master mute.
+            Color.clear
         }
-        .frame(width: 96)
-        .padding(.horizontal, 6)
-        .padding(.vertical, 7)
-        .panelCard()
     }
-}
 
-// MARK: - Help & settings
-
-struct HelpPanel: View {
-    @EnvironmentObject private var language: LanguageStore
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: Theme.panelSpacing) {
-                PanelSection(title: language.t(.helpTab)) {
-                    Text(language.t(.helpText))
-                        .font(.callout)
-                        .foregroundStyle(Theme.text)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                PanelSection(title: language.t(.settingsTab)) {
-                    Text(language.t(.shortcutsText))
-                        .font(.callout.monospaced())
-                        .foregroundStyle(Theme.text)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                PanelSection(title: language.t(.bundledSamples)) {
-                    Text(language.t(.aboutSamples))
-                        .font(.caption)
-                        .foregroundStyle(Theme.secondaryText)
-                        .fixedSize(horizontal: false, vertical: true)
+    /// Tone preset selector filling the strip width; applying a
+    /// preset keeps the track's sound source, exactly like the
+    /// inspector's preset picker. The mix role rides in the tooltip.
+    private func presetMenu(index: Int, track: Track,
+                            tone: ToneSettings,
+                            role: MixRole) -> some View {
+        Menu {
+            ForEach(track.isPercussion
+                    ? [.drums]
+                    : ToneKind.allCases.filter { $0 != .drums },
+                    id: \.self) { kind in
+                Button {
+                    var preset = ToneSettings.preset(kind: kind)
+                    preset.source = tone.source
+                    store.setTone(preset, for: index)
+                } label: {
+                    if kind == tone.kind {
+                        Label(language.t(kind.localizationKey),
+                              systemImage: "checkmark")
+                    } else {
+                        Text(language.t(kind.localizationKey))
+                    }
                 }
             }
-            .padding(Theme.panelPadding)
+        } label: {
+            HStack(spacing: LayoutGrid.tightGap) {
+                Text(language.t(tone.kind.localizationKey))
+                    .font(.caption2)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 8))
+                    .foregroundStyle(Theme.secondaryText)
+            }
+            .foregroundStyle(Theme.text)
+            .padding(.horizontal, LayoutGrid.gap)
+            .frame(maxWidth: .infinity)
+            .frame(height: LayoutGrid.smallControl)
+            .background(Theme.background.opacity(0.55))
+            .cornerRadius(Theme.controlRadius)
+            .overlay(RoundedRectangle(cornerRadius: Theme.controlRadius)
+                .stroke(Theme.hairline, lineWidth: 1))
+            .contentShape(Rectangle())
         }
+        .menuStyle(.borderlessButton)
+        .accessibilityLabel(language.t(.preset))
+        .hoverTip(language.t(.preset) + ": "
+                  + language.t(tone.kind.localizationKey) + " · "
+                  + language.t(role.localizationKey))
+    }
+
+    private func panRow(value: Double, interactive: Bool,
+                        onChange: @escaping (Double) -> Void)
+        -> some View {
+        HStack(spacing: LayoutGrid.gap) {
+            PanKnob(value: value, onChange: onChange)
+                .opacity(interactive ? 1 : 0.35)
+                .allowsHitTesting(interactive)
+                .accessibilityLabel(language.t(.pan))
+            Text(panLabel(value))
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(Theme.secondaryText)
+                .lineLimit(1)
+                .frame(width: 40, alignment: .leading)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func faderRow(value: Double,
+                          range: ClosedRange<Double>,
+                          level: Double,
+                          accessibility: String,
+                          onChange: @escaping (Double) -> Void)
+        -> some View {
+        HStack(alignment: .bottom, spacing: LayoutGrid.gap) {
+            VerticalFader(value: value, range: range, onChange: onChange)
+                .frame(width: LayoutGrid.control)
+                .accessibilityLabel(accessibility)
+            VerticalLevelMeter(level: level)
+                .frame(width: LayoutGrid.gap)
+                .accessibilityLabel(language.t(.level))
+        }
+        .frame(maxWidth: .infinity)
     }
 }
 
+// MARK: - Settings
+
+/// Settings page, grouped like Logic / Guitar Pro / Yousician:
+/// audio, playback, score, practice, appearance, shortcuts,
+/// library. Every control has a bilingual hover explanation,
+/// persists immediately, and a saved value is never overwritten
+/// by a default (see DocumentStore / LiveAudioController init).
 struct SettingsPanel: View {
     @ObservedObject var store: DocumentStore
     @EnvironmentObject private var language: LanguageStore
     var onOpenWebFallback: () -> Void
 
+    private var feedback: FeedbackController { store.feedback }
+
     var body: some View {
         ScrollView {
-            VStack(spacing: Theme.panelSpacing) {
-                PanelSection(title: language.t(.settingsTitle)) {
-                    Picker(language.t(.language),
-                           selection: $language.selection) {
-                        Text(language.t(.languageSystem)).tag(AppLanguage.system)
-                        Text(language.t(.languageChinese)).tag(AppLanguage.chinese)
-                        Text(language.t(.languageEnglish)).tag(AppLanguage.english)
-                    }
-                    .pickerStyle(.segmented)
-                    Text(language.t(.languageNote))
-                        .font(.caption2)
+            VStack(alignment: .leading, spacing: Theme.panelSpacing) {
+                Text(language.t(.settingsSavedNote))
+                    .font(.caption2)
+                    .foregroundStyle(Theme.secondaryText)
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 320),
+                                             spacing: Theme.panelSpacing)],
+                          alignment: .leading,
+                          spacing: Theme.panelSpacing) {
+                    audioSection
+                    playbackSection
+                    scoreSection
+                    practiceSection
+                    appearanceSection
+                    librarySection
+                }
+                PanelSection(title: language.t(.settingsShortcuts)) {
+                    Text(language.t(.shortcutsText))
+                        .font(.caption.monospaced())
+                        .foregroundStyle(Theme.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(language.t(.helpText))
+                        .font(.caption)
                         .foregroundStyle(Theme.secondaryText)
-                    HStack {
-                        Text(language.t(.appearance))
-                            .foregroundStyle(Theme.text)
-                        Spacer()
-                        Text(language.t(.appearanceDark))
-                            .foregroundStyle(Theme.secondaryText)
-                    }
-                    .font(.callout)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 PanelSection(title: language.t(.webFallback)) {
                     Text(language.t(.webFallbackHint))
@@ -1444,6 +2254,205 @@ struct SettingsPanel: View {
             }
             .padding(Theme.panelPadding)
         }
+        .font(.caption)
+        .toggleStyle(.switch)
+        .controlSize(.small)
+        .onAppear { store.live.refreshDevices() }
+    }
+
+    private var audioSection: some View {
+        PanelSection(title: language.t(.settingsAudio)) {
+            AudioSettingsControls(store: store, live: store.live,
+                                  includeDevices: true,
+                                  includeMonitorButton: true)
+        }
+    }
+
+    private var playbackSection: some View {
+        PanelSection(title: language.t(.settingsPlayback)) {
+            Picker(language.t(.cursorMode),
+                   selection: $store.cursorMode) {
+                Text(language.t(.cursorBeatLine))
+                    .tag(CursorMode.beatLine)
+                Text(language.t(.cursorMeasureHighlight))
+                    .tag(CursorMode.measureHighlight)
+                Text(language.t(.cursorScrollOnly))
+                    .tag(CursorMode.scrollOnly)
+            }
+            .pickerStyle(.menu)
+            .hoverTip(language.t(.tipCursorMode))
+            Toggle(language.t(.followPlayback),
+                   isOn: $store.followPlayback)
+                .hoverTip(language.t(.tipFollowPlayback))
+            Toggle(language.t(.horizontalScroll),
+                   isOn: $store.horizontalScroll)
+                .hoverTip(language.t(.tipHorizontalScroll))
+            Toggle(language.t(.countIn), isOn: $store.countIn)
+                .hoverTip(language.t(.tipCountIn))
+            Toggle(language.t(.metronome), isOn: $store.metronome)
+                .hoverTip(language.t(.tipMetronome))
+            sliderRow(label: language.t(.speed),
+                      value: $store.speed, range: 0.3...1.5,
+                      valueText: "\(Int((store.speed * 100).rounded()))%",
+                      tip: language.t(.tipSpeedSetting)) {
+                store.scheduleRestartIfPlaying()
+            }
+            Toggle(language.t(.keepAwake), isOn: $store.keepAwake)
+                .hoverTip(language.t(.tipKeepAwake))
+        }
+    }
+
+    private var scoreSection: some View {
+        PanelSection(title: language.t(.settingsScore)) {
+            Picker(language.t(.measuresPerRow),
+                   selection: $store.measuresPerRow) {
+                Text(language.t(.measuresPerRowAuto)).tag(0)
+                ForEach([2, 3, 4, 6], id: \.self) { count in
+                    Text("\(count)").tag(count)
+                }
+            }
+            .pickerStyle(.menu)
+            .hoverTip(language.t(.tipMeasuresPerRow))
+            sliderRow(label: language.t(.zoom),
+                      value: $store.zoom, range: 0.5...2.5,
+                      valueText: "\(Int((store.zoom * 100).rounded()))%",
+                      tip: language.t(.tipZoomSetting)) {}
+            Toggle(language.t(.showTechniques),
+                   isOn: $store.showTechniques)
+                .hoverTip(language.t(.tipShowTechniques))
+            Toggle(language.t(.showChords), isOn: $store.showChords)
+                .hoverTip(language.t(.tipShowChords))
+            Toggle(language.t(.staff), isOn: $store.showStaff)
+                .hoverTip(language.t(.tipShowStaff))
+        }
+    }
+
+    private var practiceSection: some View {
+        PanelSection(title: language.t(.settingsPractice)) {
+            Toggle(language.t(.feedbackEnable),
+                   isOn: Binding(
+                    get: { feedback.isEnabled },
+                    set: { feedback.isEnabled = $0 }))
+                .hoverTip(language.t(.feedbackHint))
+            Picker(language.t(.judgeTolerance),
+                   selection: Binding(
+                    get: { feedback.tolerance },
+                    set: { feedback.tolerance = $0 })) {
+                Text(language.t(.toleranceStrict))
+                    .tag(JudgeTolerance.strict)
+                Text(language.t(.toleranceStandard))
+                    .tag(JudgeTolerance.standard)
+                Text(language.t(.toleranceRelaxed))
+                    .tag(JudgeTolerance.relaxed)
+            }
+            .pickerStyle(.menu)
+            .hoverTip(language.t(.tipJudgeTolerance))
+            Toggle(language.t(.waitMode),
+                   isOn: Binding(
+                    get: { feedback.waitMode },
+                    set: { feedback.waitMode = $0 }))
+                .hoverTip(language.t(.waitModeHint))
+            Toggle(language.t(.muteMyTrack),
+                   isOn: Binding(
+                    get: { feedback.muteMyTrack },
+                    set: { feedback.muteMyTrack = $0 }))
+                .hoverTip(language.t(.feedbackHint))
+            LabeledSlider(
+                label: language.t(.latencyCompensation),
+                value: Binding(
+                    get: { feedback.latencyCompensationMs },
+                    set: { feedback.latencyCompensationMs = $0 }),
+                range: 0...120, format: "%.0f")
+            LabeledSlider(
+                label: language.t(.sensitivity),
+                value: Binding(
+                    get: { feedback.sensitivity },
+                    set: { feedback.sensitivity = $0 }),
+                range: 0...1, format: "%.2f")
+        }
+    }
+
+    private var appearanceSection: some View {
+        PanelSection(title: language.t(.settingsAppearance)) {
+            HStack {
+                Text(language.t(.appearance))
+                Spacer()
+                Text(language.t(.appearanceDark))
+                    .foregroundStyle(Theme.secondaryText)
+            }
+            .hoverTip(language.t(.tipAppearanceDark))
+            Picker(language.t(.fontSize),
+                   selection: $store.uiFontScale) {
+                Text(language.t(.fontSmall)).tag(0.85)
+                Text(language.t(.fontStandard)).tag(1.0)
+                Text(language.t(.fontLarge)).tag(1.15)
+                Text(language.t(.fontExtraLarge)).tag(1.3)
+            }
+            .pickerStyle(.segmented)
+            .hoverTip(language.t(.tipFontSize))
+            Picker(language.t(.language),
+                   selection: $language.selection) {
+                Text(language.t(.languageSystem)).tag(AppLanguage.system)
+                Text(language.t(.languageChinese))
+                    .tag(AppLanguage.chinese)
+                Text(language.t(.languageEnglish))
+                    .tag(AppLanguage.english)
+            }
+            .pickerStyle(.segmented)
+            .hoverTip(language.t(.languageNote))
+            Text(language.t(.languageNote))
+                .font(.caption2)
+                .foregroundStyle(Theme.secondaryText)
+        }
+    }
+
+    private var librarySection: some View {
+        PanelSection(title: language.t(.settingsLibrary)) {
+            Picker(language.t(.librarySort),
+                   selection: Binding(
+                    get: { store.library.sortOrder },
+                    set: { store.library.sortOrder = $0 })) {
+                Text(language.t(.title)).tag(LibrarySortOrder.title)
+                Text(language.t(.artist)).tag(LibrarySortOrder.artist)
+                Text(language.t(.libraryRecent))
+                    .tag(LibrarySortOrder.recent)
+                Text(language.t(.sortImported))
+                    .tag(LibrarySortOrder.imported)
+            }
+            .pickerStyle(.menu)
+            .hoverTip(language.t(.tipLibrarySort))
+            Toggle(language.t(.libraryGroupByArtist),
+                   isOn: Binding(
+                    get: { store.library.groupByArtist },
+                    set: { store.library.groupByArtist = $0 }))
+                .hoverTip(language.t(.tipLibraryGroup))
+            Text("\(language.t(.libraryTotal)) "
+                 + "\(store.library.entries.count)")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(Theme.secondaryText)
+        }
+    }
+
+    private func sliderRow(label: String,
+                           value: Binding<Double>,
+                           range: ClosedRange<Double>,
+                           valueText: String,
+                           tip: String,
+                           onCommit: @escaping () -> Void)
+        -> some View {
+        HStack(spacing: LayoutGrid.gap) {
+            Text(label)
+                .foregroundStyle(Theme.secondaryText)
+                .lineLimit(1)
+                .frame(width: 56, alignment: .leading)
+            Slider(value: value, in: range) { editing in
+                if !editing { onCommit() }
+            }
+            Text(valueText)
+                .font(.caption.monospacedDigit())
+                .frame(width: 44, alignment: .trailing)
+        }
+        .hoverTip(tip)
     }
 }
 
@@ -1532,7 +2541,7 @@ struct ScalePanel: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .top, spacing: 14) {
+                VStack(alignment: .leading, spacing: 10) {
                     PanelSection(title: language.t(.scaleFretboard)) {
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 46))],
                                   spacing: 6) {
@@ -1584,7 +2593,6 @@ struct ScalePanel: View {
                                 store.scheduleRestartIfPlaying()
                             }
                     }
-                    .frame(width: 260)
                 }
                 Text(language.t(.scalePanelHint))
                     .font(.caption2)

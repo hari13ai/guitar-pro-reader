@@ -368,10 +368,66 @@ public enum GpifParser {
                 beat.chordFrets = intList(fretsText)
             }
         }
+        // Hairpin (渐强/渐弱): GPIF marks every beat under the
+        // wedge with <Hairpin>Crescendo|Decrescendo</Hairpin>.
+        let hairpinText = node.childText("Hairpin")
+            .trimmingCharacters(in: .whitespaces).lowercased()
+        switch hairpinText {
+        case "crescendo": beat.hairpin = .crescendo
+        case "decrescendo", "diminuendo": beat.hairpin = .decrescendo
+        default: break
+        }
+        // Beat-level technique elements/properties (whole-beat palm
+        // mute / let ring / vibrato / harmonic / fade-in in some
+        // GP versions) apply to every note of the beat.
+        var beatTechniques: Technique = []
+        for child in node.children {
+            switch child.name {
+            case "PalmMuted": beatTechniques.insert(.palmMute)
+            case "LetRing": beatTechniques.insert(.letRing)
+            case "Vibrato", "WideVibrato":
+                beatTechniques.insert(.vibrato)
+            case "Harmonic": beatTechniques.insert(.harmonic)
+            case "FadeIn": beatTechniques.insert(.fadeIn)
+            case "Staccato": beatTechniques.insert(.staccato)
+            case "Accent": beatTechniques.insert(.accentuated)
+            case "HeavyAccent": beatTechniques.insert(.heavyAccent)
+            default: break
+            }
+        }
+        if let properties = node.child("Properties") {
+            for property in properties.children(named: "Property") {
+                switch property.attributes["name"] {
+                case "PalmMuted": beatTechniques.insert(.palmMute)
+                case "LetRing": beatTechniques.insert(.letRing)
+                case "Vibrato": beatTechniques.insert(.vibrato)
+                case "HarmonicType", "Harmonic":
+                    beatTechniques.insert(.harmonic)
+                case "FadeIn": beatTechniques.insert(.fadeIn)
+                case "Hairpin":
+                    let value = property.text
+                        .trimmingCharacters(in: .whitespaces)
+                        .lowercased()
+                    if value.contains("crescendo"),
+                       !value.contains("decrescendo") {
+                        beat.hairpin = .crescendo
+                    } else if value.contains("decrescendo")
+                                || value.contains("diminuendo") {
+                        beat.hairpin = .decrescendo
+                    }
+                default: break
+                }
+            }
+        }
         let noteIds = intList(node.childText("Notes"))
         beat.notes = noteIds.compactMap { noteId in
             guard let noteNode = notes[noteId] else { return nil }
             return parseNote(noteNode, stringCount: stringCount)
+        }
+        if !beatTechniques.isEmpty {
+            for index in beat.notes.indices {
+                beat.notes[index].techniques.formUnion(beatTechniques)
+            }
         }
         // Dynamic marking (PP..FFF) -> velocity, inherited per voice.
         let dynamics = ["PPP": 28, "PP": 40, "P": 52, "MP": 66,
@@ -421,6 +477,18 @@ public enum GpifParser {
                     techniques.insert(.hammerOn)
                 case "HopoDestination":
                     techniques.insert(.pullOff)
+                case "Accent":
+                    techniques.insert(.accentuated)
+                case "HeavyAccent":
+                    techniques.insert(.heavyAccent)
+                case "Staccato":
+                    techniques.insert(.staccato)
+                case "DeadNote":
+                    techniques.insert(.deadNote)
+                case "GhostNote":
+                    techniques.insert(.ghostNote)
+                case "FadeIn":
+                    techniques.insert(.fadeIn)
                 case "Bended":
                     techniques.insert(.bend)
                 case "BendOriginValue", "BendMiddleValue", "BendDestinationValue":
@@ -465,8 +533,12 @@ public enum GpifParser {
                 techniques.insert(.deadNote)
             case "GhostNote":
                 techniques.insert(.ghostNote)
-            case "Accent", "HeavyAccent":
+            case "Accent":
                 techniques.insert(.accentuated)
+            case "HeavyAccent":
+                techniques.insert(.heavyAccent)
+            case "FadeIn":
+                techniques.insert(.fadeIn)
             case "Staccato":
                 techniques.insert(.staccato)
             case "Harmonic":
@@ -516,6 +588,10 @@ public enum GpifParser {
         }
         // File string 0 = lowest; model string 1 = highest.
         let string = max(1, min(stringCount, stringCount - gpStringValue))
+        if fretValue < 0 {
+            // Dead/muted note encoded as fret -1; draw x, not 0/?.
+            techniques.insert(.deadNote)
+        }
         return Note(string: string, fret: fretValue,
                     techniques: techniques, bendSemitones: bendSemitones)
     }

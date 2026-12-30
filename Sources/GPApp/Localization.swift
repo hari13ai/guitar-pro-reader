@@ -39,6 +39,11 @@ enum LKey: String, CaseIterable {
     case techHammerOn, techPullOff, techSlide, techVibrato, techPalmMute
     case techDead, techLetRing, techHarmonic, techBend, techGhost
     case techAccent, techTie, techStaccato
+    case velocity, tuplet, tupletNone, duplicateMeasure, quantize
+    case quantizeGrid, newScore, instrument, tuningPreset, barsCount
+    case createBlank, stepEntryHint, techGroupFretting, techGroupMute
+    case techGroupExpression, measureOps, undoSteps, redoSteps
+    case unsavedState, savedState
     case durationWhole, durationHalf, durationQuarter, durationEighth
     case durationSixteenth, durationThirtySecond, durationSixtyFourth
     case liveTitle, inputDevice, inputChannel, outputDevice
@@ -109,6 +114,9 @@ enum LKey: String, CaseIterable {
     case lossCapo, lossVoices, lossChordDiagrams
     case lossTones, lossDrums, cancel
     case exportAnyway, stemsHint
+    // Close/quit prompt for unsaved changes
+    case unsavedChangesTitle, unsavedChangesMessage
+    case saveAndClose, closeWithoutSaving
     // Note feedback (play-along judging)
     case feedbackTitle, feedbackEnable, feedbackHint
     case waitMode, waitModeHint, muteMyTrack
@@ -139,6 +147,36 @@ enum LKey: String, CaseIterable {
     case pluginBypass, pluginOpenUI, pluginRemove, pluginSaveState
     case pluginLoading, pluginInstrumentNone, pluginHint
     case pluginGenericParams, pluginScanning
+    case pluginUINoViewTitle, pluginUINoViewBody
+    case pluginUIOpenSettings, pluginUIReloadInProcess
+    case pluginLoadFailedHint
+    case pluginLatency, pluginCompensation
+    case tipPluginLatency, tipPluginPDC
+    // Audio interface settings (buffer / sample rate / latency)
+    case audioSettingsTitle, bufferSize, tipBufferSize
+    case sampleRate, tipSampleRate, sampleRateFollow
+    case currentSampleRate, actualBuffer, estimatedLatency
+    case samplesUnit, bufferBalanced, sampleRateDeviceHint
+    case lowLatencyMode, tipLowLatencyMode
+    case overloadProtection, tipOverloadProtection, renderLoad
+    case overloadRaised, overloadAtMaximum
+    case tipInputDevice, tipOutputDevice, tipInputChannel
+    // Settings page groups (Logic / Guitar Pro style)
+    case settingsAudio, settingsPlayback, settingsScore
+    case settingsPractice, settingsAppearance, settingsShortcuts
+    case settingsLibrary, settingsSavedNote
+    case followPlayback, tipFollowPlayback, tipCursorMode
+    case tipHorizontalScroll, tipSpeedSetting, tipKeepAwake
+    case measuresPerRow, measuresPerRowAuto, tipMeasuresPerRow
+    case tipZoomSetting, showTechniques, tipShowTechniques
+    case tipShowChords, tipShowStaff
+    case judgeTolerance, toleranceStrict, toleranceStandard
+    case toleranceRelaxed, tipJudgeTolerance
+    case fontSize, tipFontSize, fontSmall, fontStandard
+    case fontLarge, fontExtraLarge, tipAppearanceDark
+    case librarySort, sortImported, libraryGroupByArtist
+    case tipLibrarySort, tipLibraryGroup, libraryTotal
+    case toneSourceTab, tipTabTone, toneInBottomHint
 }
 
 @MainActor
@@ -168,6 +206,13 @@ final class LanguageStore: ObservableObject {
     func t(_ key: LKey) -> String {
         guard let entry = Self.table[key] else { return key.rawValue }
         return resolved == .chinese ? entry.zh : entry.en
+    }
+
+    /// Hover tooltip text in both languages (中文 · English),
+    /// regardless of the current UI language.
+    func bilingual(_ key: LKey) -> String {
+        guard let entry = Self.table[key] else { return key.rawValue }
+        return entry.zh + " · " + entry.en
     }
 
     func measureLabel(_ current: Int, _ total: Int) -> String {
@@ -224,7 +269,7 @@ final class LanguageStore: ObservableObject {
     }
 
     static let table: [LKey: (zh: String, en: String)] = [
-        .appName: ("GuitarProReader", "GuitarProReader"),
+        .appName: ("InstPro", "InstPro"),
         .openScore: ("打开谱子", "Open Score"),
         .undo: ("撤销", "Undo"),
         .redo: ("重做", "Redo"),
@@ -342,6 +387,27 @@ final class LanguageStore: ObservableObject {
         .techAccent: ("重音", "Accent"),
         .techTie: ("延音线", "Tie"),
         .techStaccato: ("断奏", "Staccato"),
+        .velocity: ("力度", "Velocity"),
+        .tuplet: ("连音", "Tuplet"),
+        .tupletNone: ("无连音", "No tuplet"),
+        .duplicateMeasure: ("复制小节", "Duplicate Measure"),
+        .quantize: ("量化", "Quantize"),
+        .quantizeGrid: ("量化网格", "Quantize Grid"),
+        .newScore: ("新建空白谱", "New Blank Score"),
+        .instrument: ("乐器", "Instrument"),
+        .tuningPreset: ("调弦", "Tuning"),
+        .barsCount: ("小节数", "Bars"),
+        .createBlank: ("新建并开始打谱", "Create & Start Step Entry"),
+        .stepEntryHint: ("逐音打谱：选时值 → 敲数字写品位 / 点指板写音 → 自动前进 → 保存 .gp",
+                         "Step entry: pick a duration, type frets or tap the fretboard, auto-advance, then Save .gp"),
+        .techGroupFretting: ("左手", "Fretting Hand"),
+        .techGroupMute: ("制音 / 延音", "Muting & Ring"),
+        .techGroupExpression: ("表情", "Expression"),
+        .measureOps: ("小节 / 选区", "Bars & Selection"),
+        .undoSteps: ("可撤销", "Undo"),
+        .redoSteps: ("可重做", "Redo"),
+        .unsavedState: ("未保存", "Unsaved"),
+        .savedState: ("已保存", "Saved"),
         .durationWhole: ("全音符", "Whole"),
         .durationHalf: ("二分", "Half"),
         .durationQuarter: ("四分", "Quarter"),
@@ -497,7 +563,7 @@ final class LanguageStore: ObservableObject {
         · 把谱子文件拖进窗口，或点「打开谱子」选择文件。支持 .gp（GP7/8）、.gpx（GP6）、.gp5/.gp4/.gp3，以及老格式 .gtp（GP1 部分解析）。
         · 左侧音轨列表切换音轨，M 静音、S 独奏；底部「混音台」页签用通道条调每轨音量/声像并看电平。顶部控制栏中部 LCD 显示小节.拍、速度、拍号与调号，右侧为播放控制。
         · 谱面上方可折叠的「指法」区里，指板与琴键跟随播放/选区高亮并给出指法建议，点按可试听；底部「音阶」页签可叠加音阶显示。
-        · 点选音符后在底部「编辑」页签改品位/弦/时值/技巧，可撤销重做；右侧检查器显示选中音轨/音符并调音色。保存 .gp 与导出 MIDI 保留变速、反复与混音设置。
+        · 点选音符后在底部「编辑」页签改品位/弦/时值/技巧，可撤销重做；右侧检查器显示选中音轨/音符摘要，音色与音源在底部「音色（音源）」页签调。保存 .gp 与导出 MIDI 保留变速、反复与混音设置。
         · 底部「乐器」页签调整速度/循环/速度训练，并选择声卡输入/输出与通道，开启监听效果链与调音器；在「弹奏反馈」里开启跟弹判定后，播放时按选中轨实时判定对错/早晚，Wait 模式弹对才前进，练完有结算与历史最佳。
         · 播放控制（Logic 式）：空格从起点播放、暂停时回到起点，⇧空格暂停在原地并从暂停处续播；←/→ 跳到上/下一小节第一拍（⇧←/→ 扩展选区），双击谱面从该小节开始播放，单击选拍试听、拖拽框选循环。
         · 可加载本机 Guitar Pro 音色库文件夹，按轨选择乐器；采样只在本机使用。
@@ -506,7 +572,7 @@ final class LanguageStore: ObservableObject {
         · Drop a score file into the window, or tap Open Score. Supports .gp (GP7/8), .gpx (GP6), .gp5/.gp4/.gp3, and legacy .gtp (GP1 partial parse).
         · Switch tracks in the track list on the left; M mutes, S solos. The Mixer tab at the bottom sets per-track volume/pan with channel-strip meters. The LCD in the top control bar shows bar.beat, tempo, time signature and key; transport controls are on the right.
         · In the collapsible Fingering area above the score, the fretboard and piano follow playback/selection with fingering suggestions; tap to preview. The Scale tab at the bottom overlays scales on them.
-        · Tap a note and edit fret/string/duration/techniques in the Edit tab at the bottom, with undo/redo; the Inspector on the right shows the selected track/note and tone controls. Saving .gp and exporting MIDI preserve tempo changes, repeats and mixer settings.
+        · Tap a note and edit fret/string/duration/techniques in the Edit tab at the bottom, with undo/redo; the Inspector on the right summarizes the selected track/note, and tone/source live in the Tone (Source) tab at the bottom. Saving .gp and exporting MIDI preserve tempo changes, repeats and mixer settings.
         · In the Instrument tab at the bottom, adjust speed/loop/speed trainer and choose interface input/output and channel for the monitor effects chain and tuner. Enable Note Feedback there to judge your playing against the selected track in real time (correct/wrong/early/late), with a wait mode that advances only when you play the right note, plus a practice summary and per-song best.
         · Transport (Logic-style): Space plays from the start point and pauses back to it; Shift+Space pauses in place and resumes. Left/Right jump to the previous/next measure (Shift+Left/Right extends the selection); double-click the score to play from that measure; click to select/preview, drag to select a loop.
         · You can load a local Guitar Pro soundbank folder and assign instruments per track; samples stay on this device.
@@ -526,7 +592,7 @@ final class LanguageStore: ObservableObject {
         .positionTime: ("位置", "Position"),
         .beatsPerMeasure: ("拍/小节", "beats/measure"),
         .noTrack: ("没有可显示的音轨", "No track to display"),
-        .presetBypass: ("直通", "Bypass"),
+        .presetBypass: ("直通（Flat）", "Flat (bypass)"),
         .inTune: ("准", "In tune"),
         .cents: ("音分", "cents"),
         .tracksShort: ("音轨", "Tracks"),
@@ -597,7 +663,8 @@ final class LanguageStore: ObservableObject {
         .skipIntro: ("跳过前奏", "Skip Intro"),
         .goToLoopStart: ("回到段首/循环首", "Go to Section / Loop Start"),
         .editKeyboard: ("键盘编辑", "Keyboard Editing"),
-        .editKeyboardHint: ("数字写品位（连打两位为 10–29 品）· 方向键移拍/换弦 · B 推弦 H 击弦 S 滑音 V 揉弦 X 死音 P 闷音 · ⌘C/⌘V 复制粘贴选区 · ⇧←/→ 扩展选区", "Digits write frets (two digits for frets 10–29) · arrows move beat/string · B bend, H hammer-on, S slide, V vibrato, X dead note, P palm mute · Cmd+C/Cmd+V copy/paste selection · Shift+arrows extend selection"),
+        .editKeyboardHint: ("数字写品位（连打两位）· ←/→ 跳小节 ↑/↓ 换弦 · ,/. 时值 ; 附点 ' 连音 R 休止 N 加音 · B 推弦 H 击勾 S 滑音 V 颤音 X 死音 P 闷音 G 泛音 T 延音线（L 循环） · Q 量化 D 复制小节 · ⌘C/⌘X/⌘V 复制剪切粘贴 · ⌘Z/⇧⌘Z 撤销重做",
+                            "Digits write frets (two digits ok) · arrows jump bars / change string · ,/. duration, ; dots, ' tuplet, R rest, N add note · B bend H hammer/pull S slide V vibrato X dead P palm-mute G harmonic, T tie (L = loop) · Q quantize, D duplicate bar · Cmd+C/X/V copy/cut/paste · Cmd+Z/Shift+Cmd+Z undo/redo"),
         .copySelection: ("复制选区", "Copy Selection"),
         .cutSelection: ("剪切选区", "Cut Selection"),
         .pasteSelection: ("粘贴选区", "Paste Selection"),
@@ -634,6 +701,10 @@ final class LanguageStore: ObservableObject {
         .lossDrums: ("鼓轨按音高写出，鼓组映射可能不对应", "Drums are written by pitch; kit mapping may not match"),
         .cancel: ("取消", "Cancel"),
         .exportAnyway: ("仍然导出", "Export Anyway"),
+        .unsavedChangesTitle: ("有未保存的修改", "Unsaved Changes"),
+        .unsavedChangesMessage: ("当前乐谱有未保存的修改。关闭前要保存为 .gp 吗？", "The current score has unsaved changes. Save it as .gp before closing?"),
+        .saveAndClose: ("保存并关闭", "Save and Close"),
+        .closeWithoutSaving: ("不保存关闭", "Close Without Saving"),
         .stemsHint: ("每轨一个 WAV，按当前音色/音量/声像渲染，可直接拖进 Logic。", "One WAV per track at current tone/volume/pan, ready to drop into Logic."),
         .feedbackTitle: ("弹奏反馈（跟弹判定）", "Note Feedback (play-along judging)"),
         .feedbackEnable: ("开启跟弹判定", "Enable note feedback"),
@@ -675,9 +746,9 @@ final class LanguageStore: ObservableObject {
         .tipExport: ("导出：保存 .gp、MIDI、WAV、分轨、PDF 或 MusicXML", "Export: save .gp, MIDI, WAV, stems, PDF or MusicXML"),
         .tipTrackList: ("显示 / 隐藏左侧音轨列表", "Show / hide the track list on the left"),
         .tipFingering: ("显示 / 隐藏谱面上方的指板 / 键盘指法区", "Show / hide the fretboard / piano fingering area above the score"),
-        .tipBottomPanel: ("显示 / 隐藏底部面板（混音台、编辑、和弦、音阶、乐器、设置）", "Show / hide the bottom panel (mixer, edit, chords, scale, instrument, settings)"),
+        .tipBottomPanel: ("显示 / 隐藏底部面板（混音台、音色（音源）、乐器、编辑、和弦、设置）", "Show / hide the bottom panel (mixer, tone/source, instrument, edit, chords, settings)"),
         .tipFocusMode: ("专注模式：只留谱面与播放控制，隐藏其它面板", "Focus mode: score and transport only, other panels hidden"),
-        .tipInspector: ("显示 / 隐藏右侧检查器（选中音轨与音色设置）", "Show / hide the inspector on the right (selected track and tone)"),
+        .tipInspector: ("显示 / 隐藏右侧检查器（选中音轨/音符摘要；音色与音源在底部页签）", "Show / hide the inspector on the right (selected track/note summary; tone and source are in the bottom tabs)"),
         .tipGoToStart: ("停止播放并回到谱子开头", "Stop playback and return to the start of the score"),
         .tipPlay: ("从起点播放（空格）；⇧空格从暂停处续播", "Play from the start point (Space); Shift+Space resumes from pause"),
         .tipPause: ("暂停并回到起点（空格）；⇧空格暂停在原地", "Pause and return to the start point (Space); Shift+Space pauses in place"),
@@ -692,7 +763,7 @@ final class LanguageStore: ObservableObject {
         .tipCollapsePanel: ("收起底部面板", "Collapse the bottom panel"),
         .tipTabMixer: ("混音台：每轨音量、声像、静音 / 独奏与电平", "Mixer: per-track volume, pan, mute / solo and levels"),
         .tipTabEdit: ("编辑：改选中音符的品位、弦、时值与技巧", "Edit: change the selected note's fret, string, duration and techniques"),
-        .tipTabChords: ("和弦：当前和弦指法图与和弦库试听", "Chords: current chord diagram and chord library preview"),
+        .tipTabChords: ("和弦：当前和弦指法图、和弦库试听、音阶叠加与移调/变调夹", "Chords: current chord diagram, chord library preview, scale overlay, transpose and capo"),
         .tipTabScale: ("音阶：把音阶叠加到指板 / 键盘上，含移调与变调夹", "Scale: overlay a scale on the fretboard / piano, with transpose and capo"),
         .tipTabPractice: ("乐器：速度、循环、速度训练、声卡监听与跟弹判定", "Instrument: speed, loop, speed trainer, interface monitor and note feedback"),
         .tipTabSettings: ("设置与说明：语言、外观、快捷键与采样许可", "Settings and help: language, appearance, shortcuts and sample licenses"),
@@ -721,6 +792,84 @@ final class LanguageStore: ObservableObject {
                       "Scans this device for Audio Unit instruments and effects. Master effects process the whole playback, monitor effects process the live input; assigning an AU instrument to a track makes the plugin its sound source (MIDI-driven), and preset state is saved and restored automatically. Audio Unit only; VST3 is not supported."),
         .pluginGenericParams: ("参数", "Parameters"),
         .pluginScanning: ("正在扫描 Audio Unit…", "Scanning Audio Units…"),
+        .pluginUINoViewTitle: ("插件界面未能显示", "Plugin UI could not be shown"),
+        .pluginUINoViewBody: ("该插件没有提供可显示的界面，或其界面被 macOS 安全机制拦截。请不要降低 Gatekeeper / 系统安全性：打开「系统设置 > 隐私与安全性」，在页面下方找到被拦截的插件或 App，点「仍要打开 / 允许」，然后回到这里重新点「打开界面」。若仍无界面，可用面板中的「参数」滑杆调节该插件。",
+                               "This plugin provided no displayable UI, or macOS security blocked it. Do not lower Gatekeeper / system security: open System Settings > Privacy & Security, find the blocked plugin or app near the bottom, click \"Open Anyway / Allow\", then come back and click \"Open UI\" again. If it still has no UI, use the Parameters sliders in the panel."),
+        .pluginUIOpenSettings: ("打开隐私与安全性设置", "Open Privacy & Security Settings"),
+        .pluginUIReloadInProcess: ("进程内重新加载并打开界面", "Reload in-process and open UI"),
+        .pluginLoadFailedHint: ("若系统拦截了该插件，请到「系统设置 > 隐私与安全性」点「仍要打开 / 允许」后重试；不要降低 Gatekeeper 安全性。",
+                                 "If macOS blocked this plugin, allow it in System Settings > Privacy & Security (\"Open Anyway / Allow\") and retry; do not lower Gatekeeper security."),
+        .pluginLatency: ("延迟", "Latency"),
+        .pluginCompensation: ("补偿", "Comp"),
+        .tipPluginLatency: ("该通道插件延迟（samples 与 ms，按插件采样率换算）与自动延迟补偿量（+samples）。补偿把各通道对齐到延迟最大的通道；旁通的插件不计入。插件延迟变化时自动更新。",
+                            "This channel's plugin latency (samples and ms, converted at the plugin sample rate) and its automatic delay compensation (+samples). Compensation aligns every channel to the highest-latency channel; bypassed plugins are excluded. Updates automatically when plugin latency changes."),
+        .tipPluginPDC: ("自动延迟补偿（PDC）：把延迟较小的通道用延迟线延后，与延迟最大的通道对齐。默认开；关掉后各通道按自身插件延迟发声，可能错位。监听链同样参与对齐，补偿较大时监听手感会变迟，可在此关掉。",
+                        "Plugin delay compensation (PDC): delays lower-latency channels with a delay line so they align with the highest-latency channel. On by default; off lets each channel sound at its own plugin latency, which can flam. The monitor chain aligns too, so large compensation makes live monitoring feel late — turn it off here if so."),
+        .audioSettingsTitle: ("音频（外接声卡）", "Audio (Interface)"),
+        .bufferSize: ("缓冲区大小", "Buffer Size"),
+        .tipBufferSize: ("声卡 I/O 缓冲：越小延迟越低、CPU 负担越重，太小会爆音。256 为平衡档（默认）；64/128 适合监听练琴，512/1024 适合混音或电脑吃力时。设备可能拒绝或取整，下方显示实际值。", "Interface I/O buffer: smaller means lower latency but more CPU load, and too small crackles. 256 is the balanced default; 64/128 suit live monitoring, 512/1024 suit mixing or a struggling computer. The device may refuse or round the request; the actual value is shown below."),
+        .sampleRate: ("采样率", "Sample Rate"),
+        .tipSampleRate: ("默认跟随设备当前采样率。选定 44.1/48/96 kHz 会请求声卡切换（影响整台设备，其它软件也会跟着变）；设备不支持的档位会被禁用，切换后显示实际采样率。练琴推荐 48 kHz。", "Follows the device's current rate by default. Choosing 44.1/48/96 kHz asks the interface to switch (device-wide; other apps follow too). Rates the device does not support are disabled, and the actual rate is shown after switching. 48 kHz is recommended for practice."),
+        .sampleRateFollow: ("跟随设备", "Follow Device"),
+        .currentSampleRate: ("当前设备采样率", "Current device sample rate"),
+        .actualBuffer: ("实际缓冲", "Actual buffer"),
+        .estimatedLatency: ("估算延迟（单程缓冲）", "Estimated latency (one-way buffer)"),
+        .samplesUnit: ("采样点", "samples"),
+        .bufferBalanced: ("平衡", "Balanced"),
+        .sampleRateDeviceHint: ("灰色的采样率是当前设备不支持的档位。", "Greyed-out rates are not supported by the current device."),
+        .lowLatencyMode: ("低延迟模式", "Low-Latency Mode"),
+        .tipLowLatencyMode: ("开启后缓冲降到 128 采样点（已选 64 则保持 64），监听和跟弹判定反应最快；关闭后恢复开启前的缓冲大小，不会丢失你原来的选择。", "Drops the buffer to 128 samples (64 stays 64 if already chosen) for the fastest monitoring and note-feedback response. Switching it off restores your previous buffer size."),
+        .overloadProtection: ("CPU 过载保护", "CPU Overload Protection"),
+        .tipOverloadProtection: ("监听时监测渲染/分析负载与爆音（回调迟到）：持续过载或频繁爆音时自动把缓冲升一档并提示，避免持续卡顿。升档会被记住，你随时可手动调回。", "While monitoring, watches render/analysis load and dropouts (late callbacks). On sustained overload or repeated glitches it raises the buffer one step and tells you, instead of crackling on. The new size is remembered; you can lower it manually any time."),
+        .renderLoad: ("渲染/分析负载", "Render / analysis load"),
+        .overloadRaised: ("检测到过载/爆音，缓冲已自动升至", "Overload or dropouts detected — buffer raised to"),
+        .overloadAtMaximum: ("检测到过载/爆音，但缓冲已是最大档（1024）。请关闭其它占用 CPU 的软件，或降低采样率。", "Overload or dropouts detected, but the buffer is already at its maximum (1024). Close other CPU-heavy apps or lower the sample rate."),
+        .tipInputDevice: ("吉他/贝斯接入的声卡或麦克风。选好后在下方选通道，点「开启吉他监听」即可听见并调音、跟弹判定。", "The interface or microphone your guitar/bass is plugged into. Pick the channel below, then start the monitor for sound, tuner and note feedback."),
+        .tipOutputDevice: ("监听声音从哪个设备输出。建议与输入用同一块声卡并戴耳机，延迟最低且不会啸叫。", "Where the monitored sound comes out. Using the same interface as the input, with headphones, gives the lowest latency and no feedback."),
+        .tipInputChannel: ("乐器插在声卡的哪一路输入：通道 1/2 或多通道声卡的任意一路；「单声道合并」把所有通道混在一起。", "Which interface input your instrument is plugged into: channel 1/2, any channel of a multi-channel interface, or a mono mix of all channels."),
+        .settingsAudio: ("音频", "Audio"),
+        .settingsPlayback: ("播放", "Playback"),
+        .settingsScore: ("谱面", "Score"),
+        .settingsPractice: ("练习", "Practice"),
+        .settingsAppearance: ("外观", "Appearance"),
+        .settingsShortcuts: ("快捷键", "Keyboard Shortcuts"),
+        .settingsLibrary: ("曲库", "Library"),
+        .settingsSavedNote: ("所有设置自动保存，下次打开自动恢复；每首歌单独记住的速度/循环/混音在打开该歌时优先。", "All settings save automatically and are restored next launch. Per-song speed/loop/mixer memory takes precedence when that song is reopened."),
+        .followPlayback: ("跟随播放滚动", "Follow Playback (scroll)"),
+        .tipFollowPlayback: ("播放时谱面自动滚动跟随播放光标；关闭后可自由翻看谱面，播放位置不受影响。", "The score scrolls to follow the playhead during playback. Turn it off to browse freely while playback continues."),
+        .tipCursorMode: ("播放光标的样子：节拍线、小节高亮，或只滚动不显示光标。", "How the playhead looks: a beat line, a highlighted measure, or scroll-only with no cursor."),
+        .tipHorizontalScroll: ("谱面改为横向一长行滚动（适合大屏跟弹）；关闭为纵向分行排版。", "Lay the score out as one long horizontal row (good for play-along on a big screen); off means vertical systems."),
+        .tipSpeedSetting: ("默认播放速度（30%–150%）。每首歌会单独记住自己的速度，打开时以该歌的为准。", "Default playback speed (30%–150%). Each song remembers its own speed, which wins when the song is reopened."),
+        .tipKeepAwake: ("播放或专注模式时防止屏幕休眠，避免练到一半黑屏。", "Keep the screen awake during playback or focus mode, so it does not dim mid-practice."),
+        .measuresPerRow: ("每行小节数", "Measures per Row"),
+        .measuresPerRowAuto: ("自动", "Automatic"),
+        .tipMeasuresPerRow: ("谱面每行排几个小节：自动按拍号排（4/4 为 4 小节，宽拍号/极密小节自动减少）；选定数字则固定每行小节数（段落/反复处仍可能提前换行）。", "Measures per system: Automatic follows the time signature (4 in 4/4, fewer for wide meters or very dense measures); a fixed number locks the row length, though section/repeat breaks may still end a row early."),
+        .tipZoomSetting: ("谱面缩放（50%–250%），只影响显示大小，不影响播放。每首歌会单独记住自己的缩放。", "Score zoom (50%–250%); display only, playback is unaffected. Each song remembers its own zoom."),
+        .showTechniques: ("显示技法标记", "Show Technique Marks"),
+        .tipShowTechniques: ("谱面上的 P.M.、推弦、滑音、击弦/勾弦、揉弦等技法符号。关闭后谱面更干净，但看不到演奏法提示。", "Technique symbols on the score: P.M., bends, slides, hammer-ons/pull-offs, vibrato and more. Hiding them cleans up the score but removes playing hints."),
+        .tipShowChords: ("在谱面上方显示和弦名，随移调/变调夹同步变化。", "Show chord names above the score; they follow transpose and capo simulation."),
+        .tipShowStaff: ("在六线谱上方同时显示五线谱。", "Show standard notation above the tab staff."),
+        .judgeTolerance: ("判定容差", "Judging Tolerance"),
+        .toleranceStrict: ("严格", "Strict"),
+        .toleranceStandard: ("标准", "Standard"),
+        .toleranceRelaxed: ("宽松", "Relaxed"),
+        .tipJudgeTolerance: ("跟弹判定有多宽容：严格 ±35 音分/±30% 拍窗，标准 ±50 音分/±40%（默认），宽松 ±75 音分/±45%。新手或延迟大时选宽松，练准度选严格。", "How forgiving note feedback is: Strict ±35 cents / ±30% beat window, Standard ±50 cents / ±40% (default), Relaxed ±75 cents / ±45%. Pick Relaxed when starting out or with high latency, Strict to train precision."),
+        .fontSize: ("界面字体大小", "Interface Font Size"),
+        .tipFontSize: ("整个界面的文字大小。谱面品位数字大小由「谱面缩放」控制，不受此影响。", "Text size across the whole interface. Fret numbers on the score are sized by Score Zoom instead."),
+        .fontSmall: ("小", "Small"),
+        .fontStandard: ("标准", "Standard"),
+        .fontLarge: ("大", "Large"),
+        .fontExtraLarge: ("特大", "Extra Large"),
+        .tipAppearanceDark: ("深色固定：谱面与界面保持深灰低亮度，长时间看谱不刺眼。", "Dark is fixed: score and interface stay dim dark-grey, easy on the eyes for long sessions."),
+        .librarySort: ("排序方式", "Sort By"),
+        .sortImported: ("最近导入", "Recently Imported"),
+        .libraryGroupByArtist: ("按艺人分组", "Group by Artist"),
+        .tipLibrarySort: ("曲库列表的排序：标题、艺人、最近打开或最近导入。", "Library list order: by title, artist, recently opened, or recently imported."),
+        .tipLibraryGroup: ("曲库按艺人分组显示；关闭后为一整列按所选排序排列。", "Group the library by artist; off shows one flat list in the chosen sort order."),
+        .libraryTotal: ("曲库共", "Library:"),
+        .toneSourceTab: ("音色（音源）", "Tone (Source)"),
+        .tipTabTone: ("音色与音源：当前轨预设/拾音器/效果、内嵌采样或 GP 音色库、AU 插件乐器与效果链，全部在底部面板里调", "Tone and sound source: track preset/pickup/effects, bundled samples or GP soundbank, AU instrument and effect chains — all in the bottom panel"),
+        .toneInBottomHint: ("音色与音源选项在底部「音色（音源）」页签里调。", "Tone and sound-source options live in the Tone (Source) tab at the bottom."),
         .micPermissionHint: ("麦克风/声卡权限只用于练琴监听、调音器与跟弹判定，音频只在本机实时分析，不录音、不上传。", "Microphone / interface access is used only for practice monitoring, the tuner and note feedback. Audio is analyzed on this device in real time; nothing is recorded or uploaded."),
     ]
 }
