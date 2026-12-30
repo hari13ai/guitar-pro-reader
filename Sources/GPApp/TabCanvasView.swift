@@ -952,7 +952,7 @@ struct ScoreCanvasView: View, Equatable {
                                 beatIndex: beat)
                         else { return nil }
                         return (target.voices[voiceIndex][beat],
-                                targetPosition.x)
+                                CGFloat(targetPosition.x))
                     }
                     let prevBeat = beatIndex > 0
                         ? neighbour(0, beatIndex - 1)?.0

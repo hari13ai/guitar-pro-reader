@@ -518,11 +518,9 @@ final class PluginHost: ObservableObject {
 
     private func sampleRate(for slot: PluginSlot?) -> Double {
         if let slot, let unit = units[slot.id] {
-            let rate = unit.auAudioUnit.outputBusses.first?
-                .format.sampleRate ?? 0
+            let rate = (unit.auAudioUnit.outputBusses.count > 0 ? unit.auAudioUnit.outputBusses[0].format.sampleRate : 0)
             if rate > 0 { return rate }
-            let inputRate = unit.auAudioUnit.inputBusses.first?
-                .format.sampleRate ?? 0
+            let inputRate = (unit.auAudioUnit.inputBusses.count > 0 ? unit.auAudioUnit.inputBusses[0].format.sampleRate : 0)
             if inputRate > 0 { return inputRate }
         }
         return 44100
@@ -710,24 +708,16 @@ final class PluginHost: ObservableObject {
             existing.makeKeyAndOrderFront(nil)
             return
         }
-        unit.auAudioUnit.requestViewController {
-            [weak self] controller in
-            Task { @MainActor [weak self] in
-                guard let self,
-                      self.units[slot.id] === unit else { return }
-                if let controller {
-                    self.showPluginWindow(
-                        contentViewController: controller,
-                        slot: slot, kind: kind)
-                } else if let view = self.cocoaUIView(for: unit) {
+        Task { @MainActor [weak self] in
+            guard let self, self.units[slot.id] === unit else { return }
+            if let view = self.cocoaUIView(for: unit) {
                     let wrapper = NSViewController()
                     wrapper.view = view
                     self.showPluginWindow(
                         contentViewController: wrapper,
                         slot: slot, kind: kind)
-                } else {
-                    self.showPluginUIFailure(slot: slot, kind: kind)
-                }
+            } else {
+                self.showPluginUIFailure(slot: slot, kind: kind)
             }
         }
         #else
@@ -834,12 +824,13 @@ final class PluginHost: ObservableObject {
         guard let bundle = Bundle(url: bundleURL) else { return nil }
         _ = bundle.load()
         guard let factoryClass = bundle.classNamed(className)
-                as? NSObject.Type,
-              let factory = factoryClass.init() as? AUCocoaUIBase
-        else { return nil }
-        return factory.uiView(
-            for: audioUnit,
-            withSize: NSSize(width: 640, height: 480))
+                as? NSObject.Type else { return nil }
+        let factory = factoryClass.init()
+        let selector = NSSelectorFromString("uiViewForAudioUnit:withSize:")
+        guard factory.responds(to: selector) else { return nil }
+        let size = NSValue(size: NSSize(width: 640, height: 480))
+        let result = factory.perform(selector, with: audioUnit, with: size)
+        return result?.takeUnretainedValue() as? NSView
     }
 
     private func showPluginUIFailure(slot: PluginSlot,

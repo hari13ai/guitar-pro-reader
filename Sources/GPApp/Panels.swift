@@ -662,6 +662,20 @@ struct EditPanel: View {
 
     // MARK: Status bar (selection + undo/redo depth + dirty)
 
+    private var selectionStatusText: String {
+        var parts: [String] = []
+        parts.append(language.selectionLabel(
+            measure: store.selection.measureIndex + 1,
+            beat: store.selection.beatIndex + 1))
+        parts.append(language.t(.voice) + " \(store.selection.voiceIndex + 1)")
+        if let note = store.selectedNote {
+            parts.append(language.stringFretLabel(
+                string: note.string, fret: note.fret))
+            parts.append(language.t(.velocity) + " \(note.velocity)")
+        }
+        return parts.joined(separator: " · ")
+    }
+
     private var statusSection: some View {
         PanelSection(title: language.t(.editTitle)) {
             HStack(spacing: LayoutGrid.gap) {
@@ -671,17 +685,7 @@ struct EditPanel: View {
                     .frame(width: 8, height: 8)
                     .hoverTip(language.bilingual(
                         store.isDirty ? .unsavedState : .savedState))
-                Text(language.selectionLabel(
-                    measure: store.selection.measureIndex + 1,
-                    beat: store.selection.beatIndex + 1)
-                     + " · " + language.t(.voice)
-                     + " \(store.selection.voiceIndex + 1)"
-                     + (store.selectedNote.map {
-                        " · " + language.stringFretLabel(
-                            string: $0.string, fret: $0.fret)
-                        + " · " + language.t(.velocity)
-                        + " \($0.velocity)"
-                     } ?? ""))
+                Text(selectionStatusText)
                     .font(.caption.bold())
                     .foregroundStyle(Theme.selection)
                 Spacer()
