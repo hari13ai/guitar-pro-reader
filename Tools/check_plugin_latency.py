@@ -124,16 +124,15 @@ check("requestViewController is iOS-only" not in host,
 # --- 6. Entitlements: hosting exceptions, no Gatekeeper lowering ---
 with open(ROOT / "GuitarProReader.entitlements", "rb") as fh:
     ent = plistlib.load(fh)
-for key in ["com.apple.security.app-sandbox",
-            "com.apple.security.temporary-exception.audio-unit-host",
-            "com.apple.security.cs.disable-library-validation",
-            "com.apple.security.cs.allow-jit",
-            "com.apple.security.network.client"]:
+for key in ["com.apple.security.cs.disable-library-validation",
+            "com.apple.security.cs.allow-jit"]:
     check(ent.get(key) is True, f"entitlement missing/!true: {key}")
-check(ent.get(
-    "com.apple.security.temporary-exception.files."
-    "home-relative-path.read-write") == ["/Library/Audio/Presets/"],
-    "AU presets path exception wrong")
+# Restricted entitlements need a provisioning profile; under ad-hoc
+# signing they make macOS report the app as damaged. Non-sandboxed
+# direct build (DAW-style) must carry none of them.
+for key in ent:
+    check("app-sandbox" not in key and "temporary-exception" not in key,
+          f"restricted entitlement present: {key}")
 
 if errors:
     print("check_plugin_latency: FAIL")
