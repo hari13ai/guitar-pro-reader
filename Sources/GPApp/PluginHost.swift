@@ -828,8 +828,8 @@ final class PluginHost: ObservableObject {
         let factory = factoryClass.init()
         let selector = NSSelectorFromString("uiViewForAudioUnit:withSize:")
         guard factory.responds(to: selector) else { return nil }
-        let size = NSValue(size: NSSize(width: 640, height: 480))
-        let result = factory.perform(selector, with: audioUnit, with: size)
+        let sizeValue = NSValue(size: NSSize(width: 640, height: 480))
+        let result = factory.perform(selector, with: audioUnit, with: sizeValue)
         return result?.takeUnretainedValue() as? NSView
     }
 
