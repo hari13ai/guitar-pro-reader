@@ -139,8 +139,7 @@ public enum ZipArchive: Sendable {
             // Declared size is checked before inflating; the
             // inflater enforces the same cap while decoding, so a
             // lying header cannot bypass it either.
-            guard header.uncompressedSize
-                    <= maxTotalUncompressedBytes - totalUncompressed
+            guard header.uncompressedSize <= maxTotalUncompressedBytes - totalUncompressed
             else {
                 throw ScoreError.corrupted(
                     "zip-too-large \(header.name)")
@@ -159,13 +158,11 @@ public enum ZipArchive: Sendable {
             let payloadStart = localOffset + 30 + localNameLength
                 + localExtraLength
             guard payloadStart <= bytes.count,
-                  header.compressedSize
-                      <= bytes.count - payloadStart else {
+                  header.compressedSize <= bytes.count - payloadStart else {
                 throw ScoreError.corrupted(
                     "zip-data \(header.name)")
             }
-            let payload = Array(bytes[payloadStart
-                ..<(payloadStart + header.compressedSize)])
+            let payload = Array(bytes[payloadStart ..< (payloadStart + header.compressedSize)])
             let remainingCap = maxTotalUncompressedBytes
                 - totalUncompressed
             let content: [UInt8]
@@ -453,8 +450,7 @@ enum Inflate {
                                 throw ScoreError.corrupted("deflate-repeat")
                             }
                             let repeatCount = try reader.bits(2) + 3
-                            guard lengths.count + repeatCount
-                                    <= literalCount + distanceCount
+                            guard lengths.count + repeatCount <= literalCount + distanceCount
                             else {
                                 throw ScoreError.corrupted(
                                     "deflate-codelen-count")
@@ -462,8 +458,7 @@ enum Inflate {
                             lengths.append(contentsOf: repeatElement(previous, count: repeatCount))
                         case 17:
                             let repeatCount = try reader.bits(3) + 3
-                            guard lengths.count + repeatCount
-                                    <= literalCount + distanceCount
+                            guard lengths.count + repeatCount <= literalCount + distanceCount
                             else {
                                 throw ScoreError.corrupted(
                                     "deflate-codelen-count")
@@ -471,8 +466,7 @@ enum Inflate {
                             lengths.append(contentsOf: repeatElement(0, count: repeatCount))
                         case 18:
                             let repeatCount = try reader.bits(7) + 11
-                            guard lengths.count + repeatCount
-                                    <= literalCount + distanceCount
+                            guard lengths.count + repeatCount <= literalCount + distanceCount
                             else {
                                 throw ScoreError.corrupted(
                                     "deflate-codelen-count")

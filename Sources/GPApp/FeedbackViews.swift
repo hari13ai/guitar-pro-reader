@@ -21,12 +21,12 @@ struct FeedbackPanel: View {
                 if !live.isMonitoring {
                     Text(language.t(.feedbackNeedsMonitor))
                         .font(Theme.controlLabelSmall)
-                        .foregroundStyle(Theme.chord)
+                        .foregroundColor(Theme.chord)
                 }
                 if !feedback.selectedTrackJudgeable {
                     Text(language.t(.feedbackPercussionTrack))
                         .font(Theme.controlLabelSmall)
-                        .foregroundStyle(Theme.chord)
+                        .foregroundColor(Theme.chord)
                 }
                 Toggle(language.t(.waitMode),
                        isOn: Binding(
@@ -55,7 +55,7 @@ struct FeedbackPanel: View {
                         ProgressView().controlSize(.small)
                         Text(language.t(.waitingForNote))
                             .font(Theme.sectionHeader)
-                            .foregroundStyle(Theme.playGreen)
+                            .foregroundColor(Theme.playGreen)
                         Button(language.t(.skipNote)) {
                             feedback.skipWaiting()
                         }
@@ -71,18 +71,18 @@ struct FeedbackPanel: View {
                     .controlSize(.small)
                     Text(bestLabel)
                         .font(Theme.metadata)
-                        .foregroundStyle(Theme.secondaryText)
+                        .foregroundColor(Theme.secondaryText)
                 }
                 Text(language.t(.waitModeHint))
                     .font(Theme.hint)
-                    .foregroundStyle(Theme.secondaryText)
+                    .foregroundColor(Theme.secondaryText)
             }
             Text(language.t(.feedbackHint))
                 .font(Theme.hint)
-                .foregroundStyle(Theme.secondaryText)
+                .foregroundColor(Theme.secondaryText)
             Text(language.t(.micPermissionHint))
                 .font(Theme.hint)
-                .foregroundStyle(Theme.secondaryText)
+                .foregroundColor(Theme.secondaryText)
         }
         .font(Theme.controlLabelSmall)
         .toggleStyle(.switch)
@@ -111,18 +111,18 @@ struct FeedbackPanel: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(language.t(.detectedNote))
                     .font(Theme.metadata)
-                    .foregroundStyle(Theme.secondaryText)
+                    .foregroundColor(Theme.secondaryText)
                 Text(detected)
                     .font(.title3.bold())
-                    .foregroundStyle(Theme.text)
+                    .foregroundColor(Theme.text)
             }
             VStack(alignment: .leading, spacing: 1) {
                 Text(language.t(.expectedNotes))
                     .font(Theme.metadata)
-                    .foregroundStyle(Theme.secondaryText)
+                    .foregroundColor(Theme.secondaryText)
                 Text(expected.isEmpty ? "—" : expected)
                     .font(.title3.bold())
-                    .foregroundStyle(Theme.playGreen)
+                    .foregroundColor(Theme.playGreen)
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
             }
@@ -143,12 +143,12 @@ struct FeedbackPanel: View {
                               ? "arrow.right.circle.fill"
                               : "checkmark.circle.fill")
                     .font(Theme.sectionHeader)
-                    .foregroundStyle(Theme.playGreen)
+                    .foregroundColor(Theme.playGreen)
             case .partial:
                 Label(language.t(.partialNotes),
                       systemImage: "circle.lefthalf.filled")
                     .font(Theme.sectionHeader)
-                    .foregroundStyle(Theme.chord)
+                    .foregroundColor(Theme.chord)
             case .wrong(let midi):
                 Label("\(language.t(.wrongNotes)) "
                       + PitchName.name(
@@ -157,12 +157,12 @@ struct FeedbackPanel: View {
                               score: store.score)),
                       systemImage: "xmark.circle.fill")
                     .font(Theme.sectionHeader)
-                    .foregroundStyle(Theme.judgeRed)
+                    .foregroundColor(Theme.judgeRed)
             case .missed:
                 Label(language.t(.missedNotes),
                       systemImage: "minus.circle.fill")
                     .font(Theme.sectionHeader)
-                    .foregroundStyle(Theme.judgeRed)
+                    .foregroundColor(Theme.judgeRed)
             }
         }
     }
@@ -193,12 +193,12 @@ struct FeedbackPanel: View {
         VStack(alignment: .leading, spacing: 1) {
             Text(label)
                 .font(Theme.metadata)
-                .foregroundStyle(Theme.secondaryText)
+                .foregroundColor(Theme.secondaryText)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
             Text(value)
                 .font(.callout.bold().monospacedDigit())
-                .foregroundStyle(Theme.text)
+                .foregroundColor(Theme.text)
         }
     }
 }
@@ -234,7 +234,7 @@ struct FollowPanel: View {
                     .hoverTip(language.t(.tipJudgeTolerance))
                     Text(language.t(.feedbackHint))
                         .font(Theme.hint)
-                        .foregroundStyle(Theme.secondaryText)
+                        .foregroundColor(Theme.secondaryText)
                 }
             }
             .padding(Theme.panelPadding)
@@ -254,14 +254,14 @@ struct FeedbackHUD: View {
             HStack(spacing: Theme.panelSpacing) {
                 Label("\(feedback.stats.currentStreak)",
                       systemImage: "flame.fill")
-                    .foregroundStyle(feedback.stats.currentStreak >= 8
+                    .foregroundColor(feedback.stats.currentStreak >= 8
                                      ? Theme.chord : Theme.secondaryText)
                 Text("\(Int((feedback.stats.accuracy * 100).rounded()))%")
                     .monospacedDigit()
-                    .foregroundStyle(Theme.text)
+                    .foregroundColor(Theme.text)
                 if feedback.isWaiting {
                     Text(language.t(.waitingForNote))
-                        .foregroundStyle(Theme.playGreen)
+                        .foregroundColor(Theme.playGreen)
                     Button(language.t(.skipNote)) {
                         feedback.skipWaiting()
                     }
@@ -290,18 +290,18 @@ struct FeedbackHUD: View {
                  : timing == .late
                      ? "\(language.t(.timingLate)) →"
                      : "✓ \(language.t(.timingOnTime))")
-                .foregroundStyle(Theme.playGreen)
+                .foregroundColor(Theme.playGreen)
         case .partial:
             Text(language.t(.partialNotes))
-                .foregroundStyle(Theme.chord)
+                .foregroundColor(Theme.chord)
         case .wrong(let midi):
             Text("✗ " + PitchName.name(
                 pitch: midi,
                 preferFlats: PitchName.preferFlats(score: store.score)))
-                .foregroundStyle(Theme.judgeRed)
+                .foregroundColor(Theme.judgeRed)
         case .missed:
             Text("✗ \(language.t(.missedNotes))")
-                .foregroundStyle(Theme.judgeRed)
+                .foregroundColor(Theme.judgeRed)
         }
     }
 }
@@ -319,21 +319,21 @@ struct FeedbackSettlementView: View {
         VStack(alignment: .leading, spacing: LayoutGrid.mediumGap) {
             Text(language.t(.settlementTitle))
                 .font(.title3.bold())
-                .foregroundStyle(Theme.text)
+                .foregroundColor(Theme.text)
             if let settlement = store.feedback.settlement {
                 Text("\(settlement.songTitle) · \(settlement.trackName)")
                     .font(Theme.controlLabelSmall)
-                    .foregroundStyle(Theme.secondaryText)
+                    .foregroundColor(Theme.secondaryText)
                     .lineLimit(1)
                 HStack(alignment: .firstTextBaseline, spacing: LayoutGrid.groupGap) {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(language.t(.accuracy))
                             .font(Theme.metadata)
-                            .foregroundStyle(Theme.secondaryText)
+                            .foregroundColor(Theme.secondaryText)
                         Text("\(Int((settlement.stats.accuracy * 100).rounded()))%")
                             .font(.system(size: accuracySize, weight: .bold,
                                           design: .rounded))
-                            .foregroundStyle(
+                            .foregroundColor(
                                 settlement.stats.accuracy >= 0.8
                                     ? Theme.playGreen : Theme.text)
                     }
@@ -362,21 +362,21 @@ struct FeedbackSettlementView: View {
                     Label(language.t(.newBest),
                           systemImage: "trophy.fill")
                         .font(.callout.bold())
-                        .foregroundStyle(Theme.chord)
+                        .foregroundColor(Theme.chord)
                 } else if let best = settlement.best {
                     Text("\(language.t(.bestScore)) "
                          + "\(Int((best.accuracy * 100).rounded()))% · "
                          + "\(language.t(.maxStreak)) \(best.maxStreak)")
                         .font(Theme.controlLabelSmall)
-                        .foregroundStyle(Theme.secondaryText)
+                        .foregroundColor(Theme.secondaryText)
                 } else {
                     Text(language.t(.noBestYet))
                         .font(Theme.controlLabelSmall)
-                        .foregroundStyle(Theme.secondaryText)
+                        .foregroundColor(Theme.secondaryText)
                 }
                 Text(language.t(.perMeasureScore))
                     .font(Theme.sectionHeader)
-                    .foregroundStyle(Theme.secondaryText)
+                    .foregroundColor(Theme.secondaryText)
                 ScrollView {
                     VStack(spacing: 3) {
                         ForEach(settlement.stats.measureScores
@@ -410,10 +410,10 @@ struct FeedbackSettlementView: View {
         HStack(spacing: 6) {
             Text(label)
                 .font(Theme.controlLabelSmall)
-                .foregroundStyle(Theme.secondaryText)
+                .foregroundColor(Theme.secondaryText)
             Text("\(value)")
                 .font(.callout.bold().monospacedDigit())
-                .foregroundStyle(color)
+                .foregroundColor(color)
         }
     }
 
@@ -424,7 +424,7 @@ struct FeedbackSettlementView: View {
         return HStack(spacing: LayoutGrid.gap) {
             Text("\(measure + 1)")
                 .font(Theme.controlLabelSmall.monospacedDigit())
-                .foregroundStyle(Theme.secondaryText)
+                .foregroundColor(Theme.secondaryText)
                 .frame(width: 36, alignment: .trailing)
             GeometryReader { geometry in
                 ZStack(alignment: .leading) {
@@ -442,7 +442,7 @@ struct FeedbackSettlementView: View {
             .frame(height: 10)
             Text("\(Int(safeScore.rounded()))")
                 .font(Theme.controlLabelSmall.monospacedDigit())
-                .foregroundStyle(Theme.text)
+                .foregroundColor(Theme.text)
                 .frame(width: 32, alignment: .trailing)
         }
     }

@@ -24,7 +24,7 @@ struct LibraryView: View {
             list
         }
         .background(Theme.background)
-        .foregroundStyle(Theme.text)
+        .foregroundColor(Theme.text)
         #if os(macOS)
         .frame(minWidth: 640, minHeight: 520)
         #endif
@@ -40,7 +40,7 @@ struct LibraryView: View {
                 .font(.headline)
             Text("\(store.library.entries.count)")
                 .font(Theme.controlLabelSmall.monospacedDigit())
-                .foregroundStyle(Theme.secondaryText)
+                .foregroundColor(Theme.secondaryText)
             Spacer()
             Button(language.t(.importScores)) { onImportFiles() }
                 .buttonStyle(.bordered)
@@ -62,7 +62,7 @@ struct LibraryView: View {
         HStack(spacing: Theme.panelSpacing) {
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass")
-                    .foregroundStyle(Theme.secondaryText)
+                    .foregroundColor(Theme.secondaryText)
                 TextField(language.t(.librarySearch), text: $search)
                     .textFieldStyle(.plain)
             }
@@ -92,10 +92,10 @@ struct LibraryView: View {
             VStack(spacing: Theme.panelSpacing) {
                 Image(systemName: "music.note.list")
                     .font(.largeTitle)
-                    .foregroundStyle(Theme.secondaryText)
+                    .foregroundColor(Theme.secondaryText)
                 Text(language.t(.libraryEmpty))
                     .font(.callout)
-                    .foregroundStyle(Theme.secondaryText)
+                    .foregroundColor(Theme.secondaryText)
                     .multilineTextAlignment(.center)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -110,7 +110,7 @@ struct LibraryView: View {
                                 id: \.artist) { group in
                             Text(group.artist)
                                 .font(Theme.sectionHeader)
-                                .foregroundStyle(Theme.secondaryText)
+                                .foregroundColor(Theme.secondaryText)
                                 .padding(.horizontal,
                                          Theme.stripPaddingH)
                                 .padding(.top, 14)
@@ -136,7 +136,7 @@ struct LibraryView: View {
                 store.library.toggleFavorite(hash: entry.id)
             } label: {
                 Image(systemName: entry.favorite ? "star.fill" : "star")
-                    .foregroundStyle(entry.favorite
+                    .foregroundColor(entry.favorite
                                      ? Theme.chord : Theme.secondaryText)
             }
             .buttonStyle(.plain)
@@ -153,14 +153,14 @@ struct LibraryView: View {
                     .hoverTip(entry.title)
                 Text(rowSubtitle(entry))
                     .font(Theme.metadata)
-                    .foregroundStyle(Theme.secondaryText)
+                    .foregroundColor(Theme.secondaryText)
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
             Spacer()
             if entry.id == store.currentHash {
                 Image(systemName: "checkmark.circle.fill")
-                    .foregroundStyle(Theme.playGreen)
+                    .foregroundColor(Theme.playGreen)
             }
             Button(language.t(.openInLibrary)) {
                 store.openLibraryEntry(entry)
@@ -234,7 +234,7 @@ struct LibraryPanelView: View {
         VStack(alignment: .leading, spacing: LayoutGrid.gap) {
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass")
-                    .foregroundStyle(Theme.secondaryText)
+                    .foregroundColor(Theme.secondaryText)
                 TextField(language.t(.librarySearch), text: $search)
                     .textFieldStyle(.plain)
                 Button {
@@ -257,11 +257,11 @@ struct LibraryPanelView: View {
             .pickerStyle(.segmented).labelsHidden()
             folderChips
             Text(language.t(.libraryDropHint))
-                .font(Theme.hint).foregroundStyle(Theme.secondaryText)
+                .font(Theme.hint).foregroundColor(Theme.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
             if visible.isEmpty {
                 Text(language.t(.libraryEmpty))
-                    .font(Theme.controlLabelSmall).foregroundStyle(Theme.secondaryText)
+                    .font(Theme.controlLabelSmall).foregroundColor(Theme.secondaryText)
             } else {
                 ForEach(visible) { entry in row(entry) }
             }
@@ -356,7 +356,7 @@ struct LibraryPanelView: View {
                 store.library.toggleFavorite(hash: entry.id)
             } label: {
                 Image(systemName: entry.favorite ? "star.fill" : "star")
-                    .foregroundStyle(entry.favorite
+                    .foregroundColor(entry.favorite
                                      ? Theme.chord : Theme.secondaryText)
             }
             .buttonStyle(.plain)
@@ -366,13 +366,13 @@ struct LibraryPanelView: View {
                 Text(entry.title).font(.callout).lineLimit(1)
                     .truncationMode(.tail).hoverTip(entry.title)
                 Text(subtitle(entry)).font(Theme.metadata)
-                    .foregroundStyle(Theme.secondaryText)
+                    .foregroundColor(Theme.secondaryText)
                     .lineLimit(1).truncationMode(.tail)
             }
             Spacer()
             if entry.id == store.currentHash {
                 Image(systemName: "checkmark.circle.fill")
-                    .foregroundStyle(Theme.playGreen)
+                    .foregroundColor(Theme.playGreen)
             }
         }
         .contentShape(Rectangle())

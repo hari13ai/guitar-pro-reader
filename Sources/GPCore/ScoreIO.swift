@@ -819,9 +819,8 @@ enum MidiWriter {
         for note in placed {
             let startTick = tick(note.startQuarter)
             let endTick = tick(note.endQuarter)
-            if note.isTieDestination, active[note.pitch] != nil {
-                active[note.pitch]?.endTick = max(
-                    active[note.pitch]?.endTick ?? endTick, endTick)
+            if note.isTieDestination, let current = active[note.pitch] {
+                active[note.pitch]?.endTick = max(current.endTick, endTick)
                 continue
             }
             if let existing = active[note.pitch] {

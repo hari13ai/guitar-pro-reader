@@ -626,8 +626,7 @@ final class DocumentStore: ObservableObject {
     /// freeze the UI; ZIP/GPIF caps bound the work), then loads
     /// on the main actor. Only the latest open wins.
     func open(data: Data, filename: String) {
-        guard data.count
-                <= ZipArchive.maxTotalUncompressedBytes else {
+        guard data.count <= ZipArchive.maxTotalUncompressedBytes else {
             errorMessage = language.errorMessage(
                 for: ScoreError.corrupted("file-too-large"))
             return

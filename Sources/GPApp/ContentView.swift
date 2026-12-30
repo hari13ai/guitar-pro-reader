@@ -71,7 +71,7 @@ private struct PlayTransportButton: View {
             Image(systemName: playback.isPlaying
                   ? "pause.fill" : "play.fill")
                 .font(Theme.controlLabel)
-                .foregroundStyle(!store.canPlayOrExport
+                .foregroundColor(!store.canPlayOrExport
                                  ? Theme.disabledText
                                  : playback.isPlaying
                                      ? Theme.playGreen : Theme.text)
@@ -99,7 +99,7 @@ private struct RenderingIndicator: View {
                 ProgressView().controlSize(.small)
                 Text(language.t(.rendering))
                     .font(Theme.metadata)
-                    .foregroundStyle(Theme.secondaryText)
+                    .foregroundColor(Theme.secondaryText)
                     .lineLimit(1)
             }
         }
@@ -121,7 +121,7 @@ private struct LyricStrip: View {
                 Rectangle().fill(Theme.hairline).frame(height: 1)
                 Text(store.currentLyric)
                     .font(.callout)
-                    .foregroundStyle(Theme.lyric)
+                    .foregroundColor(Theme.lyric)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 3)
                     .background(Theme.panel)
@@ -186,13 +186,13 @@ private func lcdCell(_ label: String, _ value: String,
     VStack(spacing: 0) {
         Text(label)
             .font(Theme.metadata)
-            .foregroundStyle(Theme.lcdLabel)
+            .foregroundColor(Theme.lcdLabel)
             .lineLimit(1)
             .minimumScaleFactor(0.8)
         Text(value)
             .font((large ? Font.title3 : Font.headline)
                 .weight(.semibold).monospacedDigit())
-            .foregroundStyle(Theme.lcdText)
+            .foregroundColor(Theme.lcdText)
             .lineLimit(1)
             .minimumScaleFactor(0.7)
     }
@@ -433,7 +433,7 @@ struct ContentView: View {
             }
         }
         .background(Theme.background)
-        .foregroundStyle(Theme.text)
+        .foregroundColor(Theme.text)
         // NOTE: multiple fileImporter/fileExporter modifiers on the same
         // view conflict in SwiftUI (panels fail to present), so each is
         // attached to its own invisible background view.
@@ -605,7 +605,7 @@ struct ContentView: View {
         Button(action: action) {
             Image(systemName: systemName)
                 .font(Theme.controlLabel)
-                .foregroundStyle(disabled ? Theme.disabledText
+                .foregroundColor(disabled ? Theme.disabledText
                                  : (tint ?? (isOn ? Theme.text
                                                   : Theme.secondaryText)))
                 .frame(width: max(LayoutGrid.control, LayoutGrid.touchTarget),
@@ -665,7 +665,7 @@ struct ContentView: View {
     private var exportMenuLabel: some View {
         Image(systemName: "square.and.arrow.up")
             .font(Theme.controlLabel)
-            .foregroundStyle(store.canPlayOrExport
+            .foregroundColor(store.canPlayOrExport
                              ? Theme.secondaryText
                              : Theme.disabledText)
             .frame(width: max(LayoutGrid.control, LayoutGrid.touchTarget),
@@ -808,10 +808,10 @@ struct ContentView: View {
                         .minimumScaleFactor(0.8)
                     Image(systemName: "chevron.up.chevron.down")
                         .font(Theme.metadata)
-                        .foregroundStyle(Theme.secondaryText)
+                        .foregroundColor(Theme.secondaryText)
                 }
             }
-            .foregroundStyle(Theme.secondaryText)
+            .foregroundColor(Theme.secondaryText)
             .padding(.horizontal, showLabel ? LayoutGrid.gap : 0)
             .frame(minWidth: showLabel ? 96 : LayoutGrid.control,
                    minHeight: max(LayoutGrid.control,
@@ -888,7 +888,7 @@ struct ContentView: View {
             if store.loopEnabled {
                 Text("\(store.loopStartMeasure + 1)–\(store.loopEndMeasure + 1)")
                     .font(Theme.controlLabelSmall.monospacedDigit())
-                    .foregroundStyle(Theme.accentOrange)
+                    .foregroundColor(Theme.accentOrange)
                 chromeButton(systemName: "xmark",
                              label: language.t(.clearLoop),
                              help: language.t(.tipClearLoop),
@@ -931,9 +931,9 @@ struct ContentView: View {
                     .truncationMode(.tail)
                 Image(systemName: "chevron.up.chevron.down")
                     .font(Theme.metadata)
-                    .foregroundStyle(Theme.secondaryText)
+                    .foregroundColor(Theme.secondaryText)
             }
-            .foregroundStyle(Theme.secondaryText)
+            .foregroundColor(Theme.secondaryText)
             .padding(.horizontal, LayoutGrid.gap)
             .frame(width: 128, height: LayoutGrid.control,
                    alignment: .leading)
@@ -981,7 +981,7 @@ struct ContentView: View {
         HStack(spacing: LayoutGrid.tightGap) {
             Text(language.t(.speed))
                 .font(Theme.controlLabelSmall)
-                .foregroundStyle(Theme.secondaryText)
+                .foregroundColor(Theme.secondaryText)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
                 .frame(width: 28, alignment: .leading)
@@ -1010,7 +1010,7 @@ struct ContentView: View {
         HStack(spacing: LayoutGrid.tightGap) {
             Text(language.t(.zoom))
                 .font(Theme.controlLabelSmall)
-                .foregroundStyle(Theme.secondaryText)
+                .foregroundColor(Theme.secondaryText)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
                 .frame(width: 28, alignment: .leading)
@@ -1048,7 +1048,7 @@ struct ContentView: View {
         Button(action: action) {
             Text(text)
                 .font(Theme.controlLabelSmall.monospacedDigit())
-                .foregroundStyle(Theme.text)
+                .foregroundColor(Theme.text)
                 .lineLimit(1)
                 .frame(width: 40, height: LayoutGrid.control)
                 .contentShape(Rectangle())
@@ -1119,7 +1119,7 @@ struct ContentView: View {
         } label: {
             Image(systemName: "eye")
                 .font(Theme.controlLabel)
-                .foregroundStyle(Theme.secondaryText)
+                .foregroundColor(Theme.secondaryText)
                 .frame(width: max(LayoutGrid.control, LayoutGrid.touchTarget),
                        height: max(LayoutGrid.control, LayoutGrid.touchTarget))
                 .contentShape(Rectangle())
@@ -1150,7 +1150,7 @@ struct ContentView: View {
             }
             Text(subtitle)
                 .font(Theme.metadata)
-                .foregroundStyle(Theme.secondaryText)
+                .foregroundColor(Theme.secondaryText)
                 .lineLimit(1)
                 .truncationMode(.tail)
         }
@@ -1178,7 +1178,7 @@ struct ContentView: View {
         let amber = Theme.warningAmber
         return Text(text)
             .font(Theme.controlLabelSmall)
-            .foregroundStyle(amber)
+            .foregroundColor(amber)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, LayoutGrid.mediumGap)
             .padding(.vertical, 5)
@@ -1192,11 +1192,11 @@ struct ContentView: View {
             HStack {
                 Text(language.t(.tracksShort))
                     .font(Theme.sectionHeader)
-                    .foregroundStyle(Theme.secondaryText)
+                    .foregroundColor(Theme.secondaryText)
                 Spacer()
                 Text("\(store.score.tracks.count)")
                     .font(Theme.metadata.monospacedDigit())
-                    .foregroundStyle(Theme.secondaryText)
+                    .foregroundColor(Theme.secondaryText)
             }
             .padding(.horizontal, LayoutGrid.mediumGap)
             .frame(minHeight: max(LayoutGrid.control,
@@ -1224,10 +1224,10 @@ struct ContentView: View {
                                     Spacer()
                                     Text("\(section.measureIndex + 1)")
                                         .font(Theme.controlLabelSmall.monospacedDigit())
-                                        .foregroundStyle(Theme.secondaryText)
+                                        .foregroundColor(Theme.secondaryText)
                                 }
                                 .font(Theme.controlLabelSmall)
-                                .foregroundStyle(Theme.text)
+                                .foregroundColor(Theme.text)
                                 .padding(.horizontal, LayoutGrid.gap)
                                 .padding(.vertical, 4)
                                 .contentShape(Rectangle())
@@ -1269,7 +1269,7 @@ struct ContentView: View {
     private func sectionHeader(_ title: String) -> some View {
         Text(title)
             .font(Theme.sectionHeader)
-            .foregroundStyle(Theme.secondaryText)
+            .foregroundColor(Theme.secondaryText)
             .padding(.horizontal, LayoutGrid.gap)
             .padding(.top, LayoutGrid.mediumGap)
             .padding(.bottom, 4)
@@ -1278,7 +1278,7 @@ struct ContentView: View {
     private func infoRow(_ label: String, _ value: String) -> some View {
         HStack {
             Text(label)
-                .foregroundStyle(Theme.secondaryText)
+                .foregroundColor(Theme.secondaryText)
                 .lineLimit(1)
                 .fixedSize()
             Spacer(minLength: 8)
@@ -1301,7 +1301,7 @@ struct ContentView: View {
                     Text(track.name.isEmpty ? "\(index + 1)" : track.name)
                         .font(.callout.weight(selected ? .semibold
                                                       : .regular))
-                        .foregroundStyle(Theme.text)
+                        .foregroundColor(Theme.text)
                         .lineLimit(1)
                     Spacer(minLength: 2)
                     MSButton(label: "M",
@@ -1322,7 +1322,7 @@ struct ContentView: View {
                 Text(language.t(store.tone(for: index).kind.localizationKey)
                      + " · \(track.noteCount)")
                     .font(Theme.metadata)
-                    .foregroundStyle(Theme.secondaryText)
+                    .foregroundColor(Theme.secondaryText)
                     .lineLimit(1)
                 IsolatedVolumeSlider(
                     value: store.effectiveTrackVolume(
@@ -1380,12 +1380,12 @@ struct ContentView: View {
             HStack {
                 Text(language.t(.inspector))
                     .font(Theme.sectionHeader)
-                    .foregroundStyle(Theme.secondaryText)
+                    .foregroundColor(Theme.secondaryText)
                 Spacer()
                 Button(action: close) {
                     Image(systemName: "xmark")
                         .font(Theme.metadata.bold())
-                        .foregroundStyle(Theme.secondaryText)
+                        .foregroundColor(Theme.secondaryText)
                         .frame(width: max(22, LayoutGrid.touchTarget),
                                height: max(20, LayoutGrid.touchTarget))
                         .contentShape(Rectangle())
@@ -1416,7 +1416,7 @@ struct ContentView: View {
                     PluginPanelSection(store: store)
                     Text(language.t(.toneInBottomHint))
                         .font(Theme.hint)
-                        .foregroundStyle(Theme.secondaryText)
+                        .foregroundColor(Theme.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(.horizontal, LayoutGrid.mediumGap)
@@ -1430,7 +1430,7 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 5) {
             Text(language.t(.selectedTrack))
                 .font(Theme.metadata)
-                .foregroundStyle(Theme.secondaryText)
+                .foregroundColor(Theme.secondaryText)
             if let track = store.selectedTrack {
                 HStack(spacing: 7) {
                     RoundedRectangle(cornerRadius: Theme.microRadius)
@@ -1447,13 +1447,13 @@ struct ContentView: View {
                                     .kind.localizationKey)
                              + " · \(track.noteCount)")
                             .font(Theme.metadata)
-                            .foregroundStyle(Theme.secondaryText)
+                            .foregroundColor(Theme.secondaryText)
                     }
                 }
                 if !track.isPercussion {
                     HStack(spacing: 6) {
                         Text(language.t(.tuning))
-                            .foregroundStyle(Theme.secondaryText)
+                            .foregroundColor(Theme.secondaryText)
                         Text(track.tuning.map {
                             PitchName.name(
                                 pitch: $0 + track.capo,
@@ -1470,7 +1470,7 @@ struct ContentView: View {
             Rectangle().fill(Theme.hairline).frame(height: 1)
             Text(language.t(.selectedNote))
                 .font(Theme.metadata)
-                .foregroundStyle(Theme.secondaryText)
+                .foregroundColor(Theme.secondaryText)
             if let note = store.selectedNote {
                 Text(language.stringFretLabel(string: note.string,
                                               fret: note.fret)
@@ -1479,11 +1479,11 @@ struct ContentView: View {
                         measure: store.selection.measureIndex + 1,
                         beat: store.selection.beatIndex + 1))
                     .font(Theme.controlLabelSmall)
-                    .foregroundStyle(Theme.selection)
+                    .foregroundColor(Theme.selection)
             } else {
                 Text(language.t(.noneLabel))
                     .font(Theme.controlLabelSmall)
-                    .foregroundStyle(Theme.secondaryText)
+                    .foregroundColor(Theme.secondaryText)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1577,7 +1577,7 @@ struct ContentView: View {
                             .lineLimit(1)
                             .fixedSize()
                     }
-                    .foregroundStyle(active ? Theme.text
+                    .foregroundColor(active ? Theme.text
                                             : Theme.secondaryText)
                     .padding(.horizontal, LayoutGrid.mediumGap)
                     .frame(minHeight: max(LayoutGrid.control,
@@ -1674,7 +1674,7 @@ struct ContentView: View {
                     .overlay {
                         Text(language.t(.dropHint))
                             .font(.headline)
-                            .foregroundStyle(Theme.selection)
+                            .foregroundColor(Theme.selection)
                     }
                     .padding(LayoutGrid.edge)
             }

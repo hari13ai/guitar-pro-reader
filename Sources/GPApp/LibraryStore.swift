@@ -268,8 +268,7 @@ final class LibraryStore: ObservableObject {
     @discardableResult
     func register(data: Data, filename: String,
                   score: Score? = nil) -> String? {
-        guard data.count
-                <= ZipArchive.maxTotalUncompressedBytes else {
+        guard data.count <= ZipArchive.maxTotalUncompressedBytes else {
             reportPersistence("library-file-too-large: \(filename)")
             return nil
         }

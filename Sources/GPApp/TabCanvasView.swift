@@ -175,7 +175,7 @@ struct TabCanvasView: View {
                     }
                 } else {
                     Text(language.t(.noTrack))
-                        .foregroundStyle(Theme.secondaryText)
+                        .foregroundColor(Theme.secondaryText)
                         .frame(maxWidth: .infinity, minHeight: 200)
                 }
             }
@@ -209,8 +209,7 @@ struct TabCanvasView: View {
                     // before the cursor actually leaves the screen
                     // instead of chasing it after the fact.
                     comfortablyVisible = system.y >= scrollOffset.y - 20
-                        && system.y + system.height
-                            <= scrollOffset.y + viewportSize.height
+                        && system.y + system.height <= scrollOffset.y + viewportSize.height
                                 - system.height
                 }
                 guard !comfortablyVisible else { return }
@@ -247,8 +246,7 @@ struct TabCanvasView: View {
                         && x <= scrollOffset.x + viewportSize.width - 80
                 } else {
                     visible = system.y >= scrollOffset.y
-                        && system.y + system.height
-                            <= scrollOffset.y + viewportSize.height
+                        && system.y + system.height <= scrollOffset.y + viewportSize.height
                 }
                 guard !visible else { return }
                 anchorMeasure = playback.currentMeasure
@@ -277,8 +275,7 @@ struct TabCanvasView: View {
                         && x <= scrollOffset.x + viewportSize.width - 80
                 } else {
                     visible = system.y >= scrollOffset.y
-                        && system.y + system.height
-                            <= scrollOffset.y + viewportSize.height
+                        && system.y + system.height <= scrollOffset.y + viewportSize.height
                 }
                 guard !visible else { return }
                 anchorMeasure = measure
@@ -668,7 +665,7 @@ struct ScoreCanvasView: View, Equatable {
                                           preferFlats: flat)
                 context.draw(
                     Text(name).font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(Theme.secondaryText),
+                        .foregroundColor(Theme.secondaryText),
                     at: CGPoint(x: layout.leftMargin - 36,
                                 y: system.y + layout.staffTopPadding
                                     + CGFloat(index)
@@ -697,7 +694,7 @@ struct ScoreCanvasView: View, Equatable {
                     ? "F" : "G"
                 context.draw(
                     Text(clef).font(.system(size: 20, weight: .bold, design: .serif))
-                        .foregroundStyle(Theme.secondaryText),
+                        .foregroundColor(Theme.secondaryText),
                     at: CGPoint(x: layout.leftMargin - 16,
                                 y: staffTop + 14), anchor: .center)
             }
@@ -720,7 +717,7 @@ struct ScoreCanvasView: View, Equatable {
                     context.draw(
                         Text(letter)
                             .font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(Theme.secondaryText),
+                            .foregroundColor(Theme.secondaryText),
                         at: CGPoint(
                             x: layout.leftMargin - 16,
                             y: tabTop + tabHeight
@@ -840,7 +837,7 @@ struct ScoreCanvasView: View, Equatable {
                 context.draw(
                     Text("×\(measure.repeatEndCount)")
                         .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(Theme.accent),
+                        .foregroundColor(Theme.accent),
                     at: CGPoint(x: placement.x + placement.width - 14,
                                 y: tabTop - 8), anchor: .trailing)
             }
@@ -850,7 +847,7 @@ struct ScoreCanvasView: View, Equatable {
                 }.map(String.init).joined(separator: ",") + "."
                 context.draw(
                     Text(label).font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(Theme.accent),
+                        .foregroundColor(Theme.accent),
                     at: CGPoint(x: placement.x + 10, y: tabTop - 8),
                     anchor: .leading)
                 var bracket = Path()
@@ -871,7 +868,7 @@ struct ScoreCanvasView: View, Equatable {
                     ? String(section.prefix(maxChars)) + "…" : section
                 context.draw(
                     Text(label).font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(Theme.accent),
+                        .foregroundColor(Theme.accent),
                     at: CGPoint(x: placement.x + 36,
                                 y: systemY + 12),
                     anchor: .leading)
@@ -879,7 +876,7 @@ struct ScoreCanvasView: View, Equatable {
             context.draw(
                 Text("\(measureIndex + 1)")
                     .font(.system(size: 10, design: .monospaced))
-                    .foregroundStyle(Theme.measureNumber),
+                    .foregroundColor(Theme.measureNumber),
                 at: CGPoint(x: placement.x + 2, y: systemY + 12),
                 anchor: .leading)
 
@@ -899,7 +896,7 @@ struct ScoreCanvasView: View, Equatable {
                     Text(signature)
                         .font(.system(size: 11 * min(2.5, max(0.5, layout.stringSpacing / 15)), weight: .bold,
                                       design: .serif))
-                        .foregroundStyle(Theme.secondaryText),
+                        .foregroundColor(Theme.secondaryText),
                     at: CGPoint(x: placement.x
                                     + (measure.repeatStart ? 18 : 6) * min(2.5, max(0.5, layout.stringSpacing / 15)),
                                 y: tabTop + CGFloat(stringCount - 1)
@@ -935,7 +932,7 @@ struct ScoreCanvasView: View, Equatable {
                         context.draw(
                             Text(transposed)
                                 .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(Theme.chord),
+                                .foregroundColor(Theme.chord),
                             at: CGPoint(x: x,
                                         y: systemY + 30
                                             - CGFloat(level) * 15),
@@ -1081,7 +1078,7 @@ struct ScoreCanvasView: View, Equatable {
                 ? String(text.prefix(maxChars)) + "…" : text
             context.draw(
                 Text(label).font(.system(size: 11))
-                    .foregroundStyle(Theme.lyric.opacity(alpha)),
+                    .foregroundColor(Theme.lyric.opacity(alpha)),
                 at: CGPoint(x: x, y: tabTop
                     + CGFloat(track.stringCount - 1) * layout.stringSpacing + 28),
                 anchor: .leading)
@@ -1177,7 +1174,7 @@ struct ScoreCanvasView: View, Equatable {
                     .font(.system(size: fretSize,
                                   weight: noteBold ? .bold : .regular,
                                   design: .monospaced))
-                    .foregroundStyle(noteColor.opacity(alpha)),
+                    .foregroundColor(noteColor.opacity(alpha)),
                 at: CGPoint(x: x + width / 2, y: y),
                 anchor: .center)
             if inputs.showTechniques {
@@ -1196,7 +1193,7 @@ struct ScoreCanvasView: View, Equatable {
             context.draw(
                 Text(timing == .early ? "←" : "→")
                     .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(Theme.judgeAmber),
+                    .foregroundColor(Theme.judgeAmber),
                 at: CGPoint(x: x + 8, y: tabTop - 15), anchor: .center)
         }
 
@@ -1227,7 +1224,7 @@ struct ScoreCanvasView: View, Equatable {
                 context.draw(
                     Text("\(beat.tupletNotes)")
                         .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(Theme.secondaryText),
+                        .foregroundColor(Theme.secondaryText),
                     at: CGPoint(x: x + 6, y: tabTop - 10), anchor: .center)
             }
         }
@@ -1296,7 +1293,7 @@ struct ScoreCanvasView: View, Equatable {
         context.draw(
             Text(labels.joined(separator: " · "))
                 .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(Theme.secondaryText.opacity(alpha)),
+                .foregroundColor(Theme.secondaryText.opacity(alpha)),
             at: CGPoint(x: labelX, y: tabTop - 14),
             anchor: .leading)
     }
@@ -1334,7 +1331,7 @@ struct ScoreCanvasView: View, Equatable {
             context.draw(
                 Text(articulations)
                     .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(Theme.noteText.opacity(alpha)),
+                    .foregroundColor(Theme.noteText.opacity(alpha)),
                 at: CGPoint(x: laneX, y: markY), anchor: laneAnchor)
             laneX += occupiedAbove ? 12 : 14
         }
@@ -1385,7 +1382,7 @@ struct ScoreCanvasView: View, Equatable {
             context.draw(
                 Text(amountText)
                     .font(.system(size: 9.5, design: .monospaced))
-                    .foregroundStyle(Theme.accent.opacity(alpha)),
+                    .foregroundColor(Theme.accent.opacity(alpha)),
                 at: CGPoint(x: arrowX + 6, y: y - 9),
                 anchor: .leading)
         }
@@ -1433,7 +1430,7 @@ struct ScoreCanvasView: View, Equatable {
                         Text(isPull ? "p" : "h")
                             .font(.system(size: 11, design: .serif)
                                 .italic())
-                            .foregroundStyle(
+                            .foregroundColor(
                                 Theme.secondaryText.opacity(alpha)),
                         at: CGPoint(x: (startX + endX) / 2,
                                     y: y - 8 - arcHeight),
@@ -1460,7 +1457,7 @@ struct ScoreCanvasView: View, Equatable {
                 Text(fallback)
                     .font(.system(size: 11, weight: .semibold,
                                   design: .serif).italic())
-                    .foregroundStyle(Theme.accent.opacity(alpha)),
+                    .foregroundColor(Theme.accent.opacity(alpha)),
                 at: CGPoint(x: fallbackX, y: markY),
                 anchor: fallbackX == centerX ? .center : .leading)
         }
@@ -1611,7 +1608,7 @@ struct ScoreCanvasView: View, Equatable {
             if let accidental {
                 context.draw(
                     Text(accidental).font(.system(size: 12))
-                        .foregroundStyle(Theme.noteText.opacity(alpha)),
+                        .foregroundColor(Theme.noteText.opacity(alpha)),
                     at: CGPoint(x: x - 9, y: y), anchor: .center)
             }
             let filled = beat.duration != .whole && beat.duration != .half

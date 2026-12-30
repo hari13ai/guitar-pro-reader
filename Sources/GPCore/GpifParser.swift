@@ -584,7 +584,7 @@ public enum GpifParser {
         var slideType: SlideType?
         var harmonicType: HarmonicType?
         var harmonicFret: Int?
-        var tremoloPeriod: Double?
+        let tremoloPeriod: Double? = nil
         var trillFret: Int?
         var leftFinger: Int?
         var rightFinger: Int?
@@ -1159,8 +1159,7 @@ enum XMLTree {
                 fail(parser, "xml-too-deep")
                 return
             }
-            guard attributeDict.count
-                    <= XMLTree.maxAttributesPerElement else {
+            guard attributeDict.count <= XMLTree.maxAttributesPerElement else {
                 fail(parser, "xml-too-many-attributes")
                 return
             }

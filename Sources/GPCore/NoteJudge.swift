@@ -488,8 +488,7 @@ public final class JudgeEngine {
                             hit = targets.contains { target in
                                 [0, 12, -12].contains { shift in
                                     abs(primaryMidi
-                                        - Double(target + shift))
-                                        <= config.toleranceSemitones
+                                        - Double(target + shift)) <= config.toleranceSemitones
                                 }
                             }
                             if hit { primaryUsed = true }
@@ -532,8 +531,7 @@ public final class JudgeEngine {
             let matchesExpected = event.notes.contains { note in
                 ([note.pitch] + note.alternatePitches).contains { target in
                     [0, 12, -12, 19, 24].contains { shift in
-                        abs(primaryMidi - Double(target + shift))
-                            <= config.toleranceSemitones
+                        abs(primaryMidi - Double(target + shift)) <= config.toleranceSemitones
                     }
                 }
             }
