@@ -851,7 +851,7 @@ public enum ChordRecognizer: Sendable {
                 let missing = template.filter { !intervals.contains($0) }.count
                 var score = 100 - missing * 12 - template.count
                 if root == bassPc { score += 8 }
-                if best == nil || score > best!.score {
+                if best.map({ score > $0.score }) ?? true {
                     var name = PitchName.name(pitchClass: root,
                                               preferFlats: preferFlats) + suffix
                     if bassPc != root {
@@ -1408,7 +1408,7 @@ public enum Fretboard: Sendable {
             let fret = pitch - open - track.capo
             guard fret >= 0, fret <= 24 else { continue }
             let score = abs(Double(fret) - 7) + Double(index) * 0.01
-            if best == nil || score < best!.score {
+            if best.map({ score < $0.score }) ?? true {
                 best = (index + 1, fret, score)
             }
         }

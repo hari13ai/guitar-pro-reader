@@ -100,78 +100,14 @@ struct FeedbackPanel: View {
     }
 
     private var detectedExpectedRow: some View {
-        let flat = store.preferFlats
-        let detected = feedback.detectedMidi.map {
-            PitchName.name(pitch: $0, preferFlats: flat)
-        } ?? "—"
-        let expected = feedback.expectedNotes.map {
-            PitchName.name(pitch: $0.pitch, preferFlats: flat)
-        }.joined(separator: " ")
-        return HStack(spacing: 14) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(language.t(.detectedNote))
-                    .font(Theme.metadata)
-                    .foregroundColor(Theme.secondaryText)
-                Text(detected)
-                    .font(.title3.bold())
-                    .foregroundColor(Theme.text)
-            }
-            VStack(alignment: .leading, spacing: 1) {
-                Text(language.t(.expectedNotes))
-                    .font(Theme.metadata)
-                    .foregroundColor(Theme.secondaryText)
-                Text(expected.isEmpty ? "—" : expected)
-                    .font(.title3.bold())
-                    .foregroundColor(Theme.playGreen)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.6)
-            }
-            Spacer()
-            flashLabel
-        }
-    }
-
-    @ViewBuilder
-    private var flashLabel: some View {
-        if let flash = feedback.flash {
-            switch flash.kind {
-            case .correct(let timing):
-                Label(timingLabel(timing),
-                      systemImage: timing == .early
-                          ? "arrow.left.circle.fill"
-                          : timing == .late
-                              ? "arrow.right.circle.fill"
-                              : "checkmark.circle.fill")
-                    .font(Theme.sectionHeader)
-                    .foregroundColor(Theme.playGreen)
-            case .partial:
-                Label(language.t(.partialNotes),
-                      systemImage: "circle.lefthalf.filled")
-                    .font(Theme.sectionHeader)
-                    .foregroundColor(Theme.chord)
-            case .wrong(let midi):
-                Label("\(language.t(.wrongNotes)) "
-                      + PitchName.name(
-                          pitch: midi,
-                          preferFlats: store.preferFlats),
-                      systemImage: "xmark.circle.fill")
-                    .font(Theme.sectionHeader)
-                    .foregroundColor(Theme.judgeRed)
-            case .missed:
-                Label(language.t(.missedNotes),
-                      systemImage: "minus.circle.fill")
-                    .font(Theme.sectionHeader)
-                    .foregroundColor(Theme.judgeRed)
-            }
-        }
-    }
-
-    private func timingLabel(_ timing: JudgeTiming) -> String {
-        switch timing {
-        case .early: return language.t(.timingEarly)
-        case .late: return language.t(.timingLate)
-        case .onTime: return language.t(.timingOnTime)
-        }
+        DetectedExpectedRow(
+            detected: feedback.detected,
+            expected: feedback.expectedNotes.map {
+                PitchName.name(pitch: $0.pitch,
+                               preferFlats: store.preferFlats)
+            }.joined(separator: " "),
+            flash: feedback.flash,
+            preferFlats: store.preferFlats)
     }
 
     private var statsRow: some View {
@@ -198,6 +134,93 @@ struct FeedbackPanel: View {
             Text(value)
                 .font(.callout.bold().monospacedDigit())
                 .foregroundColor(Theme.text)
+        }
+    }
+}
+
+
+/// Detected-vs-expected readout. Observes the scoped
+/// DetectedPitchState directly, so a detected-note change
+/// (~20 Hz throttle, only on change) redraws this row alone
+/// instead of forwarding through FeedbackController ->
+/// DocumentStore to the whole view tree. Expected notes and
+/// the verdict flash still arrive as plain values from the
+/// panel, refreshed at judging-event rate as before.
+private struct DetectedExpectedRow: View {
+    @ObservedObject var detected: DetectedPitchState
+    var expected: String
+    var flash: FeedbackFlash?
+    var preferFlats: Bool
+    @EnvironmentObject private var language: LanguageStore
+
+    var body: some View {
+        HStack(spacing: 14) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(language.t(.detectedNote))
+                    .font(Theme.metadata)
+                    .foregroundColor(Theme.secondaryText)
+                Text(detected.midi.map {
+                    PitchName.name(pitch: $0,
+                                   preferFlats: preferFlats)
+                } ?? "—")
+                    .font(.title3.bold())
+                    .foregroundColor(Theme.text)
+            }
+            VStack(alignment: .leading, spacing: 1) {
+                Text(language.t(.expectedNotes))
+                    .font(Theme.metadata)
+                    .foregroundColor(Theme.secondaryText)
+                Text(expected.isEmpty ? "—" : expected)
+                    .font(.title3.bold())
+                    .foregroundColor(Theme.playGreen)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+            }
+            Spacer()
+            flashLabel
+        }
+    }
+
+    @ViewBuilder
+    private var flashLabel: some View {
+        if let flash {
+            switch flash.kind {
+            case .correct(let timing):
+                Label(timingLabel(timing),
+                      systemImage: timing == .early
+                          ? "arrow.left.circle.fill"
+                          : timing == .late
+                              ? "arrow.right.circle.fill"
+                              : "checkmark.circle.fill")
+                    .font(Theme.sectionHeader)
+                    .foregroundColor(Theme.playGreen)
+            case .partial:
+                Label(language.t(.partialNotes),
+                      systemImage: "circle.lefthalf.filled")
+                    .font(Theme.sectionHeader)
+                    .foregroundColor(Theme.chord)
+            case .wrong(let midi):
+                Label("\(language.t(.wrongNotes)) "
+                      + PitchName.name(
+                          pitch: midi,
+                          preferFlats: preferFlats),
+                      systemImage: "xmark.circle.fill")
+                    .font(Theme.sectionHeader)
+                    .foregroundColor(Theme.judgeRed)
+            case .missed:
+                Label(language.t(.missedNotes),
+                      systemImage: "minus.circle.fill")
+                    .font(Theme.sectionHeader)
+                    .foregroundColor(Theme.judgeRed)
+            }
+        }
+    }
+
+    private func timingLabel(_ timing: JudgeTiming) -> String {
+        switch timing {
+        case .early: return language.t(.timingEarly)
+        case .late: return language.t(.timingLate)
+        case .onTime: return language.t(.timingOnTime)
         }
     }
 }

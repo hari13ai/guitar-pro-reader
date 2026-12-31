@@ -9,11 +9,13 @@ struct FingerboardView: View {
     /// ticks to the whole tree, so playhead-driven views subscribe
     /// to the coarse (~15 Hz) playback publish themselves.
     @ObservedObject private var playback: PlaybackController
+    @ObservedObject private var detected: DetectedPitchState
     @EnvironmentObject private var language: LanguageStore
 
     init(store: DocumentStore) {
         _store = ObservedObject(wrappedValue: store)
         _playback = ObservedObject(wrappedValue: store.playback)
+        _detected = ObservedObject(wrappedValue: store.feedback.detected)
     }
     @State private var flashPitch: Int? = nil
     /// Manual fingering-view override; nil = automatic by instrument.

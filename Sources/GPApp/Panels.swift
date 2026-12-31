@@ -2409,6 +2409,74 @@ struct MeterBallistics {
     }
 }
 
+/// Reference box for one meter's ballistics. Deliberately not
+/// @State/@Published: the TimelineView tick is the single
+/// invalidation source, and stepping the ballistics inside its
+/// content closure must not invalidate again. The previous
+/// shape (@State ballistics stepped from onChange of the
+/// timeline date) evaluated every meter body twice per frame
+/// — once by the tick with the pre-step (one frame stale)
+/// reading, once by the @State write — 120 body passes/s per
+/// meter, ~2,040/s for a 16-track mixer plus master.
+private final class MeterBallisticsBox {
+    private var ballistics = MeterBallistics()
+    private var lastStepDate: Date?
+
+    var isSettled: Bool { ballistics.isSettled }
+
+    /// Advance to `date` and return the reading to draw.
+    /// Idempotent per date, so a duplicate content evaluation
+    /// for the same frame cannot double-step the release.
+    func step(target: Double, date: Date)
+        -> (level: Double, peak: Double) {
+        if date != lastStepDate {
+            lastStepDate = date
+            ballistics.step(
+                target: target,
+                now: date.timeIntervalSinceReferenceDate)
+        }
+        return (ballistics.level, ballistics.peak)
+    }
+}
+
+/// 60 fps clock + ballistics shared by both meter shapes.
+/// Only this view's content re-evaluates per frame. The clock
+/// parks once the needle settles while inactive: parking is
+/// the one transition that still writes @State (once per
+/// park/unpark, from onChange), because the schedule's
+/// `paused` flag is only recomputed when this body runs —
+/// without it a stopped mixer's meters would tick at 60 fps
+/// forever after settling. `target` is sampled once per
+/// frame for the step; the park check samples it only while
+/// inactive and settled (short-circuit), never during play.
+private struct MeterTimeline<Content: View>: View {
+    var target: (Date) -> Double
+    var active: Bool
+    @ViewBuilder var content: (Double, Double) -> Content
+    @State private var box = MeterBallisticsBox()
+    @State private var clockParked = true
+
+    var body: some View {
+        TimelineView(.animation(
+            minimumInterval: 1.0 / 60.0,
+            paused: clockParked && !active && box.isSettled
+                && target(Date()) <= MeterBallistics.floor
+        )) { timeline in
+            let reading = box.step(target: target(timeline.date),
+                                   date: timeline.date)
+            content(reading.level, reading.peak)
+                .onChange(of: timeline.date) { _ in
+                    let shouldPark = !active && box.isSettled
+                        && target(Date())
+                            <= MeterBallistics.floor
+                    if shouldPark != clockParked {
+                        clockParked = shouldPark
+                    }
+                }
+        }
+    }
+}
+
 /// Horizontal level bar with peak-hold line. Samples `target`
 /// from a 60 fps TimelineView and runs it through
 /// MeterBallistics, so callers hand it the raw on/off value.
@@ -2421,21 +2489,12 @@ struct LevelBar: View {
     var target: (Date) -> Double
     var active: Bool = false
     var smoothed: Bool = true
-    @State private var ballistics = MeterBallistics()
 
     var body: some View {
         if smoothed {
-            TimelineView(.animation(
-                minimumInterval: 1.0 / 60.0,
-                paused: !active && ballistics.isSettled
-                    && target(Date()) <= MeterBallistics.floor
-            )) { timeline in
-                bar(level: ballistics.level, peak: ballistics.peak)
-                    .onChange(of: timeline.date) { date in
-                        ballistics.step(
-                            target: target(date),
-                            now: date.timeIntervalSinceReferenceDate)
-                    }
+            MeterTimeline(target: target, active: active) {
+                level, peak in
+                bar(level: level, peak: peak)
             }
         } else {
             bar(level: target(Date()), peak: 0)
@@ -2616,21 +2675,12 @@ struct PanKnob: View {
 struct VerticalLevelMeter: View {
     var target: (Date) -> Double
     var active: Bool = false
-    @State private var ballistics = MeterBallistics()
     private let segments = 14
 
     var body: some View {
-        TimelineView(.animation(
-            minimumInterval: 1.0 / 60.0,
-            paused: !active && ballistics.isSettled
-                && target(Date()) <= MeterBallistics.floor
-        )) { timeline in
-            meter(level: ballistics.level, peak: ballistics.peak)
-                .onChange(of: timeline.date) { date in
-                    ballistics.step(
-                        target: target(date),
-                        now: date.timeIntervalSinceReferenceDate)
-                }
+        MeterTimeline(target: target, active: active) {
+            level, peak in
+            meter(level: level, peak: peak)
         }
     }
 

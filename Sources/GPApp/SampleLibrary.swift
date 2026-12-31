@@ -23,21 +23,29 @@ import UIKit
 final class SampleLibrary: NoteSampleProvider, @unchecked Sendable {
     private let lock = NSLock()
     // Decoded-sample caches, byte-capped LRU. The 951 bundled FLACs
-    // are 128 MB compressed but ~655 MiB decoded as mono Float, and
-    // the old caps were by entry count (800 / 1024), so a few songs
-    // could pin >500 MB resident with no eviction pressure. Caps are
-    // now in decoded bytes and hits refresh recency (true LRU, not
-    // FIFO): bundled 192 MiB + GP bank 64 MiB = 256 MiB total.
+    // are 128 MB compressed but ~655 MiB decoded as mono Float
+    // (~0.69 MiB/sample average), so caps are in decoded bytes and
+    // hits refresh recency (true LRU, not FIFO). Tiered like a DAW
+    // sampler's preload pool (alphaTab likewise only materializes
+    // the voices a score actually triggers): the bundled set is
+    // the primary working set, the GP bank is an alternative source
+    // for the same tracks, so it gets the smaller tier and the two
+    // are rarely both full. 96 + 32 = 128 MiB here; with the synth
+    // voice cache (24 MiB) and loop chunk cache (32 MiB) the app's
+    // total cache ceiling is 184 MiB, down from 384 MiB. A sample
+    // evicted under pressure simply decodes again on its next note
+    // (the render producer runs ~12 s ahead of the playhead, so a
+    // re-decode never reaches the audible edge).
     private var bundledCache: [String: SampleBuffer] = [:]
     private var bundledCacheOrder: [String] = [] // LRU -> MRU
     private var bundledCacheBytes = 0
-    private static let bundledByteCap = 192 * 1024 * 1024
+    private static let bundledByteCap = 96 * 1024 * 1024
     private var bundledMapping: [String: [BundledEntry]]?
     private var bundledMappingLoaded = false
     private var bankWaveCache: [String: SampleBuffer] = [:]
     private var bankCacheOrder: [String] = [] // LRU -> MRU
     private var bankCacheBytes = 0
-    private static let bankByteCap = 64 * 1024 * 1024
+    private static let bankByteCap = 32 * 1024 * 1024
 
     private static func byteCount(_ buffer: SampleBuffer) -> Int {
         buffer.samples.count * MemoryLayout<Float>.size
@@ -375,12 +383,23 @@ final class SampleLibrary: NoteSampleProvider, @unchecked Sendable {
 
     // MARK: Preload (decode ahead of the first play press)
 
-    /// Decodes, in parallel on a background queue, exactly the samples
-    /// this score needs (kinds/sources and pitches actually used), so
-    /// pressing play never waits on FLAC/Ogg decoding. Safe to call
-    /// repeatedly; already-cached samples are skipped by sample().
+    /// Decodes, in parallel on a background queue, the samples the
+    /// opening window of this score needs (kinds/sources and pitches
+    /// actually used), so pressing play never waits on FLAC/Ogg
+    /// decoding. Windowed, not whole-score: decoding every distinct
+    /// sample of a long multi-track score up front both spiked
+    /// memory and thrashed the byte-capped LRU (early samples were
+    /// evicted by later ones before play was ever pressed). Later
+    /// samples decode on demand inside the render producer, which
+    /// runs ~12 s ahead of the playhead. 64 quarters is ~32 s at
+    /// 120 BPM -- comfortably past the producer's lookahead plus
+    /// the first chunk -- and the job cap bounds the decode burst
+    /// on dense openings. Safe to call repeatedly; already-cached
+    /// samples are skipped by sample().
     func preload(score: Score, tones: [Int: ToneSettings],
-                 transpose: Int, capoSimulation: Int) {
+                 transpose: Int, capoSimulation: Int,
+                 startingMeasure: Int = 0,
+                 windowQuarters: Double = 64) {
         struct Job: Sendable {
             var trackIndex: Int
             var tone: ToneSettings
@@ -390,7 +409,16 @@ final class SampleLibrary: NoteSampleProvider, @unchecked Sendable {
         }
         var seen = Set<String>()
         var jobs: [Job] = []
+        let measureStarts = score.measureStartQuarters()
+        let windowStartQuarter = measureStarts[safe: startingMeasure]
+            ?? 0
+        let windowEndQuarter = windowStartQuarter
+            + max(0, windowQuarters)
+        // ~160 average samples is already past the bundled tier;
+        // more jobs would only evict each other before first play.
+        let maxJobs = 160
         for (trackIndex, track) in score.tracks.enumerated() {
+            if jobs.count >= maxJobs { break }
             let tone = tones[trackIndex]
                 ?? ToneSettings.default(for: track)
             if tone.source == .synth && !track.isPercussion { continue }
@@ -406,6 +434,17 @@ final class SampleLibrary: NoteSampleProvider, @unchecked Sendable {
                 && !track.programChanges.isEmpty
                 && tone.kind == ToneSettings.default(for: track).kind
             for (measureIndex, measure) in track.measures.enumerated() {
+                // Window bound: measures before the window are
+                // skipped, the first measure past it ends the scan
+                // (measure starts are monotonic), so job collection
+                // no longer walks the whole score on the caller's
+                // thread either.
+                let measureStart = measureStarts[safe: measureIndex]
+                    ?? Double(measureIndex * 4)
+                if measureStart + measure.quarterNotes
+                    <= windowStartQuarter { continue }
+                if measureStart >= windowEndQuarter { break }
+                if jobs.count >= maxJobs { break }
                 var measureTone = tone
                 if followsChanges {
                     for change in track.programChanges
@@ -432,7 +471,8 @@ final class SampleLibrary: NoteSampleProvider, @unchecked Sendable {
                             let key = "\(measureTone.source)"
                                 + "|\(measureTone.kind.rawValue)"
                                 + "|\(pitch)|\(layer)"
-                            if seen.insert(key).inserted {
+                            if jobs.count < maxJobs,
+                               seen.insert(key).inserted {
                                 jobs.append(Job(trackIndex: trackIndex,
                                                 tone: measureTone,
                                                 pitch: pitch,

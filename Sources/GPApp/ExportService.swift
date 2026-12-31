@@ -172,6 +172,17 @@ enum ExportService {
     /// Streams one WAV per track into `directory` (created if
     /// needed), returning the written file URLs. On cancel,
     /// every file this call created is removed.
+    ///
+    /// Single render session for all stems: every track is a
+    /// stem, the premix is empty (all tracks excluded), and each
+    /// window is rendered once per track and streamed to that
+    /// track's writer. The old shape built one focus session per
+    /// track and re-rendered the whole timeline per stem, which
+    /// also threw away the synth voice cache between stems.
+    /// Levels are unchanged: the master gain is still referenced
+    /// to the full track set and each stem applies its own
+    /// gain/pan exactly as the focus render did, so stems still
+    /// sum to the mix balance. Nothing is read back into memory.
     @discardableResult
     static func writeStems(settings: AudioSettings,
                            sampleProvider: NoteSampleProvider?,
@@ -180,28 +191,87 @@ enum ExportService {
         let generation = generation ?? beginExport()
         try FileManager.default.createDirectory(
             at: directory, withIntermediateDirectories: true)
-        var written: [URL] = []
+        let trackIndexes = Array(settings.score.tracks.indices)
+        guard !trackIndexes.isEmpty else { return [] }
+        var options = options(settings, stemTrack: nil,
+                              sampleProvider: sampleProvider)
+        // Stems ignore mute/solo/focus/synthMuted: every track
+        // renders at its own mixer volume/pan, ready for a DAW.
+        options.mutedTracks = []
+        options.soloTracks = []
+        options.focusTrack = nil
+        options.excludedTracks = Set(trackIndexes)
+        options.stemTrackIndexes = Set(trackIndexes)
+        options.gainReferenceTracks = trackIndexes
+        let session = RenderSession(score: settings.score,
+                                    options: options)
+        let plan = session.plan
+        guard plan.totalSeconds.isFinite, plan.totalSeconds >= 0
+        else { throw ExportError.tooLarge }
+        let estimatedFrames = Int64(
+            (plan.totalSeconds * plan.sampleRate).rounded(.up))
         do {
-            for (index, track) in settings.score.tracks.enumerated() {
-                if Task.isCancelled || !isCurrent(generation) {
-                    throw ExportError.cancelled
-                }
+            try WavWriter.checkFrameCount(estimatedFrames)
+        } catch {
+            throw ExportError.tooLarge
+        }
+        var urls: [URL] = []
+        var writers: [Int: WavWriter.StreamWriter] = [:]
+        do {
+            for index in trackIndexes {
+                let track = settings.score.tracks[index]
                 let safeName = track.name.isEmpty
                     ? "Track \(index + 1)"
                     : track.name
                         .replacingOccurrences(of: "/", with: "-")
                         .replacingOccurrences(of: ":", with: "-")
-                let url = directory.appendingPathComponent(
+                // Index prefix already disambiguates equal track
+                // names; the suffix guard only fires if a name
+                // itself collides after sanitizing, where two
+                // simultaneous writers must never share one file.
+                var url = directory.appendingPathComponent(
                     String(format: "%02d %@.wav", index + 1, safeName))
-                try writeWav(settings: settings, stemTrack: index,
-                             sampleProvider: sampleProvider, to: url,
-                             generation: generation)
-                written.append(url)
+                var suffix = 2
+                while urls.contains(url) {
+                    url = directory.appendingPathComponent(
+                        String(format: "%02d %@ (%d).wav",
+                               index + 1, safeName, suffix))
+                    suffix += 1
+                }
+                urls.append(url)
+                writers[index] = try WavWriter.StreamWriter(
+                    url: url, sampleRate: plan.sampleRate)
             }
-            return written
+            var start = 0.0
+            while start < plan.totalSeconds {
+                if Task.isCancelled || !isCurrent(generation) {
+                    throw ExportError.cancelled
+                }
+                let duration = min(exportWindowSeconds,
+                                   plan.totalSeconds - start)
+                for index in trackIndexes {
+                    if Task.isCancelled || !isCurrent(generation) {
+                        throw ExportError.cancelled
+                    }
+                    let samples = session.renderStemWindow(
+                        trackIndex: index, start: start,
+                        duration: duration)
+                    try writers[index]?.write(samples: samples)
+                }
+                start += duration
+            }
+            for index in trackIndexes {
+                try writers[index]?.finish()
+            }
+            return urls
         } catch {
-            for url in written {
+            for writer in writers.values { writer.abort() }
+            for url in urls {
                 try? FileManager.default.removeItem(at: url)
+            }
+            if let wavError = error as? WavWriter.WavError {
+                throw wavError == .cancelled
+                    ? ExportError.cancelled : ExportError.tooLarge
             }
             throw error
         }
@@ -209,8 +279,11 @@ enum ExportService {
 
     /// Full-mix WAV data for the current save-panel flow. The
     /// render itself streams through a temp file (bounded
-    /// memory); only the final Data the panel API requires is
-    /// loaded. Empty Data = cancelled/invalidated/too large:
+    /// memory); the Data the panel API requires is memory-mapped
+    /// (.mappedIfSafe), not read back into RAM -- pages fault in
+    /// on save and stay evictable, and the mapping stays valid
+    /// after the temp file is unlinked. Empty Data =
+    /// cancelled/invalidated/too large:
     /// callers must not present a save panel for it.
     /// Call from a detached task.
     static func wavData(settings: AudioSettings,
@@ -224,14 +297,18 @@ enum ExportService {
             try writeWav(settings: settings,
                          sampleProvider: sampleProvider, to: url,
                          generation: generation)
-            return try Data(contentsOf: url)
+            return try Data(contentsOf: url, options: .mappedIfSafe)
         } catch {
             return Data()
         }
     }
 
-    /// One WAV per track: (file name, data). Same streaming and
-    /// empty-on-cancel contract as `wavData`. Call detached.
+    /// One WAV per track: (file name, data). Same streaming,
+    /// memory-mapped (no read-back into RAM: a 16-stem export
+    /// used to pin ~675 MB of Data) and empty-on-cancel contract
+    /// as `wavData`. Callers that can write to a chosen folder
+    /// should prefer `writeStems`, which never materializes Data
+    /// at all. Call detached.
     static func stems(settings: AudioSettings,
                       sampleProvider: NoteSampleProvider?)
         -> [(name: String, data: Data)] {
@@ -247,7 +324,8 @@ enum ExportService {
                 toDirectory: directory, generation: generation)
             return try urls.map {
                 (name: $0.lastPathComponent,
-                 data: try Data(contentsOf: $0))
+                 data: try Data(contentsOf: $0,
+                                options: .mappedIfSafe))
             }
         } catch {
             return []

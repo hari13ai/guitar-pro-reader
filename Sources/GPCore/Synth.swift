@@ -163,11 +163,15 @@ public struct RenderPlan: Sendable {
 // MARK: - Streaming render session
 
 /// Renders a score in time windows (chunks) so playback starts after
-/// the first ~1 s window instead of the whole song. Each window is
-/// rendered with a short preroll that is discarded, which warms the
-/// reverb/delay/chorus state and note tails crossing the boundary, so
-/// chunk joins are inaudible. Tracks render in parallel across cores.
-/// The voice cache persists across windows of one performance.
+/// the first ~1 s window instead of the whole song. Effect state
+/// (delay/reverb lines) is carried across sequential windows like a
+/// DAW's streaming render, so a sequential window only re-renders a
+/// 50 ms dry preroll for note-tail/lowpass continuity instead of
+/// the old fixed 1.25 s preroll (31% extra render on every 4 s
+/// chunk). A non-sequential window (seek, loop wrap, stem after
+/// premix) falls back to a preroll sized to the track's actual
+/// effect memory. Tracks render in parallel across cores. The voice
+/// cache persists across windows of one performance.
 public final class RenderSession: @unchecked Sendable {
     public let score: Score
     public let options: RenderOptions
@@ -267,9 +271,22 @@ public final class RenderSession: @unchecked Sendable {
     private var voiceCacheBytes = 0
     /// Byte-capped LRU (alphaTab-style: release what is far from use
     /// instead of clearing everything at a count threshold, which
-    /// caused re-render thrash on dense scores).
-    private static let voiceCacheByteCap = 64 * 1024 * 1024
+    /// caused re-render thrash on dense scores). 24 MiB tier (was
+    /// 64): a synth voice is ~0.35 MiB at 2 s, so this holds roughly
+    /// 70 voices -- the distinct pitch/technique combinations of
+    /// the producer's ~12 s lookahead -- and only synth-source
+    /// tracks use it at all. Part of the 184 MiB total cache
+    /// ceiling (see SampleLibrary).
+    private static let voiceCacheByteCap = 24 * 1024 * 1024
     private let cacheLock = NSLock()
+    /// Per-track effect state at the end of the last rendered
+    /// window, for sequential-window state carry. Claimed (removed)
+    /// before a track renders and stored back after, so concurrent
+    /// renders of one track can never share or double-advance it;
+    /// a state is only reused when its end frame is exactly the
+    /// next window's start frame.
+    private var effectStates: [Int: Synth.EffectState] = [:]
+    private let effectStateLock = NSLock()
 
     public init(score: Score, options: RenderOptions) {
         self.score = score
@@ -495,26 +512,25 @@ public final class RenderSession: @unchecked Sendable {
     /// Interleaved stereo samples for [start, start+duration) of the
     /// performance timeline (count-in included). Exact frame count,
     /// except a short final window at the end of the song.
+    /// renderTrack returns exactly the kept window; any preroll it
+    /// renders internally is discarded there.
     public func renderWindow(start: Double, duration: Double) -> [Float] {
         let sampleRate = plan.sampleRate
         let speed = plan.speed
         let windowStart = max(0, start)
         let windowEnd = min(plan.totalSeconds, start + duration)
         guard windowEnd > windowStart else { return [] }
-        // Preroll warms effect state / tails; discarded after render.
-        let preroll = windowStart > 0 ? min(1.25, windowStart) : 0
-        let renderStart = windowStart - preroll
-        let frameCount = max(1, Int(((windowEnd - renderStart)
+        let frameCount = max(1, Int(((windowEnd - windowStart)
             * sampleRate).rounded()))
-        let offsetFrames = Int((preroll * sampleRate).rounded())
         var mix = [Float](repeating: 0, count: frameCount * 2)
 
-        // Count-in clicks.
+        // Count-in clicks (a click starting just before the window
+        // still contributes its tail; renderClick skips into it).
         for beat in 0..<options.countInBeats {
             Synth.renderClick(
                 into: &mix, frameCount: frameCount,
                 startSeconds: Double(beat) * plan.countInBeatSeconds
-                    - renderStart,
+                    - windowStart,
                 accent: beat == 0, sampleRate: sampleRate)
         }
 
@@ -535,9 +551,8 @@ public final class RenderSession: @unchecked Sendable {
         DispatchQueue.concurrentPerform(iterations: audible.count) { slot in
             let trackIndex = audible[slot]
             let wet = renderTrack(trackIndex: trackIndex,
-                                  renderStart: renderStart,
+                                  windowStart: windowStart,
                                   windowEnd: windowEnd,
-                                  frameCount: frameCount,
                                   speed: speed)
             wets.set(wet, for: trackIndex)
         }
@@ -546,14 +561,13 @@ public final class RenderSession: @unchecked Sendable {
                   let gain = trackGain[trackIndex],
                   let pan = trackPan[trackIndex] else { continue }
             recordPeaks(trackIndex: trackIndex, wet: wet,
-                        offsetFrames: offsetFrames,
+                        offsetFrames: 0,
                         windowStart: windowStart,
                         gain: gain * max(pan.0, pan.1) * masterGain)
             let left = gain * pan.0
             let right = gain * pan.1
             if left == 0 && right == 0 { continue }
-            // Only the kept window needs mixing; preroll is discarded.
-            for frame in offsetFrames..<frameCount {
+            for frame in 0..<min(frameCount, wet.count) {
                 let sample = wet[frame]
                 if sample != 0 {
                     mix[frame * 2] += sample * left
@@ -565,19 +579,18 @@ public final class RenderSession: @unchecked Sendable {
         if options.metronome {
             Synth.renderMetronome(
                 score: score, segments: plan.segments,
-                countInSeconds: plan.countInSeconds - renderStart,
+                countInSeconds: plan.countInSeconds - windowStart,
                 speed: speed, into: &mix, frameCount: frameCount,
                 sampleRate: sampleRate)
         }
 
         let master = masterGain
-        let keptFrames = frameCount - offsetFrames
-        var output = [Float](repeating: 0, count: keptFrames * 2)
-        for frame in 0..<keptFrames {
+        var output = [Float](repeating: 0, count: frameCount * 2)
+        for frame in 0..<frameCount {
             output[frame * 2] = Synth.softCeiling(
-                mix[(offsetFrames + frame) * 2] * master)
+                mix[frame * 2] * master)
             output[frame * 2 + 1] = Synth.softCeiling(
-                mix[(offsetFrames + frame) * 2 + 1] * master)
+                mix[frame * 2 + 1] * master)
         }
         return output
     }
@@ -597,29 +610,24 @@ public final class RenderSession: @unchecked Sendable {
         let windowStart = max(0, start)
         let windowEnd = min(plan.totalSeconds, start + duration)
         guard windowEnd > windowStart else { return [] }
-        let preroll = windowStart > 0 ? min(1.25, windowStart) : 0
-        let renderStart = windowStart - preroll
-        let frameCount = max(1, Int(((windowEnd - renderStart)
+        let keptFrames = max(1, Int(((windowEnd - windowStart)
             * sampleRate).rounded()))
-        let offsetFrames = Int((preroll * sampleRate).rounded())
-        let keptFrames = frameCount - offsetFrames
         var output = [Float](repeating: 0, count: keptFrames * 2)
         guard stemTracks.contains(trackIndex),
               let gain = trackGain[trackIndex],
               let pan = trackPan[trackIndex] else { return output }
         let wet = renderTrack(trackIndex: trackIndex,
-                              renderStart: renderStart,
+                              windowStart: windowStart,
                               windowEnd: windowEnd,
-                              frameCount: frameCount,
                               speed: plan.speed)
         recordPeaks(trackIndex: trackIndex, wet: wet,
-                    offsetFrames: offsetFrames,
+                    offsetFrames: 0,
                     windowStart: windowStart,
                     gain: gain * max(pan.0, pan.1) * masterGain)
         let left = gain * pan.0 * masterGain
         let right = gain * pan.1 * masterGain
-        for frame in 0..<keptFrames {
-            let sample = wet[offsetFrames + frame]
+        for frame in 0..<min(keptFrames, wet.count) {
+            let sample = wet[frame]
             if sample != 0 {
                 output[frame * 2] = Synth.softCeiling(sample * left)
                 output[frame * 2 + 1] = Synth.softCeiling(
@@ -629,16 +637,56 @@ public final class RenderSession: @unchecked Sendable {
         return output
     }
 
-    private func renderTrack(trackIndex: Int, renderStart: Double,
-                             windowEnd: Double, frameCount: Int,
+    /// Preroll a non-sequential window needs to warm this tone's
+    /// effect state, sized to the effect memory instead of a fixed
+    /// 1.25 s: Schroeder comb feedback (<=0.78 per ~30-44 ms comb
+    /// period) decays the pre-preroll residual below -55 dB within
+    /// 0.6 s; the feedback delay needs its accepted tail bound
+    /// (delayTime * 4 + 0.1, as in applyEffects); chorus reads at
+    /// most 16 ms back. The 50 ms floor keeps dry note tails and
+    /// the sampled-voice lowpass continuous across the boundary
+    /// (notes crossing it are re-rendered into the preroll and
+    /// their kept tail starts from a settled filter state).
+    private static func neededPreroll(tone: ToneSettings) -> Double {
+        var needed = 0.05
+        if tone.reverb > 0.01 { needed = max(needed, 0.6) }
+        if tone.delayMix > 0.01 {
+            needed = max(needed, tone.delayTime * 4 + 0.1)
+        }
+        if tone.chorus > 0.01 { needed = max(needed, 0.02) }
+        return min(1.25, needed)
+    }
+
+    /// Wet mono for exactly [windowStart, windowEnd). Sequential
+    /// windows carry effect state over and only re-render the 50 ms
+    /// dry-continuity preroll; other windows render the tone's
+    /// needed preroll and discard it after warming the state.
+    private func renderTrack(trackIndex: Int, windowStart: Double,
+                             windowEnd: Double,
                              speed: Double) -> [Float] {
         let sampleRate = plan.sampleRate
         let track = score.tracks[trackIndex]
         let tone = trackTone[trackIndex]
             ?? ToneSettings.default(for: track)
         let pitchOffset = trackPitchOffset[trackIndex] ?? 0
+        let keptFrames = max(1, Int(((windowEnd - windowStart)
+            * sampleRate).rounded()))
+        let windowStartFrame = Int((windowStart * sampleRate).rounded())
+        effectStateLock.lock()
+        let claimed = effectStates.removeValue(forKey: trackIndex)
+        effectStateLock.unlock()
+        let sequential = windowStart > 0
+            && claimed?.endFrame == windowStartFrame
+        let prerollSeconds = windowStart <= 0 ? 0
+            : sequential ? 0.05
+            : Self.neededPreroll(tone: tone)
+        let prerollFrames = min(
+            windowStartFrame,
+            Int((prerollSeconds * sampleRate).rounded()))
+        let renderStart = windowStart
+            - Double(prerollFrames) / sampleRate
+        let frameCount = prerollFrames + keptFrames
         var dry = [Float](repeating: 0, count: frameCount)
-        var anyNote = false
         // A beat can only pass the window filter below if it
         // starts at or before windowEnd and no earlier than
         // renderStart - max(7, beatSeconds + 3). beatSeconds is
@@ -786,7 +834,6 @@ public final class RenderSession: @unchecked Sendable {
                                 : noteIndex
                             let strum = ordered.count > 1 && track.fretted
                                 ? Double(strumIndex) * 0.011 : 0
-                            anyNote = true
                             let extraQuarters = tieExtraQuarters[
                                 trackIndex]?[note.id] ?? 0
                             let totalBeatSeconds = extraQuarters > 0
@@ -915,8 +962,25 @@ public final class RenderSession: @unchecked Sendable {
                 }
             }
         }
-        if !anyNote { return dry }
-        return Synth.applyEffects(dry, tone: tone, sampleRate: sampleRate)
+        // Effects run even when this window has no notes of its
+        // own: a carried state must decay audibly into the window
+        // (reverb/delay tail) and advance to the window end, or
+        // the next sequential window would resurrect it. A silent
+        // first window still records a zero state so the next
+        // window counts as sequential.
+        let (wet, newState) = Synth.applyEffects(
+            dry, tone: tone, sampleRate: sampleRate,
+            startFrame: sequential || windowStart <= 0
+                ? prerollFrames : 0,
+            absoluteStartFrame: windowStartFrame - prerollFrames,
+            state: sequential ? claimed : nil,
+            processToEnd: true)
+        if let newState {
+            effectStateLock.lock()
+            effectStates[trackIndex] = newState
+            effectStateLock.unlock()
+        }
+        return Array(wet.dropFirst(prerollFrames))
     }
 }
 
@@ -1037,7 +1101,8 @@ public enum Synth: Sendable {
                    pitch: pitch + transpose, note: note, startSeconds: 0.01,
                    beatSeconds: 0.9, into: &dry, sampleRate: sampleRate,
                    options: options, session: nil)
-        let wet = applyEffects(dry, tone: tone, sampleRate: sampleRate)
+        let wet = applyEffects(dry, tone: tone,
+                               sampleRate: sampleRate).output
         var mix = [Float](repeating: 0, count: frameCount * 2)
         for frame in 0..<frameCount {
             let sample = softCeiling(
@@ -1384,9 +1449,12 @@ public enum Synth: Sendable {
                                     level: Double = 1) {
         let startFrame = Int(startSeconds * sampleRate)
         let frequency = accent ? 1568.0 : 1046.0
+        // Negative startFrame: a click that began just before the
+        // window still contributes its tail (skip into the click,
+        // keeping its phase/envelope position).
         let frames = min(frameCount - startFrame, Int(0.05 * sampleRate))
-        guard frames > 0, startFrame >= 0 else { return }
-        for index in 0..<frames {
+        guard frames > max(0, -startFrame) else { return }
+        for index in max(0, -startFrame)..<frames {
             let time = Double(index) / sampleRate
             let sample = Float(sin(2 * Double.pi * frequency * time)
                 * 0.25 * level * exp(-time * 60))
@@ -1433,33 +1501,78 @@ public enum Synth: Sendable {
 
     // MARK: Effects (chorus + feedback delay + Schroeder reverb)
 
-    fileprivate static func applyEffects(_ dry: [Float],
-                                         tone: ToneSettings,
-                                         sampleRate: Double) -> [Float] {
-        // Only the sounding range needs processing: sparse tracks
-        // (an organ that enters at bar 100) skip whole silent windows,
-        // and effect tails get a bounded decay extension.
+    /// Delay/reverb line state at a window boundary. Carried
+    /// across sequential windows so the next window needs no
+    /// effect-warming preroll; `endFrame` (absolute performance
+    /// frame) is the validity key -- a state is reused only for
+    /// the window starting exactly there. Chorus is stateless
+    /// given the dry preroll history and absolute LFO phase.
+    fileprivate struct EffectState {
+        var endFrame: Int
+        var delayLine: [Float] = []
+        var delayIndex = 0
+        var delayLowpass: Float = 0
+        var combLines: [[Float]] = []
+        var combIndexes: [Int] = []
+        var combLowpasses: [Float] = []
+        var allpassLines: [[Float]] = []
+        var allpassIndexes: [Int] = []
+    }
+
+    /// Applies the tone's chorus/delay/reverb to `dry`, processing
+    /// from `startFrame` (frames before it are dry history for the
+    /// chorus read, already accounted in `state`). With
+    /// `processToEnd` the state advances through the whole buffer
+    /// and is returned for the next sequential window; without it
+    /// (one-note preview) only the sounding range plus a bounded
+    /// tail is processed, as before.
+    fileprivate static func applyEffects(
+        _ dry: [Float], tone: ToneSettings, sampleRate: Double,
+        startFrame: Int = 0, absoluteStartFrame: Int = 0,
+        state incomingState: EffectState? = nil,
+        processToEnd: Bool = false
+    ) -> (output: [Float], state: EffectState?) {
+        guard tone.chorus > 0.01 || tone.delayMix > 0.01
+            || tone.reverb > 0.01 else { return (dry, nil) }
+        var state = incomingState ?? EffectState(
+            endFrame: absoluteStartFrame + dry.count)
+        state.endFrame = absoluteStartFrame + dry.count
+        // Only the sounding range needs processing when starting
+        // from a zero state: sparse tracks (an organ that enters
+        // at bar 100) skip silent spans, and effect tails get a
+        // bounded decay extension. A carried state must process
+        // from startFrame to the end regardless: its tail sounds
+        // into silence and the state must advance past it.
         var first = -1
         var last = -1
-        for index in dry.indices where dry[index] != 0 {
+        for index in startFrame..<dry.count where dry[index] != 0 {
             if first < 0 { first = index }
             last = index
         }
-        guard first >= 0 else { return dry }
+        if incomingState == nil, first < 0 {
+            // Silent buffer, zero state: nothing to process, but
+            // the returned state still marks the window end so
+            // the next window counts as sequential.
+            return (dry, state)
+        }
         let tailSeconds = tone.reverb > 0.01 ? 1.1
             : tone.delayMix > 0.01 ? tone.delayTime * 4 + 0.1 : 0.05
-        let rangeStart = first
-        let rangeEnd = min(dry.count,
-                           last + Int(tailSeconds * sampleRate) + 1)
+        let rangeStart = incomingState != nil ? startFrame : first
+        let rangeEnd = processToEnd ? dry.count
+            : min(dry.count,
+                  last + Int(tailSeconds * sampleRate) + 1)
         var output = dry
         if tone.chorus > 0.01 {
             let baseDelay = Int(0.012 * sampleRate)
             let depth = 0.004 * sampleRate
             let mixAmount = Float(tone.chorus) * 0.5
             for index in rangeStart..<rangeEnd {
+                // Absolute LFO phase: continuous across windows
+                // instead of restarting at each chunk boundary.
                 let modulated = Double(baseDelay)
                     + depth * sin(2 * Double.pi * 0.6
-                        * Double(index) / sampleRate)
+                        * Double(absoluteStartFrame + index)
+                        / sampleRate)
                 let read = index - Int(modulated)
                 if read >= 0 {
                     output[index] += dry[read] * mixAmount
@@ -1468,64 +1581,96 @@ public enum Synth: Sendable {
         }
         if tone.delayMix > 0.01 {
             let delayFrames = max(1, Int(tone.delayTime * sampleRate))
-            var line = [Float](repeating: 0, count: delayFrames)
-            var index = 0
-            var lowpass: Float = 0
+            if state.delayLine.count != delayFrames {
+                state.delayLine = [Float](
+                    repeating: 0, count: delayFrames)
+                state.delayIndex = 0
+                state.delayLowpass = 0
+            }
             for frame in rangeStart..<rangeEnd {
-                let delayed = line[index]
-                lowpass += 0.35 * (delayed - lowpass)
-                line[index] = dry[frame] + lowpass * 0.35
-                output[frame] += lowpass * Float(tone.delayMix)
-                index += 1
-                if index == delayFrames { index = 0 }
+                let delayed = state.delayLine[state.delayIndex]
+                state.delayLowpass += 0.35
+                    * (delayed - state.delayLowpass)
+                state.delayLine[state.delayIndex] = dry[frame]
+                    + state.delayLowpass * 0.35
+                output[frame] += state.delayLowpass
+                    * Float(tone.delayMix)
+                state.delayIndex += 1
+                if state.delayIndex == delayFrames {
+                    state.delayIndex = 0
+                }
             }
         }
         if tone.reverb > 0.01 {
             let wet = schroederReverb(dry, rangeStart: rangeStart,
                                       rangeEnd: rangeEnd,
-                                      sampleRate: sampleRate)
+                                      sampleRate: sampleRate,
+                                      state: &state)
             let amount = Float(tone.reverb)
             for index in rangeStart..<rangeEnd {
                 output[index] += wet[index] * amount
             }
         }
-        return output
+        return (output, state)
     }
 
     /// 6 delay-line passes over the sounding range per track
     /// per chunk (top render-thread DSP in the 2026-12-31
     /// sample). Index wrap is a compare, not a modulo: integer
     /// division per frame x 6 passes x 16 tracks was pure waste
-    /// and the sequence is identical.
+    /// and the sequence is identical. Line state lives in
+    /// `state` so sequential windows continue the reverb instead
+    /// of re-warming it from a preroll.
     private static func schroederReverb(_ input: [Float],
                                         rangeStart: Int, rangeEnd: Int,
-                                        sampleRate: Double) -> [Float] {
+                                        sampleRate: Double,
+                                        state: inout EffectState)
+        -> [Float] {
+        let combTimes = [0.0297, 0.0371, 0.0411, 0.0437]
+        let allpassTimes = [0.005, 0.0017]
+        let combLengths = combTimes.map {
+            max(1, Int($0 * sampleRate))
+        }
+        let allpassLengths = allpassTimes.map {
+            max(1, Int($0 * sampleRate))
+        }
+        if state.combLines.map(\.count) != combLengths
+            || state.allpassLines.map(\.count) != allpassLengths {
+            state.combLines = combLengths.map {
+                [Float](repeating: 0, count: $0)
+            }
+            state.combIndexes = [Int](repeating: 0, count: 4)
+            state.combLowpasses = [Float](repeating: 0, count: 4)
+            state.allpassLines = allpassLengths.map {
+                [Float](repeating: 0, count: $0)
+            }
+            state.allpassIndexes = [Int](repeating: 0, count: 2)
+        }
         var output = [Float](repeating: 0, count: input.count)
-        for time in [0.0297, 0.0371, 0.0411, 0.0437] {
-            let length = max(1, Int(time * sampleRate))
-            var line = [Float](repeating: 0, count: length)
-            var index = 0
-            var lowpass: Float = 0
+        for comb in combTimes.indices {
+            let length = combLengths[comb]
             for frame in rangeStart..<rangeEnd {
-                let delayed = line[index]
-                lowpass += 0.25 * (delayed - lowpass)
-                line[index] = input[frame] * 0.25 + lowpass * 0.78
+                let index = state.combIndexes[comb]
+                let delayed = state.combLines[comb][index]
+                state.combLowpasses[comb] += 0.25
+                    * (delayed - state.combLowpasses[comb])
+                state.combLines[comb][index] = input[frame] * 0.25
+                    + state.combLowpasses[comb] * 0.78
                 output[frame] += delayed * 0.25
-                index += 1
-                if index == length { index = 0 }
+                state.combIndexes[comb] = index + 1 == length
+                    ? 0 : index + 1
             }
         }
-        for time in [0.005, 0.0017] {
-            let length = max(1, Int(time * sampleRate))
-            var line = [Float](repeating: 0, count: length)
-            var index = 0
+        for allpass in allpassTimes.indices {
+            let length = allpassLengths[allpass]
             for frame in rangeStart..<rangeEnd {
-                let delayed = line[index]
+                let index = state.allpassIndexes[allpass]
+                let delayed = state.allpassLines[allpass][index]
                 let value = output[frame] + delayed * 0.5
-                line[index] = value
+                state.allpassLines[allpass][index] = value
                 output[frame] = delayed - value * 0.5
-                index += 1
-                if index == length { index = 0 }
+                state.allpassIndexes[allpass] = index + 1 == length
+                    ? 0 : index + 1
             }
         }
         return output

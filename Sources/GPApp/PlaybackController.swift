@@ -325,7 +325,12 @@ final class PlaybackController: ObservableObject {
     private var chunkCache: [Int: CachedChunk] = [:]
     private var chunkCacheOrder: [Int] = []
     private var chunkCacheBytes = 0
-    private static let chunkCacheByteCap = 64 * 1024 * 1024
+    /// 32 MiB tier (was 64): a 4 s stereo chunk is ~1.4 MiB, so
+    /// this still holds ~22 premix chunks (~90 s of loop) or a
+    /// typical few-bar practice loop with several stems; longer
+    /// loops simply re-render evicted chunks, as before. Part of
+    /// the 184 MiB total cache ceiling (see SampleLibrary).
+    private static let chunkCacheByteCap = 32 * 1024 * 1024
     /// Last coarse-publish time (15 Hz throttle for @Published).
     private var lastCoarsePublish = Date.distantPast
 

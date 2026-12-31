@@ -142,9 +142,14 @@ final class WakeLockController {
     private var assertionID: IOPMAssertionID = 0
     #endif
 
+    deinit {
+        #if os(macOS)
+        if assertionID != 0 { IOPMAssertionRelease(assertionID) }
+        #endif
+    }
+
     func setEnabled(_ enabled: Bool) {
         guard enabled != isEnabled else { return }
-        isEnabled = enabled
         #if os(macOS)
         if enabled {
             var newID: IOPMAssertionID = 0
@@ -153,15 +158,16 @@ final class WakeLockController {
                 IOPMAssertionLevel(kIOPMAssertionLevelOn),
                 "InstPro practice" as CFString,
                 &newID)
-            if result == kIOReturnSuccess {
-                assertionID = newID
-            }
-        } else if assertionID != 0 {
-            IOPMAssertionRelease(assertionID)
-            assertionID = 0
+            guard result == kIOReturnSuccess else { return }
+            assertionID = newID
+            isEnabled = true
+        } else {
+            if assertionID != 0 { IOPMAssertionRelease(assertionID); assertionID = 0 }
+            isEnabled = false
         }
         #else
         UIApplication.shared.isIdleTimerDisabled = enabled
+        isEnabled = enabled
         #endif
     }
 }

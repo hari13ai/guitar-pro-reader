@@ -63,6 +63,32 @@ enum JudgeTolerance: String, CaseIterable, Sendable {
     }
 }
 
+/// Live detected-pitch readout, published in its own scope.
+/// Pitch frames arrive at ~5 ms hops and this readout was
+/// republished at ~20 Hz from FeedbackController, whose
+/// objectWillChange DocumentStore forwards to the whole view
+/// tree (plus a debounced state save per publish) — so a
+/// sustained note or silence invalidated every store observer
+/// 20x/s although only the detected-note row displays it.
+/// Held as a plain (non-@Published) child, its publishes
+/// reach only views observing it directly. Confidence is not
+/// published at all: no view reads it, and it changes on
+/// essentially every frame.
+@MainActor
+final class DetectedPitchState: ObservableObject {
+    @Published private(set) var midi: Int? = nil
+    private(set) var confidence: Double = 0
+
+    func update(midi: Int?, confidence: Double) {
+        if midi != self.midi { self.midi = midi }
+        self.confidence = confidence
+    }
+
+    func clearMidi() {
+        if midi != nil { midi = nil }
+    }
+}
+
 /// Yousician-style note feedback: compares the live pitch input
 /// against the selected track's expected notes at the playhead,
 /// colours the score, optionally waits for the correct note before
@@ -108,7 +134,13 @@ final class FeedbackController: ObservableObject {
         }
     }
     /// Detection-latency compensation in milliseconds.
-    @Published var latencyCompensationMs: Double {
+    /// Not @Published: only the two slider bindings read it
+    /// (LabeledSlider mirrors the value locally while
+    /// dragging), and publishing per drag tick forwarded a
+    /// whole-tree invalidation per tick. didSet still
+    /// persists immediately; the other panel re-reads the
+    /// value when it next appears.
+    var latencyCompensationMs: Double {
         didSet {
             UserDefaults.standard.set(latencyCompensationMs,
                                       forKey: "feedbackLatencyMs")
@@ -124,7 +156,10 @@ final class FeedbackController: ObservableObject {
         }
     }
     /// 0...1; maps to the pitch tracker's RMS gate.
-    @Published var sensitivity: Double {
+    /// Not @Published, same drag-tick reason as
+    /// latencyCompensationMs; didSet still applies the gate
+    /// and persists immediately.
+    var sensitivity: Double {
         didSet {
             UserDefaults.standard.set(sensitivity,
                                       forKey: "feedbackSensitivity")
@@ -135,8 +170,13 @@ final class FeedbackController: ObservableObject {
     @Published private(set) var isWaiting = false
     @Published private(set) var stats = JudgeStats()
     @Published private(set) var totalEvents = 0
-    @Published private(set) var detectedMidi: Int? = nil
-    @Published private(set) var detectedConfidence: Double = 0
+    /// Scoped ~20 Hz readout; see DetectedPitchState. Plain
+    /// `let`, deliberately not @Published — a @Published child
+    /// would forward its objectWillChange into this controller
+    /// and back into the whole tree.
+    let detected = DetectedPitchState()
+    var detectedMidi: Int? { detected.midi }
+    var detectedConfidence: Double { detected.confidence }
     @Published private(set) var flash: FeedbackFlash? = nil
     @Published private(set) var best: FeedbackBestScore? = nil
     @Published var showSettlement = false
@@ -242,10 +282,10 @@ final class FeedbackController: ObservableObject {
         sessionActive = false
         engine.reset(events: [])
         placementIndex = [:]
-        stats = JudgeStats()
-        totalEvents = 0
-        flash = nil
-        detectedMidi = nil
+        if stats != JudgeStats() { stats = JudgeStats() }
+        if totalEvents != 0 { totalEvents = 0 }
+        if flash != nil { flash = nil }
+        detected.clearMidi()
         refreshBest()
         verdictVersion += 1
     }
@@ -286,10 +326,12 @@ final class FeedbackController: ObservableObject {
                 placementIndex[placement] = event.id
             }
         }
-        totalEvents = events.count
+        if totalEvents != events.count {
+            totalEvents = events.count
+        }
         sessionActive = !events.isEmpty
         refreshBest()
-        flash = nil
+        if flash != nil { flash = nil }
         publishStats()
         verdictVersion += 1
         updateExpectedHint(atQuarter: start)
@@ -350,7 +392,10 @@ final class FeedbackController: ObservableObject {
     }
 
     func refreshBest() {
-        best = bestScores[bestKey()]
+        // Called on panel appear and session start; publishing
+        // an unchanged best still invalidates the whole tree.
+        let newBest = bestScores[bestKey()]
+        if newBest != best { best = newBest }
     }
 
     private func saveBestScores() {
@@ -416,17 +461,17 @@ final class FeedbackController: ObservableObject {
     // MARK: Pitch-frame handling (~5 ms hops)
 
     private func handlePitchFrame(_ frame: PitchFrame) {
-        // HUD detected note, throttled to ~20 Hz and only while
-        // feedback is on (publishing would redraw the whole UI).
+        // Detected-note readout, throttled to ~20 Hz and only
+        // while feedback is on. Publishes in the scoped
+        // `detected` object: only its observers redraw, and
+        // only when the note actually changes.
         let now = Date()
         if isEnabled,
            now.timeIntervalSince(lastDetectedPublish) > 0.05 {
             lastDetectedPublish = now
-            let midi = frame.primary.map { Int($0.midi.rounded()) }
-            if midi != detectedMidi {
-                detectedMidi = midi
-            }
-            detectedConfidence = frame.primary?.confidence ?? 0
+            detected.update(
+                midi: frame.primary.map { Int($0.midi.rounded()) },
+                confidence: frame.primary?.confidence ?? 0)
         }
         guard isEnabled, sessionActive, let store,
               store.playback.isPlaying || isWaiting,
@@ -544,7 +589,11 @@ final class FeedbackController: ObservableObject {
     // MARK: Internals
 
     private func publishStats() {
-        stats = engine.stats
+        // Guarded: callers publish on session start/finish and
+        // loop wraps where stats often did not change, and
+        // every publish forwards a whole-tree invalidation.
+        let newStats = engine.stats
+        if newStats != stats { stats = newStats }
     }
 
     private func applyTrackerConfiguration() {

@@ -73,14 +73,23 @@ public enum WavWriter {
     /// bytes. Chunk-sized: callers stream window by window.
     public static func pcmData(samples: [Float]) -> Data {
         let frameCount = samples.count / 2
-        var data = Data()
-        data.reserveCapacity(frameCount * 4)
-        for sample in samples.prefix(frameCount * 2) {
-            let clamped = sample.isFinite
-                ? max(-1, min(1, sample)) : 0
-            var little = Int16(clamped * 32767).littleEndian
-            withUnsafeBytes(of: &little) {
-                data.append(contentsOf: $0)
+        // Preallocated direct fill: the old per-sample
+        // append(contentsOf:) paid a bounds/capacity check and a
+        // 2-byte memcpy call for every sample of every export
+        // window (705k per 8 s stem window). Byte-identical
+        // output: same clamp, same Int16 conversion, stored
+        // little-endian explicitly.
+        var data = Data(count: frameCount * 4)
+        data.withUnsafeMutableBytes { raw in
+            let bytes = raw.bindMemory(to: UInt8.self)
+            for index in 0..<(frameCount * 2) {
+                let sample = samples[index]
+                let clamped = sample.isFinite
+                    ? max(-1, min(1, sample)) : 0
+                let bits = UInt16(bitPattern:
+                    Int16(clamped * 32767).littleEndian)
+                bytes[index * 2] = UInt8(bits & 0xFF)
+                bytes[index * 2 + 1] = UInt8(bits >> 8)
             }
         }
         return data

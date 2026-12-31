@@ -1460,8 +1460,7 @@ final class LiveAudioController: ObservableObject {
         } else {
             guard bufferSize.isLowLatency else { return }
             let restore = bufferBeforeLowLatency
-            bufferSize = (restore != nil && !restore!.isLowLatency)
-                ? restore! : .frames256
+            bufferSize = restore.flatMap { $0.isLowLatency ? nil : $0 } ?? .frames256
         }
         overloadNotice = nil
         applyAudioSettings()
