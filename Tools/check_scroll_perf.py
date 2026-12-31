@@ -12,6 +12,7 @@ checks = {
     "no hoverTip on score": ".hoverTip(language.t(.tipScoreCanvas))" not in s,
     "observer kept": "ScrollOffsetObserver" in s,
     "120pt quantization": "/ 120" in s,
+    "manual scroll disengages follow": "willStartLiveScrollNotification" in s and "store.followPlayback = false" in s,
 }
 bad = [k for k, v in checks.items() if not v]
 print("FAIL", bad) if bad else print("check_scroll_perf OK")

@@ -228,9 +228,24 @@ struct TabCanvasView: View {
                         // its global frame changed on every scrolled
                         // pixel, firing layout/preference work per
                         // frame over the full-height document view.)
-                        ScrollOffsetObserver { offset in
-                            updateScrollOffset(offset)
-                        }
+                        ScrollOffsetObserver(
+                            onOffset: { offset in
+                                updateScrollOffset(offset)
+                            },
+                            onUserScroll: {
+                                // Manual scroll during playback
+                                // disengages follow (Logic/GP
+                                // behavior): otherwise the next
+                                // measure's follow scrollTo yanks
+                                // the score back to the playhead
+                                // and manual scrolling feels broken.
+                                // The follow toggle shows the new
+                                // state; re-enable it to resume.
+                                if playback.isPlaying,
+                                   store.followPlayback {
+                                    store.followPlayback = false
+                                }
+                            })
                         .frame(width: 1, height: 1)
                     }
                     .overlay(alignment: .topLeading) {
@@ -1830,9 +1845,10 @@ struct CursorOverlayView: View {
 private typealias ScrollOffsetObserver = ScrollOffsetObserverMac
 private struct ScrollOffsetObserverMac: NSViewRepresentable {
     var onOffset: (CGPoint) -> Void
+    var onUserScroll: () -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(onOffset: onOffset)
+        Coordinator(onOffset: onOffset, onUserScroll: onUserScroll)
     }
 
     func makeNSView(context: Context) -> NSView {
@@ -1843,6 +1859,7 @@ private struct ScrollOffsetObserverMac: NSViewRepresentable {
 
     func updateNSView(_ nsView: NSView, context: Context) {
         context.coordinator.onOffset = onOffset
+        context.coordinator.onUserScroll = onUserScroll
         // Re-find only when the enclosing scroll view actually
         // changed (toggling scroll axes can replace it under a
         // surviving observer view). This runs on every canvas
@@ -1856,16 +1873,23 @@ private struct ScrollOffsetObserverMac: NSViewRepresentable {
 
     final class Coordinator {
         var onOffset: (CGPoint) -> Void
+        var onUserScroll: () -> Void
         private(set) weak var clipView: NSClipView?
         private var token: NSObjectProtocol?
+        private var liveToken: NSObjectProtocol?
 
-        init(onOffset: @escaping (CGPoint) -> Void) {
+        init(onOffset: @escaping (CGPoint) -> Void,
+             onUserScroll: @escaping () -> Void) {
             self.onOffset = onOffset
+            self.onUserScroll = onUserScroll
         }
 
         deinit {
             if let token {
                 NotificationCenter.default.removeObserver(token)
+            }
+            if let liveToken {
+                NotificationCenter.default.removeObserver(liveToken)
             }
         }
 
@@ -1878,7 +1902,7 @@ private struct ScrollOffsetObserverMac: NSViewRepresentable {
                 var ancestor = view.superview
                 while let current = ancestor {
                     if let scrollView = current as? NSScrollView {
-                        self.observe(scrollView.contentView)
+                        self.observe(scrollView)
                         return
                     }
                     ancestor = current.superview
@@ -1896,7 +1920,8 @@ private struct ScrollOffsetObserverMac: NSViewRepresentable {
             }
         }
 
-        private func observe(_ clip: NSClipView) {
+        private func observe(_ scrollView: NSScrollView) {
+            let clip = scrollView.contentView
             guard clipView !== clip else {
                 onOffset(clip.bounds.origin)
                 return
@@ -1904,7 +1929,19 @@ private struct ScrollOffsetObserverMac: NSViewRepresentable {
             if let token {
                 NotificationCenter.default.removeObserver(token)
             }
+            if let liveToken {
+                NotificationCenter.default.removeObserver(liveToken)
+            }
             clipView = clip
+            // Live-scroll notifications fire only for user-driven
+            // scrolling (wheel/trackpad/scroller), never for
+            // programmatic scrollTo, so follow scrolling cannot
+            // disengage itself.
+            liveToken = NotificationCenter.default.addObserver(
+                forName: NSScrollView.willStartLiveScrollNotification,
+                object: scrollView, queue: .main) { [weak self] _ in
+                self?.onUserScroll()
+            }
             clip.postsBoundsChangedNotifications = true
             token = NotificationCenter.default.addObserver(
                 forName: NSView.boundsDidChangeNotification,
@@ -1922,9 +1959,10 @@ private struct ScrollOffsetObserverMac: NSViewRepresentable {
 private typealias ScrollOffsetObserver = ScrollOffsetObserverIOS
 private struct ScrollOffsetObserverIOS: UIViewRepresentable {
     var onOffset: (CGPoint) -> Void
+    var onUserScroll: () -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(onOffset: onOffset)
+        Coordinator(onOffset: onOffset, onUserScroll: onUserScroll)
     }
 
     func makeUIView(context: Context) -> UIView {
@@ -1936,6 +1974,7 @@ private struct ScrollOffsetObserverIOS: UIViewRepresentable {
 
     func updateUIView(_ uiView: UIView, context: Context) {
         context.coordinator.onOffset = onOffset
+        context.coordinator.onUserScroll = onUserScroll
         // Same guard as macOS: only re-attach when the enclosing
         // scroll view changed, not on every body pass.
         var ancestor = uiView.superview
@@ -1954,11 +1993,15 @@ private struct ScrollOffsetObserverIOS: UIViewRepresentable {
 
     final class Coordinator {
         var onOffset: (CGPoint) -> Void
+        var onUserScroll: () -> Void
         private(set) weak var scrollView: UIScrollView?
         private var observation: NSKeyValueObservation?
+        private var panObservation: NSKeyValueObservation?
 
-        init(onOffset: @escaping (CGPoint) -> Void) {
+        init(onOffset: @escaping (CGPoint) -> Void,
+             onUserScroll: @escaping () -> Void) {
             self.onOffset = onOffset
+            self.onUserScroll = onUserScroll
         }
 
         func attach(to view: UIView, attempt: Int = 0) {
@@ -1988,6 +2031,14 @@ private struct ScrollOffsetObserverIOS: UIViewRepresentable {
                 return
             }
             scrollView = scroll
+            // User drag only (programmatic scrollTo does not move
+            // the pan recognizer), mirroring macOS live scroll.
+            panObservation = scroll.panGestureRecognizer.observe(
+                \.state, options: [.new]) { [weak self] _, change in
+                if change.newValue == .began {
+                    self?.onUserScroll()
+                }
+            }
             observation = scroll.observe(
                 \.contentOffset, options: [.new]) { [weak self] scroll, _ in
                 self?.report(scroll)
