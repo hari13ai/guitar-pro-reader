@@ -1164,11 +1164,12 @@ struct ContentView: View {
     private var banners: some View {
         if store.score.isPartiallyDecoded {
             banner(language.t(.partialBanner))
-        } else if store.score.noteCount == 0 {
+        } else if store.totalNoteCount == 0 {
             banner(language.t(.emptyScoreBanner))
         }
-        if let track = store.selectedTrack,
-           track.noteCount > 0, track.activeMeasureFraction < 0.15,
+        if store.selectedTrack != nil,
+           (store.trackNoteCounts[safe: store.selectedTrackIndex] ?? 0) > 0,
+           (store.trackActiveFractions[safe: store.selectedTrackIndex] ?? 1) < 0.15,
            store.score.measureCount >= 16 {
             banner(language.t(.sparseTrackWarning))
         }
@@ -1320,7 +1321,7 @@ struct ContentView: View {
                     }
                 }
                 Text(language.t(store.tone(for: index).kind.localizationKey)
-                     + " · \(track.noteCount)")
+                     + " · \(store.trackNoteCounts[safe: index] ?? 0)")
                     .font(Theme.metadata)
                     .foregroundColor(Theme.secondaryText)
                     .lineLimit(1)
@@ -1445,7 +1446,7 @@ struct ContentView: View {
                         Text(language.t(
                                 store.tone(for: store.selectedTrackIndex)
                                     .kind.localizationKey)
-                             + " · \(track.noteCount)")
+                             + " · \(store.trackNoteCounts[safe: store.selectedTrackIndex] ?? 0)")
                             .font(Theme.metadata)
                             .foregroundColor(Theme.secondaryText)
                     }
@@ -1457,8 +1458,7 @@ struct ContentView: View {
                         Text(track.tuning.map {
                             PitchName.name(
                                 pitch: $0 + track.capo,
-                                preferFlats: PitchName.preferFlats(
-                                    score: store.score))
+                                preferFlats: store.preferFlats)
                         }.joined(separator: " "))
                             .font(Theme.controlLabelSmall.monospaced())
                             .lineLimit(1)

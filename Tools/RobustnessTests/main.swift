@@ -332,6 +332,55 @@ do {
           "pitch tracker backpressure truncates")
 }
 
+// MARK: TunerReadingStabilizer
+
+do {
+    var stabilizer = TunerReadingStabilizer()
+    var time = 0.0
+    func feed(_ midi: Double?, confidence: Double = 0.9,
+              onset: Bool = false) -> TunerReading? {
+        time += 128.0 / 24000.0
+        let pitch = midi.map {
+            DetectedPitch(midi: $0, frequency: 440, confidence: confidence)
+        }
+        return stabilizer.ingest(primary: pitch, isOnset: onset,
+                                 streamTime: time,
+                                 referenceFrequency: 440)
+    }
+    // Acquisition needs consistent confident frames.
+    check(feed(40) == nil, "tuner does not show first frame")
+    var reading: TunerReading?
+    for _ in 0..<10 { reading = feed(40) }
+    check(reading?.noteMidi == 40, "tuner locks onto E2")
+    check(reading?.isInTune == true, "tuner in-tune latch")
+    // Octave blip never reaches the display.
+    _ = feed(52, confidence: 0.95)
+    _ = feed(52, confidence: 0.95)
+    check(feed(40)?.noteMidi == 40, "tuner ignores octave blip")
+    // Boundary oscillation keeps the note name.
+    for index in 0..<60 {
+        reading = feed(index % 2 == 0 ? 40.44 : 40.52)
+    }
+    check(reading?.noteMidi == 40, "tuner note hysteresis")
+    // Signal loss holds, fades, then expires (no blanking).
+    for _ in 0..<90 { reading = feed(nil) }
+    check(reading != nil && reading?.isHeld == true,
+          "tuner holds last reading")
+    for _ in 0..<400 { reading = feed(nil) }
+    check(reading == nil, "tuner held reading expires")
+    // Low-confidence noise never acquires.
+    var noisy = TunerReadingStabilizer()
+    var noisyReading: TunerReading?
+    for index in 0..<50 {
+        noisyReading = noisy.ingest(
+            primary: DetectedPitch(midi: 35 + Double(index % 20),
+                                   frequency: 100, confidence: 0.5),
+            isOnset: false, streamTime: Double(index) * 0.01,
+            referenceFrequency: 440)
+    }
+    check(noisyReading == nil, "tuner rejects low-confidence noise")
+}
+
 print("robustness: \(checks - failures)/\(checks) checks passed")
 if failures > 0 {
     print("robustness: \(failures) FAILURES")

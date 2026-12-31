@@ -198,6 +198,28 @@ final class DocumentStore: ObservableObject {
     /// Lets the score canvas compare a cheap revision number instead
     /// of deep-comparing the whole score to decide on a redraw.
     private(set) var scoreRevision = 0
+    /// Flat/sharp spelling verdict for the whole score, computed
+    /// once per score revision in `refreshDerived`. Views used to
+    /// call `PitchName.preferFlats(score:)` inside `body` -- a full
+    /// scan of every non-percussion note (Shine On: 9,201 notes /
+    /// ~35k nested-loop visits per call), repeated by the tab
+    /// canvas, fingerboard (x2), chord panel, inspector tuning
+    /// row (once per string) and scale grid (once per pitch
+    /// class) on every 15 Hz playback publish and every 60 pt of
+    /// scroll. The verdict only depends on score content, so it
+    /// belongs with the other derived caches.
+    private(set) var preferFlats = false
+    /// Per-track note counts, cached per score revision: the
+    /// track list rendered `track.noteCount` (a full-track scan)
+    /// for every row on every store publish -- 10,889 note visits
+    /// per body pass on a 16-track score.
+    private(set) var trackNoteCounts: [Int] = []
+    private(set) var totalNoteCount = 0
+    private(set) var trackActiveFractions: [Double] = []
+    /// Duration-issue measure indexes grouped by track, cached
+    /// per score revision (was a filter+Set rebuild per tab-canvas
+    /// body evaluation).
+    private var issueIndexesByTrack: [Int: Set<Int>] = [:]
 
     /// Binary-search measure lookup over the cached starts.
     func measureIndex(atQuarter quarter: Double) -> Int {
@@ -516,13 +538,20 @@ final class DocumentStore: ObservableObject {
     private func refreshDerived() {
         scoreRevision += 1
         measureStarts = score.measureStartQuarters()
-        chordTimeline = ChordTimeline.build(score: score)
+        preferFlats = PitchName.preferFlats(score: score)
+        trackNoteCounts = score.tracks.map(\.noteCount)
+        totalNoteCount = trackNoteCounts.reduce(0, +)
+        trackActiveFractions = score.tracks.map(\.activeMeasureFraction)
+        chordTimeline = ChordTimeline.build(score: score,
+                                            preferFlats: preferFlats)
         measureIssues = MeasureValidator.issues(in: score)
+        issueIndexesByTrack = Dictionary(
+            grouping: measureIssues, by: \.trackIndex)
+            .mapValues { Set($0.map(\.measureIndex)) }
     }
 
     var issueMeasureIndexes: Set<Int> {
-        Set(measureIssues.filter { $0.trackIndex == selectedTrackIndex }
-            .map(\.measureIndex))
+        issueIndexesByTrack[selectedTrackIndex] ?? []
     }
 
     // MARK: Per-song state (hash-keyed)

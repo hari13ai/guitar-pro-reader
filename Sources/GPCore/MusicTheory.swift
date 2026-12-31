@@ -626,7 +626,16 @@ public enum Mixer: Sendable {
     public static func role(track: Track, tone: ToneSettings,
                             allTracks: [Track], trackIndex: Int) -> MixRole {
         if track.isPercussion {
-            return MixRole(roleKey: "drums", gain: 1.0, pan: 0)
+            // Drums carry the transient layer and must sit on top
+            // of the sustained bed, not level with it: at gain 1.0
+            // the Shine On drum stem rendered below each of its two
+            // bass stems (wet RMS 0.063 vs 0.075) and the snare-body
+            // band sat ~9 dB under the rest of the band, so the kit
+            // was audible solo but masked in the full mix. 1.45
+            // (+3.2 dB) puts drum/rest RMS at about -2 dB; solo
+            // loudness is unchanged because the master-gain trim
+            // cap below removes the old solo boost.
+            return MixRole(roleKey: "drums", gain: 1.45, pan: 0)
         }
         // Wall: clean rhythm riff must cut through (0.9 -> 1.0);
         // lead trimmed (0.85 -> 0.8). Money: jazz entry added (was
@@ -685,9 +694,20 @@ public enum Mixer: Sendable {
         return role
     }
 
-    /// Master compensation by audible track count.
+    /// Master compensation by audible track count. Deliberately
+    /// gentle: the density trim in masterGain(score:audible:)
+    /// already measures the actual note energy, so a steep
+    /// 1/sqrt(n-1) count curve double-penalized many-track
+    /// scores whose tracks are mostly sparse (Shine On: 16
+    /// audible tracks, median 7 active per measure — the old
+    /// curve floored at 0.55 and the full mix peaked at 0.28,
+    /// wasting ~11 dB of headroom, while a soloed drum track
+    /// got 1.15 x 1.3 trim and sounded 8.4 dB hotter than the
+    /// same kit inside the mix). One extra track in four is
+    /// treated as one more simultaneous voice.
     public static func masterGain(audibleCount: Int) -> Double {
-        max(0.55, min(1.15, 1.45 / sqrt(Double(max(1, audibleCount - 1)))))
+        max(0.72, min(1.05,
+                      1.18 / sqrt(1 + Double(max(0, audibleCount - 1)) / 4)))
     }
 
     /// Density-aware master gain. Track-count compensation alone
@@ -748,7 +768,13 @@ public enum Mixer: Sendable {
         let density = densities[min(densities.count - 1,
                                      densities.count * 3 / 4)]
         guard density > 0 else { return base }
-        let trim = max(0.32, min(1.3, pow(38 / density, 0.65)))
+        // Upper cap 1.05, not 1.3: the density reference (38) is
+        // calibrated on full mixes, so boosting a sparse solo /
+        // few-track render by +2.3 dB only made soloed tracks
+        // sound far louder than they sit in the mix (the other
+        // half of the Shine On drums-vanish report). Dense-score
+        // pull-down (floor 0.32) is unchanged.
+        let trim = max(0.32, min(1.05, pow(38 / density, 0.65)))
         return base * trim
     }
 
@@ -860,9 +886,13 @@ public enum ChordTimeline: Sendable {
     /// Builds the chord timeline. Only guitar/keyboard-ish tracks feed
     /// recognition (voice/strings/bass passing tones polluted it in the
     /// web version, audit B10); file chord diagrams always win.
-    public static func build(score: Score) -> [ChordEvent] {
+    public static func build(score: Score,
+                             preferFlats: Bool? = nil) -> [ChordEvent] {
         let starts = score.measureStartQuarters()
-        let preferFlats = PitchName.preferFlats(score: score)
+        // Callers that already cached the spelling verdict pass it
+        // in; recomputing here would rescan every note.
+        let preferFlats = preferFlats
+            ?? PitchName.preferFlats(score: score)
         struct Bucket {
             var pitches: [Int] = []
             var diagram: (name: String, frets: [Int], baseFret: Int)?
@@ -945,11 +975,25 @@ public enum ChordTimeline: Sendable {
 
         // Measure-level fallback for arpeggiated measures with no chord.
         if let first = score.tracks.first {
+            // Covered measures in one sweep over the (sorted)
+            // timeline; the old per-measure `timeline.contains`
+            // scan was O(measures x events) on the main thread at
+            // load (348 x events on Shine On).
+            var covered = Set<Int>()
+            var measureCursor = 0
+            for event in timeline {
+                while measureCursor + 1 < starts.count,
+                      starts[measureCursor + 1] <= event.quarter {
+                    measureCursor += 1
+                }
+                if measureCursor < starts.count,
+                   event.quarter >= starts[measureCursor] {
+                    covered.insert(measureCursor)
+                }
+            }
             for (measureIndex, _) in first.measures.enumerated() {
                 let start = starts[safe: measureIndex] ?? 0
-                let end = starts[safe: measureIndex + 1]
-                    ?? (start + first.measures[measureIndex].quarterNotes)
-                if timeline.contains(where: { $0.quarter >= start && $0.quarter < end }) {
+                if covered.contains(measureIndex) {
                     continue
                 }
                 var pitches: [Int] = []
@@ -981,9 +1025,24 @@ public enum ChordTimeline: Sendable {
         for (index, event) in timeline.enumerated() {
             let nextQuarter = index + 1 < timeline.count
                 ? timeline[index + 1].quarter : event.quarter + 4
-            let atMeasureStart = starts.contains {
-                abs($0 - event.quarter) < 0.01
+            // Binary search: was a linear `starts.contains` per
+            // event, O(events x measures) at load.
+            var low = 0
+            var high = starts.count - 1
+            var nearestStart = -1
+            while low <= high {
+                let mid = (low + high) / 2
+                if starts[mid] <= event.quarter {
+                    nearestStart = mid
+                    low = mid + 1
+                } else {
+                    high = mid - 1
+                }
             }
+            let atMeasureStart = (nearestStart >= 0
+                    && abs(starts[nearestStart] - event.quarter) < 0.01)
+                || (nearestStart + 1 < starts.count
+                    && abs(starts[nearestStart + 1] - event.quarter) < 0.01)
             if nextQuarter - event.quarter < 0.5, !atMeasureStart,
                !event.frets.isEmpty == false {
                 continue
@@ -996,9 +1055,20 @@ public enum ChordTimeline: Sendable {
 
     public static func current(in timeline: [ChordEvent],
                                atQuarter quarter: Double) -> ChordEvent? {
+        // Binary search (timeline is quarter-sorted); this is
+        // called several times per 15 Hz playback publish and
+        // used to linear-scan every event.
+        var low = 0
+        var high = timeline.count - 1
         var result: ChordEvent?
-        for event in timeline where event.quarter <= quarter + 0.001 {
-            result = event
+        while low <= high {
+            let mid = (low + high) / 2
+            if timeline[mid].quarter <= quarter + 0.001 {
+                result = timeline[mid]
+                low = mid + 1
+            } else {
+                high = mid - 1
+            }
         }
         return result ?? timeline.first
     }

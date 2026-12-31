@@ -2109,8 +2109,11 @@ struct LivePanel: View {
 /// big note name, arc gauge -50...+50 cents with tick scale,
 /// needle with color scale (green <=5, amber <=15, orange <=30,
 /// red beyond), flat/sharp side indicators, in-tune green glow,
-/// nearest-string chips. Needle motion is spring-smoothed so it
-/// glides like a physical needle instead of jittering per frame.
+/// nearest-string chips. The reading itself is stabilized
+/// upstream (TunerReadingStabilizer: median/EMA, note and
+/// in-tune hysteresis, hold-and-fade); the needle adds only a
+/// critically damped glide on top, never an underdamped spring
+/// re-targeted per frame (that overshoot read as flicker).
 struct TunerPopoverView: View {
     @ObservedObject var store: DocumentStore
     @ObservedObject var live: LiveAudioController
@@ -2121,18 +2124,20 @@ struct TunerPopoverView: View {
     @ScaledMetric(relativeTo: .largeTitle) private var noteSize: CGFloat = 68
     @ScaledMetric(relativeTo: .title) private var signSize: CGFloat = 30
     @State private var displayedCents: Double = 0
-    @State private var hasSignal = false
 
+    /// Stabilized readout, rendered as-is: note name, cents and
+    /// frequency all come from the same smoothed pitch, so they
+    /// can never disagree or flip independently.
     private var reading: (note: String, cents: Int,
-                          frequency: Double, nearest: Int)? {
-        guard let frequency = live.detectedFrequency,
-              frequency > 0 else { return nil }
-        let midi = 69 + 12 * log2(frequency / live.a4Reference)
-        let nearest = Int(midi.rounded())
-        let cents = Int(((midi - Double(nearest)) * 100).rounded())
-        let flat = PitchName.preferFlats(score: store.score)
-        return (PitchName.name(pitch: nearest, preferFlats: flat),
-                cents, frequency, nearest)
+                          frequency: Double, nearest: Int,
+                          strength: Double, inTune: Bool)? {
+        guard let stabilized = live.tunerReading else { return nil }
+        let flat = store.preferFlats
+        return (PitchName.name(pitch: stabilized.noteMidi,
+                               preferFlats: flat),
+                Int(stabilized.cents.rounded()),
+                stabilized.frequency, stabilized.noteMidi,
+                stabilized.strength, stabilized.isInTune)
     }
 
     private func color(forCents cents: Double) -> Color {
@@ -2146,7 +2151,10 @@ struct TunerPopoverView: View {
 
     var body: some View {
         let current = reading
-        let inTune = current.map { abs($0.cents) <= 5 } == true
+        let inTune = current?.inTune == true
+        // Held readings fade instead of blanking; the floor
+        // keeps the last note legible until it expires.
+        let fade = current.map { max(0.25, $0.strength) } ?? 1
         VStack(spacing: Theme.panelSpacing) {
             HStack {
                 Image(systemName: "tuningfork")
@@ -2171,7 +2179,7 @@ struct TunerPopoverView: View {
                 Text("♭")
                     .font(.system(size: signSize, weight: .bold))
                     .foregroundColor(
-                        current.map { $0.cents < -5 } == true
+                        current.map { $0.cents < -7 } == true
                             ? color(forCents: displayedCents)
                             : Theme.disabledText)
                 Text(current?.note ?? "—")
@@ -2183,19 +2191,20 @@ struct TunerPopoverView: View {
                             ? Theme.playGreen.opacity(0.85) : .clear,
                             radius: inTune ? 18 : 0)
                     .frame(minWidth: 110)
+                    .opacity(fade)
                 Text("♯")
                     .font(.system(size: signSize, weight: .bold))
                     .foregroundColor(
-                        current.map { $0.cents > 5 } == true
+                        current.map { $0.cents > 7 } == true
                             ? color(forCents: displayedCents)
                             : Theme.disabledText)
             }
-            gauge(inTune: inTune)
+            gauge(inTune: inTune, strength: current?.strength ?? 0)
                 .frame(height: 118)
             // Cents + frequency readout
             HStack(spacing: 14) {
                 Text(current.map {
-                    abs($0.cents) <= 5
+                    $0.inTune
                         ? language.t(.inTune)
                         : "\($0.cents > 0 ? "+" : "")\($0.cents) "
                             + language.t(.cents)
@@ -2211,6 +2220,7 @@ struct TunerPopoverView: View {
                 }
             }
             stringChips(nearest: current?.nearest)
+                .opacity(fade)
             if !live.isMonitoring {
                 Button(language.t(.startMonitor)) { live.start() }
                     .prominentAccentButton()
@@ -2223,27 +2233,24 @@ struct TunerPopoverView: View {
         .frame(width: 340)
         .background(Theme.controlBar)
         .onAppear { live.refreshDevices() }
-        .onChange(of: live.detectedFrequency) { _ in
-            if let current = reading {
-                hasSignal = true
-                withAnimation(reduceMotion ? nil
-                              : .spring(response: 0.28,
-                                        dampingFraction: 0.72)) {
-                    displayedCents = Double(
-                        max(-50, min(50, current.cents)))
-                }
-            } else {
-                hasSignal = false
-                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.4)) {
-                    displayedCents = 0
-                }
+        .onChange(of: live.tunerReading) { _ in
+            // Signal loss does NOT snap the needle to center:
+            // the stabilizer holds, then fades, then clears;
+            // the needle simply stays where it faded out.
+            guard let current = reading else { return }
+            withAnimation(reduceMotion ? nil
+                          : .spring(response: 0.22,
+                                    dampingFraction: 0.95)) {
+                displayedCents = max(
+                    -50, min(50, Double(current.cents)))
             }
         }
     }
 
     /// Arc gauge: ticks every 5 cents, labels every 25, colored
     /// in-tune zone at center, spring-smoothed needle.
-    private func gauge(inTune: Bool) -> some View {
+    private func gauge(inTune: Bool,
+                       strength: Double) -> some View {
         Canvas { context, size in
             let center = CGPoint(x: size.width / 2,
                                  y: size.height - 8)
@@ -2298,29 +2305,25 @@ struct TunerPopoverView: View {
                         at: labelPos)
                 }
             }
-            // Needle
-            if hasSignal {
-                let tip = point(cents: displayedCents,
-                                r: radius - 4)
-                var needle = Path()
-                needle.move(to: center)
-                needle.addLine(to: tip)
-                context.stroke(
-                    needle,
-                    with: .color(color(forCents: displayedCents)),
-                    lineWidth: 3.5)
-                context.fill(
-                    Path(ellipseIn: CGRect(
-                        x: center.x - 7, y: center.y - 7,
-                        width: 14, height: 14)),
-                    with: .color(color(forCents: displayedCents)))
-            } else {
-                context.fill(
-                    Path(ellipseIn: CGRect(
-                        x: center.x - 7, y: center.y - 7,
-                        width: 14, height: 14)),
-                    with: .color(Theme.secondaryText.opacity(0.4)))
-            }
+            // Needle: always drawn (parked/dim with no signal,
+            // fading with a held reading) so it never pops in
+            // or out of existence between frames.
+            let needleColor = strength > 0
+                ? color(forCents: displayedCents)
+                    .opacity(max(0.25, strength))
+                : Theme.secondaryText.opacity(0.4)
+            let tip = point(cents: displayedCents,
+                            r: radius - 4)
+            var needle = Path()
+            needle.move(to: center)
+            needle.addLine(to: tip)
+            context.stroke(needle, with: .color(needleColor),
+                           lineWidth: 3.5)
+            context.fill(
+                Path(ellipseIn: CGRect(
+                    x: center.x - 7, y: center.y - 7,
+                    width: 14, height: 14)),
+                with: .color(needleColor))
         }
     }
 
@@ -3358,7 +3361,7 @@ struct ChordPanel: View {
     var body: some View {
         let event = ChordTimeline.current(in: store.chordTimeline,
                                           atQuarter: quarter)
-        let flat = PitchName.preferFlats(score: store.score)
+        let flat = store.preferFlats
         HStack(alignment: .top, spacing: LayoutGrid.gap) {
             VStack(spacing: 3) {
                 Text(language.t(.currentChord))
@@ -3442,8 +3445,7 @@ struct ScalePanel: View {
                             ForEach(0..<12, id: \.self) { pitchClass in
                                 Button(PitchName.name(
                                     pitchClass: pitchClass,
-                                    preferFlats: PitchName.preferFlats(
-                                        score: store.score))) {
+                                    preferFlats: store.preferFlats)) {
                                     store.scaleRoot = pitchClass
                                 }
                                 .buttonStyle(.bordered)

@@ -980,10 +980,13 @@ public enum Synth: Sendable {
                     trackIndex: trackIndex, tone: tone, pitch: pitch,
                     note: note, isPercussion: true),
                !sample.samples.isEmpty {
+                // gainScale carries the hairpin dynamics gain;
+                // the synth-drum path below already applies it
+                // via mixVoice, the sampled path used to drop it.
                 mixSample(sample, pitch: pitch, note: note, tone: tone,
                           beatSeconds: beatSeconds, at: startFrame,
                           into: &buffer, sampleRate: sampleRate,
-                          isPercussion: true)
+                          isPercussion: true, gainScale: gainScale)
                 return
             }
             let key = "drum|\(pitch)|\(note.velocity / 16)"

@@ -51,7 +51,12 @@ struct FingerboardView: View {
     }
 
     var body: some View {
-        HStack(alignment: .top, spacing: LayoutGrid.mediumGap) {
+        // Computed once per body pass and threaded through: the
+        // header label, fretboard/piano canvas and piano range
+        // each used to recompute it (finger-assignment included)
+        // on every 15 Hz playback publish.
+        let notes = activeNotes
+        return HStack(alignment: .top, spacing: LayoutGrid.mediumGap) {
             VStack(alignment: .leading, spacing: LayoutGrid.tightGap) {
                 HStack(spacing: LayoutGrid.gap) {
                     Button {
@@ -85,7 +90,7 @@ struct FingerboardView: View {
                         .truncationMode(.tail)
                     if let track = store.selectedTrack,
                        !track.isPercussion {
-                        Text(activeNotes.map { note in
+                        Text(notes.map { note in
                             var label = language.stringFretLabel(
                                 string: note.string, fret: note.fret)
                             if let assignment = note.fingerAssignment {
@@ -144,10 +149,10 @@ struct FingerboardView: View {
                             .foregroundColor(Theme.secondaryText)
                             .frame(height: 40)
                     case .fret:
-                        fretboardCanvas
+                        fretboardCanvas(notes: notes)
                             .frame(height: 110)
                     case .piano:
-                        pianoCanvas
+                        pianoCanvas(notes: notes)
                             .frame(height: 110)
                             .frame(maxWidth: 1100)
                             .frame(maxWidth: .infinity)
@@ -190,13 +195,13 @@ struct FingerboardView: View {
         guard let event else { return "" }
         return TabCanvasView.transposeChordName(
             event.name, by: store.transpose + store.capoSimulation,
-            preferFlats: PitchName.preferFlats(score: store.score))
+            preferFlats: store.preferFlats)
     }
 
     private var chordBox: some View {
         let event = ChordTimeline.current(in: store.chordTimeline,
                                           atQuarter: quarter)
-        let flat = PitchName.preferFlats(score: store.score)
+        let flat = store.preferFlats
         return VStack(spacing: 2) {
             Text(language.t(.currentChord))
                 .font(Theme.metadata)
@@ -234,12 +239,13 @@ struct FingerboardView: View {
 
     // MARK: Fretboard
 
-    private var fretboardCanvas: some View {
+    private func fretboardCanvas(notes: [ActiveNote]) -> some View {
         GeometryReader { geometry in
             let width = geometry.size.width
             let height = geometry.size.height
             Canvas { context, _ in
-                drawFretboard(context: context, width: width, height: height)
+                drawFretboard(context: context, width: width,
+                              height: height, notes: notes)
             }
             .contentShape(Rectangle())
             .onTapGesture { location in
@@ -277,11 +283,10 @@ struct FingerboardView: View {
     }
 
     private func drawFretboard(context: GraphicsContext, width: CGFloat,
-                               height: CGFloat) {
+                               height: CGFloat, notes: [ActiveNote]) {
         guard let track = store.selectedTrack else { return }
         let metrics = fretboardMetrics(width: width, height: height)
-        let flat = PitchName.preferFlats(score: store.score)
-        let notes = activeNotes
+        let flat = store.preferFlats
 
         // Board
         let board = CGRect(x: metrics.left, y: metrics.top - 4,
@@ -501,12 +506,13 @@ struct FingerboardView: View {
 
     // MARK: Piano
 
-    private var pianoCanvas: some View {
+    private func pianoCanvas(notes: [ActiveNote]) -> some View {
         GeometryReader { geometry in
             let width = geometry.size.width
             let height = geometry.size.height
             Canvas { context, _ in
-                drawPiano(context: context, width: width, height: height)
+                drawPiano(context: context, width: width,
+                          height: height, notes: notes)
             }
             .contentShape(Rectangle())
             .onTapGesture { location in
@@ -516,8 +522,9 @@ struct FingerboardView: View {
     }
 
     /// Two and a half octaves centered so active pitches are visible.
-    private var pianoRange: (start: Int, end: Int) {
-        let pitches = activeNotes.map(\.pitch)
+    private func pianoRange(notes: [ActiveNote])
+        -> (start: Int, end: Int) {
+        let pitches = notes.map(\.pitch)
         let center = pitches.isEmpty ? 60
             : (pitches.min()! + pitches.max()!) / 2
         var start = center - 15
@@ -527,22 +534,22 @@ struct FingerboardView: View {
     }
 
     private func drawPiano(context: GraphicsContext, width: CGFloat,
-                           height: CGFloat) {
-        let range = pianoRange
+                           height: CGFloat, notes: [ActiveNote]) {
+        let range = pianoRange(notes: notes)
         let whitePitches = (range.start...range.end).filter {
             [0, 2, 4, 5, 7, 9, 11].contains((($0 % 12) + 12) % 12)
         }
         guard !whitePitches.isEmpty, width.isFinite, width > 0,
               height.isFinite, height > 0 else { return }
         let keyWidth = width / CGFloat(whitePitches.count)
-        let activePitches = Set(activeNotes.map {
+        let activePitches = Set(notes.map {
             $0.pitch + store.transpose + store.capoSimulation
         })
         let expectedPitches = store.feedback.isEnabled
             ? Set(store.feedback.expectedNotes.map(\.pitch)) : []
         let detectedPitch = store.feedback.isEnabled
             ? store.feedback.detectedMidi : nil
-        let flat = PitchName.preferFlats(score: store.score)
+        let flat = store.preferFlats
         var whiteIndex: [Int: Int] = [:]
         for (index, pitch) in whitePitches.enumerated() {
             whiteIndex[pitch] = index
@@ -606,7 +613,7 @@ struct FingerboardView: View {
 
     private func handlePianoTap(_ location: CGPoint, width: CGFloat,
                                 height: CGFloat) {
-        let range = pianoRange
+        let range = pianoRange(notes: activeNotes)
         let whitePitches = (range.start...range.end).filter {
             [0, 2, 4, 5, 7, 9, 11].contains((($0 % 12) + 12) % 12)
         }

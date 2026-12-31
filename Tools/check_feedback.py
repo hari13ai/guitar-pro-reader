@@ -258,14 +258,26 @@ def first_detection_latency(midi, hint=True):
                       or (69 + 12 * np.log2(fast[0] / 440) < 55
                           if fast else False)
                       or expects_low)
-        if needs_slow and (expects_low or hop_index % 2 == 0):
+        if needs_slow:  # every hop (see PitchTracker: alternate
+            # hops made half the low-string frames empty)
             smin, smax = SLOW_FMIN, FMAX
             if hint:
                 smin = max(SLOW_FMIN, midi_freq(midi) * 0.89)
                 smax = min(FMAX, midi_freq(midi) * 1.12)
             slow = yin(dec, DSR, smin, smax, SLOW_INT)
-            if slow and slow[1] >= (fast[1] if fast else 0) - 0.1:
-                primary = slow
+            if slow:
+                # Mirror of PitchTracker.selectPrimary.
+                if fast is None:
+                    primary = slow
+                else:
+                    fm = 69 + 12 * np.log2(fast[0] / 440)
+                    sm = 69 + 12 * np.log2(slow[0] / 440)
+                    if abs(sm - (fm - 12)) < 0.6 and slow[1] >= 0.70:
+                        primary = slow
+                    elif abs(sm - fm) < 0.6:
+                        primary = slow if sm < 55 else fast
+                    elif slow[1] > fast[1] + 0.08:
+                        primary = slow
         if primary and primary[1] >= 0.6 and \
                 abs(1200 * np.log2(primary[0] / f)) <= 50:
             return (end - onset_raw) / SR * 1000

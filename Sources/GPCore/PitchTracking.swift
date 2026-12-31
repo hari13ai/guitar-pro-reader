@@ -353,7 +353,15 @@ public final class PitchTracker: @unchecked Sendable {
         var primary = fast
         let needsSlow = fast == nil || (fast?.confidence ?? 0) < 0.75
             || (fast?.midi ?? 99) < 55 || expectsLow
-        if needsSlow, expectsLow || hopIndex % 2 == 0 {
+        // The slow window runs on EVERY hop that needs it, never
+        // alternate hops: below the fast window's 50 Hz floor
+        // (bass B0/E1/A1, drop tunings) fast YIN returns nil, so
+        // alternate-hop slow analysis made exactly half the
+        // frames empty and the tuner flickered on/off at the
+        // publish rate. The extra cost is bounded: slow YIN only
+        // runs while the signal is low, weak or unrecognized,
+        // never for a confident guitar-range note.
+        if needsSlow {
             var slowMin = Self.slowMinFrequency
             var slowMax = Self.maxFrequency
             if let hint {
@@ -375,9 +383,8 @@ public final class PitchTracker: @unchecked Sendable {
                                    maxFrequency: slowMax,
                                    integration: Self.slowIntegration,
                                    referenceFrequency:
-                                       referenceFrequency),
-               slow.confidence >= (fast?.confidence ?? 0) - 0.1 {
-                primary = slow
+                                       referenceFrequency) {
+                primary = Self.selectPrimary(fast: fast, slow: slow)
             }
         }
 
@@ -549,5 +556,267 @@ public final class PitchTracker: @unchecked Sendable {
         let power = previous1 * previous1 + previous2 * previous2
             - coefficient * previous1 * previous2
         return (max(0, power)).squareRoot() / (Double(samples.count) / 4)
+    }
+}
+
+// MARK: - Fast/slow window selection
+
+extension PitchTracker {
+    /// Deterministic multi-resolution selection (mirrored by
+    /// Tools/check_tuner_stability.py and check_feedback.py).
+    /// The old rule ("slow wins if its confidence is within 0.1
+    /// of fast") flipped between two windows whose estimates
+    /// differ by a few cents, and let a confident fast-window
+    /// octave-up harmonic (2f of a bass string, whose
+    /// fundamental is below the fast floor) beat the true
+    /// fundamental. Rules, in order:
+    /// 1. Only one window produced a pitch: take it.
+    /// 2. Slow sits an octave below fast with usable confidence:
+    ///    the fundamental wins (harmonic-template octave
+    ///    correction, as in MPM/YIN tuners).
+    /// 3. Windows agree: slow below MIDI 55 (longer window =
+    ///    steadier cents at bass periods), fast above (newer
+    ///    samples = lower latency).
+    /// 4. Genuine disagreement: slow must win by a margin, so
+    ///    the choice cannot chatter frame to frame.
+    static func selectPrimary(fast: DetectedPitch?,
+                              slow: DetectedPitch) -> DetectedPitch {
+        guard let fast else { return slow }
+        if abs(slow.midi - (fast.midi - 12)) < 0.6,
+           slow.confidence >= 0.70 {
+            return slow
+        }
+        if abs(slow.midi - fast.midi) < 0.6 {
+            return slow.midi < 55 ? slow : fast
+        }
+        return slow.confidence > fast.confidence + 0.08
+            ? slow : fast
+    }
+}
+
+// MARK: - Tuner display stabilization
+//
+// Professional tuners (TC Electronic, Peterson, Guitar Pro) do
+// not show the raw per-hop estimate: the needle is ballistics-
+// smoothed, the note name has hysteresis at the semitone
+// boundary, weak/decaying signal holds the last reading and
+// fades instead of blanking, and spurious frames (octave
+// blips, pick attack) never reach the display. This stabilizer
+// is that layer. It sits ONLY on the tuner display path: note
+// feedback keeps the raw low-latency frames.
+//
+// Mirrored by Tools/check_tuner_stability.py; keep constants in
+// sync (the check reads them from this file).
+
+/// One stabilized tuner readout, ready to render as-is.
+public struct TunerReading: Equatable, Sendable {
+    /// Smoothed fractional MIDI (median + EMA).
+    public var midi: Double
+    /// Displayed note, switched with hysteresis so a string
+    /// sitting near a semitone boundary does not flip names.
+    public var noteMidi: Int
+    /// Cents from `noteMidi`; may reach about +/-60 inside the
+    /// hysteresis dead band (needle clamps at +/-50).
+    public var cents: Double
+    /// Frequency of the smoothed pitch at the A4 reference.
+    public var frequency: Double
+    /// Smoothed YIN confidence of accepted frames.
+    public var confidence: Double
+    /// 1 while live; fades 1 -> 0 while a held reading expires.
+    public var strength: Double
+    /// True when no fresh frame backs this reading (hold).
+    public var isHeld: Bool
+    /// In-tune latch with hysteresis (enter <=4, exit >=7
+    /// cents) so the green glow cannot flash at the threshold.
+    public var isInTune: Bool
+}
+
+public struct TunerReadingStabilizer: Sendable {
+    // Constants mirrored by Tools/check_tuner_stability.py.
+    public static let acquireConfidence = 0.78
+    public static let consistentConfidence = 0.60
+    public static let acquireFrames = 5
+    public static let jumpFrames = 6
+    public static let candidateToleranceSemitones = 0.35
+    public static let consistentSemitones = 0.8
+    public static let medianWindowSize = 5
+    public static let emaTauSeconds = 0.055
+    public static let emaFastTauSeconds = 0.03
+    public static let noteHysteresisSemitones = 0.60
+    public static let holdSeconds = 0.9
+    public static let fadeSeconds = 0.7
+    public static let inTuneEnterCents = 4.0
+    public static let inTuneExitCents = 7.0
+
+    private var smoothedMidi: Double?
+    private var noteMidi: Int?
+    private var medianWindow: [Double] = []
+    private var candidateValues: [Double] = []
+    private var candidateNeedsOnset = false
+    private var lastAcceptedTime: Double?
+    private var lastFrameTime: Double?
+    private var smoothedConfidence = 0.0
+    private var inTune = false
+
+    public init() {}
+
+    public mutating func reset() {
+        self = TunerReadingStabilizer()
+    }
+
+    /// Feed one pitch frame (every hop). Returns the reading to
+    /// display, or nil when there is nothing credible to show.
+    public mutating func ingest(primary: DetectedPitch?,
+                                isOnset: Bool,
+                                streamTime: Double,
+                                referenceFrequency: Double)
+        -> TunerReading? {
+        // Stream clock restarted (tracker reset / device
+        // change): ages computed against the old clock would
+        // hold a stale reading indefinitely.
+        if let last = lastFrameTime, streamTime < last - 0.5 {
+            reset()
+        }
+        let dt: Double
+        if let last = lastFrameTime, streamTime > last {
+            dt = min(0.1, streamTime - last)
+        } else {
+            dt = 128.0 / 24000.0 // one nominal hop
+        }
+        lastFrameTime = streamTime
+
+        if let primary, primary.midi.isFinite,
+           primary.confidence.isFinite {
+            accept(primary, isOnset: isOnset,
+                   streamTime: streamTime, dt: dt)
+        }
+        guard let smoothed = smoothedMidi, let note = noteMidi,
+              let acceptedAt = lastAcceptedTime else { return nil }
+        let age = max(0, streamTime - acceptedAt)
+        let strength: Double
+        if age <= Self.holdSeconds {
+            strength = 1
+        } else {
+            strength = 1 - (age - Self.holdSeconds)
+                / Self.fadeSeconds
+        }
+        guard strength > 0 else {
+            reset()
+            return nil
+        }
+        let cents = (smoothed - Double(note)) * 100
+        if inTune {
+            if abs(cents) >= Self.inTuneExitCents { inTune = false }
+        } else if abs(cents) <= Self.inTuneEnterCents {
+            inTune = true
+        }
+        return TunerReading(
+            midi: smoothed, noteMidi: note, cents: cents,
+            frequency: referenceFrequency
+                * pow(2, (smoothed - 69) / 12),
+            confidence: smoothedConfidence,
+            strength: min(1, strength),
+            isHeld: age > 0.12, isInTune: inTune)
+    }
+
+    private mutating func accept(_ pitch: DetectedPitch,
+                                 isOnset: Bool,
+                                 streamTime: Double, dt: Double) {
+        guard let smoothed = smoothedMidi else {
+            // Acquisition: a few consistent, confident frames
+            // before anything is shown (pick-attack transients
+            // and octave blips die here).
+            guard pitch.confidence >= Self.acquireConfidence
+            else { return }
+            trackCandidate(pitch.midi, isOnset: isOnset)
+            if candidateValues.count >= Self.acquireFrames {
+                lockOntoCandidate(streamTime: streamTime,
+                                  confidence: pitch.confidence)
+            }
+            return
+        }
+        let distance = abs(pitch.midi - smoothed)
+        if distance <= Self.consistentSemitones {
+            // Same string: even a weak frame (decaying tail)
+            // refreshes the hold; it just moves the needle
+            // less. Below the consistent floor it is noise.
+            guard pitch.confidence >= Self.consistentConfidence
+            else { return }
+            candidateValues = []
+            medianWindow.append(pitch.midi)
+            if medianWindow.count > Self.medianWindowSize {
+                medianWindow.removeFirst()
+            }
+            let median = Self.median(medianWindow)
+            // EMA ballistics: steady tau for jitter, faster tau
+            // when the player is genuinely moving the pitch
+            // (tuning peg, bend) so the needle does not lag.
+            let tau = abs(median - smoothed) > 0.35
+                ? Self.emaFastTauSeconds : Self.emaTauSeconds
+            var alpha = 1 - exp(-dt / tau)
+            if pitch.confidence < 0.72 { alpha *= 0.35 }
+            smoothedMidi = smoothed + (median - smoothed) * alpha
+            applyNoteHysteresis()
+            smoothedConfidence += (pitch.confidence
+                - smoothedConfidence) * 0.2
+            lastAcceptedTime = streamTime
+        } else {
+            // Far frame: a new string or a spurious octave.
+            // Only a consistent run (shorter right after an
+            // onset, which is what a real string change looks
+            // like) may replace the held reading.
+            guard pitch.confidence >= Self.acquireConfidence
+            else { return }
+            trackCandidate(pitch.midi, isOnset: isOnset)
+            let needed = candidateNeedsOnset
+                ? Self.acquireFrames : Self.jumpFrames
+            if candidateValues.count >= needed {
+                lockOntoCandidate(streamTime: streamTime,
+                                  confidence: pitch.confidence)
+            }
+        }
+    }
+
+    private mutating func trackCandidate(_ midi: Double,
+                                         isOnset: Bool) {
+        if let first = candidateValues.first,
+           abs(midi - first) <= Self.candidateToleranceSemitones {
+            candidateValues.append(midi)
+        } else {
+            candidateValues = [midi]
+            candidateNeedsOnset = isOnset
+        }
+        if isOnset { candidateNeedsOnset = true }
+    }
+
+    private mutating func lockOntoCandidate(streamTime: Double,
+                                            confidence: Double) {
+        let median = Self.median(candidateValues)
+        smoothedMidi = median
+        noteMidi = Int(median.rounded())
+        medianWindow = candidateValues
+        candidateValues = []
+        candidateNeedsOnset = false
+        inTune = false
+        smoothedConfidence = confidence
+        lastAcceptedTime = streamTime
+    }
+
+    private mutating func applyNoteHysteresis() {
+        guard let smoothed = smoothedMidi, var note = noteMidi
+        else { return }
+        while smoothed > Double(note)
+            + Self.noteHysteresisSemitones { note += 1 }
+        while smoothed < Double(note)
+            - Self.noteHysteresisSemitones { note -= 1 }
+        noteMidi = note
+    }
+
+    private static func median(_ values: [Double]) -> Double {
+        let sorted = values.sorted()
+        let middle = sorted.count / 2
+        return sorted.count % 2 == 1
+            ? sorted[middle]
+            : (sorted[middle - 1] + sorted[middle]) / 2
     }
 }

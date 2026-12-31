@@ -59,6 +59,20 @@ public struct TabLayout: Sendable {
         system.y + staffTopPadding + Double(max(1, string) - 1) * stringSpacing
     }
 
+    /// Placement for a measure. Placements are appended in
+    /// measure order, so this is a direct index (verified, with a
+    /// linear fallback) instead of the `measures.first(where:)`
+    /// scans the canvas used to run per body evaluation / cursor
+    /// frame over all 348 placements of a long score.
+    public func measurePlacement(forMeasure measureIndex: Int)
+        -> MeasurePosition? {
+        if measures.indices.contains(measureIndex),
+           measures[measureIndex].measureIndex == measureIndex {
+            return measures[measureIndex]
+        }
+        return measures.first { $0.measureIndex == measureIndex }
+    }
+
     public func system(forMeasure measureIndex: Int) -> SystemPosition? {
         var low = 0
         var high = systems.count - 1

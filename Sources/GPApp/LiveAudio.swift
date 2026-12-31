@@ -1312,7 +1312,13 @@ final class LiveAudioController: ObservableObject {
             pitchTracker.referenceFrequency = clamped
         }
     }
-    @Published private(set) var detectedFrequency: Double? = nil
+    /// Stabilized tuner readout (median/EMA smoothing, note
+    /// hysteresis, hold-and-fade on weak signal). Published at
+    /// most ~20x/s and only on a material change, so the tuner
+    /// popover does not redraw on every analysis hop. Raw
+    /// per-hop frames still go to note feedback untouched.
+    @Published private(set) var tunerReading: TunerReading? = nil
+    private var tunerStabilizer = TunerReadingStabilizer()
     @Published private(set) var permissionDenied = false
     /// Last start/engine failure, for UI state; failures also go
     /// through `onError` so DocumentStore can toast them. A
@@ -1542,6 +1548,34 @@ final class LiveAudioController: ObservableObject {
     private var gateMixer: AVAudioMixerNode?
     private var gateOpen: Double = 0
     private var lastPublish = Date.distantPast
+    private var pendingTunerReading: TunerReading? = nil
+    private var lastTunerPublish = Date.distantPast
+
+    /// ~20 Hz, material changes only: a steady string must not
+    /// invalidate the tuner view 12-190x/s with sub-cent noise.
+    /// Note changes and signal loss publish immediately.
+    private func publishTunerReadingIfNeeded() {
+        let next = pendingTunerReading
+        let current = tunerReading
+        let urgent = (next == nil) != (current == nil)
+            || next?.noteMidi != current?.noteMidi
+            || next?.isInTune != current?.isInTune
+        guard urgent
+            || Date().timeIntervalSince(lastTunerPublish) > 0.05
+        else { return }
+        let material: Bool
+        if let next, let current {
+            material = urgent
+                || abs(next.cents - current.cents) >= 0.75
+                || abs(next.strength - current.strength) >= 0.04
+                || next.isHeld != current.isHeld
+        } else {
+            material = urgent
+        }
+        guard material else { return }
+        lastTunerPublish = Date()
+        tunerReading = next
+    }
     private var sampleRate: Double = 48000
     private nonisolated let analysisQueue = DispatchQueue(
         label: "guitarproreader.pitch-analysis", qos: .userInitiated)
@@ -1826,7 +1860,8 @@ final class LiveAudioController: ObservableObject {
         inputLevel = 0
         rawInputLevel = 0
         renderLoad = 0
-        detectedFrequency = nil
+        tunerReading = nil
+        tunerStabilizer.reset()
         lastError = message
         onError?(message)
     }
@@ -1840,7 +1875,8 @@ final class LiveAudioController: ObservableObject {
         inputLevel = 0
         rawInputLevel = 0
         renderLoad = 0
-        detectedFrequency = nil
+        tunerReading = nil
+        tunerStabilizer.reset()
         // Reset is enqueued on the tracker's own state queue,
         // ordered after any analysis already submitted; pending
         // ring drains are invalidated by the generation bump.
@@ -2326,7 +2362,16 @@ final class LiveAudioController: ObservableObject {
                             self.guitarVolume * self.gateOpen)
                     }
                     self.onPitchFrame?(frame)
+                    // Every hop feeds the stabilizer (cheap);
+                    // publishing is throttled below.
+                    let reading = self.tunerStabilizer.ingest(
+                        primary: frame.primary,
+                        isOnset: frame.isOnset,
+                        streamTime: frame.streamTime,
+                        referenceFrequency: self.a4Reference)
+                    self.pendingTunerReading = reading
                 }
+                self.publishTunerReadingIfNeeded()
                 self.rawInputLevel = min(1, (pitchFrames
                     .map(\.rms).max() ?? 0) * 4)
                 self.rawInputPeak = pitchFrames.map(\.peak)
@@ -2342,7 +2387,6 @@ final class LiveAudioController: ObservableObject {
                     self.lastPublish = now
                     self.inputLevel = min(1, frame.rms * 4)
                     self.renderLoad = overload.load
-                    self.detectedFrequency = frame.primary?.frequency
                 }
             }
         }

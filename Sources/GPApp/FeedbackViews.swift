@@ -100,7 +100,7 @@ struct FeedbackPanel: View {
     }
 
     private var detectedExpectedRow: some View {
-        let flat = PitchName.preferFlats(score: store.score)
+        let flat = store.preferFlats
         let detected = feedback.detectedMidi.map {
             PitchName.name(pitch: $0, preferFlats: flat)
         } ?? "—"
@@ -153,8 +153,7 @@ struct FeedbackPanel: View {
                 Label("\(language.t(.wrongNotes)) "
                       + PitchName.name(
                           pitch: midi,
-                          preferFlats: PitchName.preferFlats(
-                              score: store.score)),
+                          preferFlats: store.preferFlats),
                       systemImage: "xmark.circle.fill")
                     .font(Theme.sectionHeader)
                     .foregroundColor(Theme.judgeRed)
@@ -297,7 +296,7 @@ struct FeedbackHUD: View {
         case .wrong(let midi):
             Text("✗ " + PitchName.name(
                 pitch: midi,
-                preferFlats: PitchName.preferFlats(score: store.score)))
+                preferFlats: store.preferFlats))
                 .foregroundColor(Theme.judgeRed)
         case .missed:
             Text("✗ \(language.t(.missedNotes))")

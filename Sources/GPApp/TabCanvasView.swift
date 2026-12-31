@@ -24,7 +24,14 @@ import UIKit
 ///   compositor (incremental offset, no repaint); the tile redraws
 ///   only when scrolling crosses a system boundary or the
 ///   notation/selection changes, and even then only the systems/
-///   measures intersecting the tile are drawn.
+///   measures intersecting the tile are drawn. The tile margin is
+///   one system above + one below the viewport (measured on
+///   Shine On, 1100x700 viewport: the old 2+2-system margin drew
+///   ~10 systems / 40 measures / ~850 draw ops into a 24.8 MB
+///   Retina raster to show 4 systems; 1+1 draws ~7 systems into
+///   ~18.5 MB). One system (177 pt at zoom 1) still dwarfs the
+///   60 pt scroll-offset quantization, so a lagging offset source
+///   cannot expose blank score.
 /// - The scroll offset driving the tile comes from redundant
 ///   sources, because a single one proved unreliable: on macOS the
 ///   GeometryReader+PreferenceKey probe inside the scroll content
@@ -37,8 +44,9 @@ import UIKit
 ///   the preference probe stays as a second source (any value it
 ///   does deliver is current geometry), follow/selection scrolling
 ///   pre-positions the tile from the known target, and the tile
-///   margin is several systems so a lagging source cannot expose
-///   blank score.
+///   margin (one system each side, still >> the 60 pt offset
+///   quantization) keeps a lagging source from exposing blank
+///   score.
 /// - The cursor lives in `CursorOverlayView`, driven by a 60 fps
 ///   `TimelineView` interpolating from the audio clock
 ///   (`PlaybackController.interpolatedQuarter(at:)`); it moves
@@ -96,8 +104,7 @@ struct TabCanvasView: View {
                             measureCount: store.score.measureCount,
                             chordTimeline: store.chordTimeline,
                             feedback: store.feedback,
-                            preferFlats: PitchName.preferFlats(
-                                score: store.score),
+                            preferFlats: store.preferFlats,
                             keySignature: track.measures[safe:
                                 store.selection.measureIndex]?
                                 .keySignature ?? 0,
@@ -196,9 +203,7 @@ struct TabCanvasView: View {
                 // re-centering (and jumping) on every measure.
                 let comfortablyVisible: Bool
                 if store.horizontalScroll {
-                    let placement = layout.measures.first {
-                        $0.measureIndex == measure
-                    }
+                    let placement = layout.measurePlacement(forMeasure: measure)
                     let x = placement?.x ?? 0
                     comfortablyVisible = x >= scrollOffset.x + 40
                         && x <= scrollOffset.x + viewportSize.width - 160
@@ -239,9 +244,7 @@ struct TabCanvasView: View {
                 else { return }
                 let visible: Bool
                 if store.horizontalScroll {
-                    let x = layout.measures.first {
-                        $0.measureIndex == playback.currentMeasure
-                    }?.x ?? 0
+                    let x = layout.measurePlacement(forMeasure: playback.currentMeasure)?.x ?? 0
                     visible = x >= scrollOffset.x
                         && x <= scrollOffset.x + viewportSize.width - 80
                 } else {
@@ -268,9 +271,7 @@ struct TabCanvasView: View {
                 else { return }
                 let visible: Bool
                 if store.horizontalScroll {
-                    let x = layout.measures.first {
-                        $0.measureIndex == measure
-                    }?.x ?? 0
+                    let x = layout.measurePlacement(forMeasure: measure)?.x ?? 0
                     visible = x >= scrollOffset.x
                         && x <= scrollOffset.x + viewportSize.width - 80
                 } else {
@@ -324,9 +325,7 @@ struct TabCanvasView: View {
     private func estimateScrollOffset(toMeasure measure: Int,
                                       layout: TabLayout) {
         if store.horizontalScroll {
-            let x = layout.measures.first {
-                $0.measureIndex == measure
-            }?.x ?? 0
+            let x = layout.measurePlacement(forMeasure: measure)?.x ?? 0
             updateScrollOffset(CGPoint(
                 x: x - viewportSize.width / 2, y: scrollOffset.y))
         } else if let system = layout.system(forMeasure: measure) {
@@ -339,12 +338,13 @@ struct TabCanvasView: View {
 
     /// Visible system + measure ranges and the static-layer tile,
     /// used to cull drawing and bound the raster size. The tile is
-    /// the viewport plus several systems (vertical) / 1600 pt
+    /// the viewport plus one system above/below (vertical) / 800 pt
     /// (horizontal) of margin, capped by area so the raster stays
     /// bounded on wide windows / high zoom; the drawn range is the
-    /// systems/measures actually intersecting the tile (plus one
-    /// system / two measures of rounding margin), derived from the
-    /// layout geometry rather than assuming uniform system height.
+    /// systems/measures actually intersecting the tile (horizontal
+    /// keeps a two-measure rounding margin for labels overflowing
+    /// into the tile), derived from the layout geometry rather
+    /// than assuming uniform system height.
     private func visibleRange(layout: TabLayout)
         -> (systems: ClosedRange<Int>, measures: ClosedRange<Int>,
             tileOrigin: CGPoint, tileSize: CGSize) {
@@ -357,7 +357,7 @@ struct TabCanvasView: View {
         // during a tile redraw; steady state is one tile).
         let maxTileArea: CGFloat = 3_200_000
         if store.horizontalScroll {
-            let desired = viewportSize.width + 1600
+            let desired = viewportSize.width + 800
             let areaCap = maxTileArea / max(1, layout.contentHeight)
             let tileWidth = min(
                 layout.contentWidth,
@@ -366,7 +366,7 @@ struct TabCanvasView: View {
             // Covering the viewport is a hard constraint: when
             // the area cap shrinks the tile, sacrifice left
             // margin before leaving the right edge blank.
-            let desiredOriginX = ((scrollOffset.x - 800) / 400)
+            let desiredOriginX = ((scrollOffset.x - 400) / 400)
                 .rounded(.down) * 400
             let minOriginX = max(
                 0, scrollOffset.x + viewportSize.width - tileWidth)
@@ -402,19 +402,19 @@ struct TabCanvasView: View {
                            height: layout.contentHeight))
         }
         let systemHeight = max(1, layout.systems[0].height)
-        let desired = viewportSize.height + 4 * systemHeight
+        let desired = viewportSize.height + 2 * systemHeight
         let areaCap = maxTileArea / max(1, layout.contentWidth)
         let tileHeight = min(
             layout.contentHeight,
             max(min(desired, areaCap),
                 min(layout.contentHeight,
                     viewportSize.height + systemHeight)))
-        // Two systems of margin above the viewport, the rest
-        // below -- but covering the viewport is a hard
-        // constraint: when the area cap shrinks the tile,
-        // sacrifice top margin before leaving the bottom blank.
+        // One system of margin above the viewport, one below --
+        // but covering the viewport is a hard constraint: when
+        // the area cap shrinks the tile, sacrifice top margin
+        // before leaving the bottom blank.
         let desiredOriginY = (floor(scrollOffset.y / systemHeight)
-            - 2) * systemHeight
+            - 1) * systemHeight
         let minOriginY = max(
             0, scrollOffset.y + viewportSize.height - tileHeight)
         let maxOriginY = max(
@@ -440,8 +440,11 @@ struct TabCanvasView: View {
             firstSystem = nearest
             lastSystem = nearest
         }
-        firstSystem = max(0, firstSystem - 1)
-        lastSystem = min(layout.systems.count - 1, lastSystem + 1)
+        // No +-1 system padding: those systems lie entirely
+        // outside the tile raster (all system content, lyrics and
+        // hairpins included, is inside the system height), so
+        // drawing them was pure clipped overdraw -- roughly two
+        // extra systems of text/path work per tile redraw.
         return (firstSystem...lastSystem,
                 layout.systems[firstSystem].firstMeasure
                     ... layout.systems[lastSystem].lastMeasure,
@@ -486,9 +489,7 @@ struct TabCanvasView: View {
             ?? (playback.isPlaying || playback.currentQuarter > 0
                 ? playback.currentMeasure
                 : store.selection.measureIndex)
-        guard let placement = layout.measures.first(where: {
-                $0.measureIndex == measure
-              }),
+        guard let placement = layout.measurePlacement(forMeasure: measure),
               let system = layout.system(forMeasure: measure)
         else { return .zero }
         return CGSize(
@@ -1673,9 +1674,7 @@ struct CursorOverlayView: View {
             }
         case .measureHighlight:
             let measureIndex = store.measureIndex(atQuarter: quarter)
-            if let placement = layout.measures.first(where: {
-                    $0.measureIndex == measureIndex
-                }),
+            if let placement = layout.measurePlacement(forMeasure: measureIndex),
                let system = layout.system(forMeasure: measureIndex) {
                 RoundedRectangle(cornerRadius: Theme.controlRadius)
                     .fill(Theme.playGreen.opacity(0.14))
@@ -1730,14 +1729,20 @@ private struct ScrollOffsetObserverMac: NSViewRepresentable {
 
     func updateNSView(_ nsView: NSView, context: Context) {
         context.coordinator.onOffset = onOffset
-        // Re-find on updates too: toggling scroll axes can replace
-        // the NSScrollView under a surviving observer view.
-        context.coordinator.attach(to: nsView)
+        // Re-find only when the enclosing scroll view actually
+        // changed (toggling scroll axes can replace it under a
+        // surviving observer view). This runs on every canvas
+        // body pass -- 15 Hz playback, ~33/s while scrolling --
+        // and used to enqueue an async ancestor walk each time.
+        if nsView.enclosingScrollView?.contentView
+            !== context.coordinator.clipView {
+            context.coordinator.attach(to: nsView)
+        }
     }
 
     final class Coordinator {
         var onOffset: (CGPoint) -> Void
-        private weak var clipView: NSClipView?
+        private(set) weak var clipView: NSClipView?
         private var token: NSObjectProtocol?
 
         init(onOffset: @escaping (CGPoint) -> Void) {
@@ -1817,12 +1822,25 @@ private struct ScrollOffsetObserverIOS: UIViewRepresentable {
 
     func updateUIView(_ uiView: UIView, context: Context) {
         context.coordinator.onOffset = onOffset
-        context.coordinator.attach(to: uiView)
+        // Same guard as macOS: only re-attach when the enclosing
+        // scroll view changed, not on every body pass.
+        var ancestor = uiView.superview
+        var enclosing: UIScrollView?
+        while let current = ancestor {
+            if let scroll = current as? UIScrollView {
+                enclosing = scroll
+                break
+            }
+            ancestor = current.superview
+        }
+        if enclosing !== context.coordinator.scrollView {
+            context.coordinator.attach(to: uiView)
+        }
     }
 
     final class Coordinator {
         var onOffset: (CGPoint) -> Void
-        private weak var scrollView: UIScrollView?
+        private(set) weak var scrollView: UIScrollView?
         private var observation: NSKeyValueObservation?
 
         init(onOffset: @escaping (CGPoint) -> Void) {

@@ -18,7 +18,11 @@ checks = {
     "in-tune glow": "shadow(color: inTune" in panels,
     "flat sharp indicators": "♭" in panels and "♯" in panels,
     "big note": "noteSize: CGFloat = 68" in panels and "size: noteSize" in panels,
-    "needle smoothing": "spring(response: 0.28" in panels,
+    "needle smoothing": "spring(response: 0.22" in panels
+        and "dampingFraction: 0.95" in panels,
+    "stabilized reading": "live.tunerReading" in panels
+        and "detectedFrequency" not in panels,
+    "no needle snap to center": "displayedCents = 0" not in panels,
     "string chips": "stringChips" in panels,
     "tip localized": ".tipTuner:" in loc,
 }
