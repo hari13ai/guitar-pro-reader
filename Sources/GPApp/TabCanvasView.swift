@@ -54,7 +54,15 @@ import UIKit
 ///   that one small layer redraws per frame.
 struct TabCanvasView: View {
     @ObservedObject var store: DocumentStore
-    @ObservedObject private var playback: PlaybackController
+    /// Deliberately NOT @ObservedObject: ObservableObject
+    /// invalidation is per-object, so observing playback
+    /// re-evaluated this whole view (layout resolve, LazyVStack
+    /// diff, row inputs, gestures) on every 15 Hz coarse
+    /// publish, even though the score only needs measure /
+    /// play-state transitions. Those arrive via `onReceive`
+    /// below, which fires without invalidating the body; the
+    /// cursor layer observes playback itself.
+    private let playback: PlaybackController
     @EnvironmentObject private var language: LanguageStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Follow/selection scrolling jumps instead of animating
@@ -72,11 +80,20 @@ struct TabCanvasView: View {
     /// explicitly before scrolling so the anchor is the target
     /// measure, not wherever the playhead happens to be.
     @State private var anchorMeasure: Int? = nil
+    /// Last follow-scroll target system + time, so a viewport
+    /// too small for the comfort band cannot retrigger an
+    /// animated scroll on every measure of the same system.
+    @State private var lastFollowSystem: Int? = nil
+    @State private var lastFollowTime = Date.distantPast
+    /// Previous play state, to act only on the playing->paused
+    /// transition (the $isPlaying publisher also delivers its
+    /// current value on subscribe).
+    @State private var wasPlaying = false
     @State private var layoutBox = TabLayoutBox()
 
     init(store: DocumentStore) {
         _store = ObservedObject(wrappedValue: store)
-        _playback = ObservedObject(wrappedValue: store.playback)
+        playback = store.playback
     }
 
     var body: some View {
@@ -95,25 +112,70 @@ struct TabCanvasView: View {
                        showsIndicators: true) {
                 if let track {
                     ZStack(alignment: .topLeading) {
-                        ScoreCanvasView(
-                            inputs: scoreInputs(visible: visible),
-                            track: track, layout: layout,
-                            index: resolved.index,
-                            measureStarts: store.measureStarts,
-                            totalQuarters: store.score.totalQuarters,
-                            measureCount: store.score.measureCount,
-                            chordTimeline: store.chordTimeline,
-                            feedback: store.feedback,
-                            preferFlats: store.preferFlats,
-                            keySignature: track.measures[safe:
-                                store.selection.measureIndex]?
-                                .keySignature ?? 0,
-                            tileOrigin: visible.tileOrigin,
-                            tileSize: visible.tileSize)
-                            .equatable()
-                            .offset(x: visible.tileOrigin.x,
-                                    y: visible.tileOrigin.y)
-                            .allowsHitTesting(false)
+                        if store.horizontalScroll {
+                            ScoreCanvasView(
+                                inputs: scoreInputs(visible: visible),
+                                track: track, layout: layout,
+                                index: resolved.index,
+                                measureStarts: store.measureStarts,
+                                totalQuarters: store.cachedTotalQuarters,
+                                measureCount: store.score.measureCount,
+                                chordTimeline: store.chordTimeline,
+                                feedback: store.feedback,
+                                preferFlats: store.preferFlats,
+                                keySignature: track.measures[safe:
+                                    store.selection.measureIndex]?
+                                    .keySignature ?? 0,
+                                tileOrigin: visible.tileOrigin,
+                                tileSize: visible.tileSize)
+                                .equatable()
+                                .offset(x: visible.tileOrigin.x,
+                                        y: visible.tileOrigin.y)
+                                .allowsHitTesting(false)
+                        } else {
+                            // Per-system virtualized rows (alphaTab/GP
+                            // model): LazyVStack only instantiates
+                            // rows near the viewport, each row is an
+                            // Equatable Canvas whose raster the
+                            // compositor translates while scrolling.
+                            // The previous single tile redrew ~7
+                            // systems synchronously on the main thread
+                            // every time scrolling crossed one system
+                            // boundary (~850 text/path ops), which
+                            // hitched manual scrolling on long scores
+                            // whether playing or not. Now crossing a
+                            // boundary creates at most one new row
+                            // (~1/7 the work), spread over the scroll.
+                            LazyVStack(spacing: 0) {
+                                ForEach(layout.systems, id: \.index) {
+                                    system in
+                                    ScoreCanvasView(
+                                        inputs: rowInputs(system: system),
+                                        track: track, layout: layout,
+                                        index: resolved.index,
+                                        measureStarts: store.measureStarts,
+                                        totalQuarters:
+                                            store.cachedTotalQuarters,
+                                        measureCount:
+                                            store.score.measureCount,
+                                        chordTimeline: store.chordTimeline,
+                                        feedback: store.feedback,
+                                        preferFlats: store.preferFlats,
+                                        keySignature: track.measures[safe:
+                                            system.firstMeasure]?
+                                            .keySignature ?? 0,
+                                        tileOrigin: CGPoint(
+                                            x: 0, y: system.y),
+                                        tileSize: CGSize(
+                                            width: layout.contentWidth,
+                                            height: system.height))
+                                        .equatable()
+                                        .allowsHitTesting(false)
+                                }
+                            }
+                            .frame(width: max(1, layout.contentWidth),
+                                   alignment: .topLeading)
+                        }
                         CursorOverlayView(store: store,
                                           playback: playback,
                                           layout: layout,
@@ -123,7 +185,7 @@ struct TabCanvasView: View {
                            height: max(1, layout.contentHeight))
                     .background(Theme.background)
                     .contentShape(Rectangle())
-                    .hoverTip(language.t(.tipScoreCanvas))
+                    .accessibilityHint(language.t(.tipScoreCanvas))
                     .focusable()
                     // Single tap: select beat + preview, fired
                     // immediately (audit B12: one tap handler).
@@ -158,22 +220,18 @@ struct TabCanvasView: View {
                                 dragStartMeasure = nil
                             })
                     .background {
-                        ZStack {
-                            GeometryReader { contentGeometry in
-                                Color.clear.preference(
-                                    key: TabScrollOffsetKey.self,
-                                    value: contentGeometry.frame(
-                                        in: .named("tabScroll")).origin)
-                            }
-                            // Primary offset source: observes the
-                            // enclosing platform scroll view, which
-                            // reports every scroll movement even
-                            // when SwiftUI geometry does not.
-                            ScrollOffsetObserver { offset in
-                                updateScrollOffset(offset)
-                            }
-                            .frame(width: 1, height: 1)
+                        // Offset source: observes the enclosing
+                        // platform scroll view, which reports every
+                        // scroll movement even when SwiftUI geometry
+                        // does not. (A GeometryReader+PreferenceKey
+                        // probe used to sit here as a second source;
+                        // its global frame changed on every scrolled
+                        // pixel, firing layout/preference work per
+                        // frame over the full-height document view.)
+                        ScrollOffsetObserver { offset in
+                            updateScrollOffset(offset)
                         }
+                        .frame(width: 1, height: 1)
                     }
                     .overlay(alignment: .topLeading) {
                         Color.clear.frame(width: 1, height: 1)
@@ -186,38 +244,53 @@ struct TabCanvasView: View {
                         .frame(maxWidth: .infinity, minHeight: 200)
                 }
             }
-            .coordinateSpace(name: "tabScroll")
             .background(Theme.background)
-            .onPreferenceChange(TabScrollOffsetKey.self) { origin in
-                // Second offset source (see header): values it
-                // delivers are current, it just may not deliver
-                // during a macOS scroll.
-                updateScrollOffset(CGPoint(x: -origin.x, y: -origin.y))
-            }
-            .onChange(of: playback.currentMeasure) { measure in
+            // Measure/play transitions via publishers, not
+            // observation: these fire once per measure / toggle
+            // without invalidating this view at the 15 Hz
+            // coarse-publish rate (see `playback` above). The
+            // closures capture layout/offset/viewport from the
+            // latest body pass, which is current whenever any
+            // of those inputs changed (each change re-renders).
+            .onReceive(playback.$currentMeasure) { measure in
                 guard store.followPlayback, playback.isPlaying,
                       let system = layout.system(forMeasure: measure)
                 else { return }
-                // Follow smoothly and only when the cursor system
-                // leaves the comfortable visible band, instead of
-                // re-centering (and jumping) on every measure.
+                // Follow only when the cursor system nears the
+                // edge it is heading for, instead of re-centering
+                // on every measure. The margin must stay well
+                // under the viewport: the old one-system-height
+                // predictive margin made the comfort band
+                // unsatisfiable whenever the viewport was under
+                // two systems tall (bottom panel open), so every
+                // measure retriggered a 0.45 s animated scroll.
                 let comfortablyVisible: Bool
                 if store.horizontalScroll {
                     let placement = layout.measurePlacement(forMeasure: measure)
                     let x = placement?.x ?? 0
+                    let margin = min(160, viewportSize.width * 0.2)
                     comfortablyVisible = x >= scrollOffset.x + 40
-                        && x <= scrollOffset.x + viewportSize.width - 160
+                        && x <= scrollOffset.x + viewportSize.width - margin
                 } else {
-                    // Predictive: start the 0.45 s scroll animation
-                    // when the cursor system is within one system
-                    // height of the bottom edge, so it completes
-                    // before the cursor actually leaves the screen
-                    // instead of chasing it after the fact.
+                    // Capped so a just-centered system always
+                    // satisfies the band (margin <= half the
+                    // slack around it), at any viewport height.
+                    let margin = min(60, max(0,
+                        (viewportSize.height - system.height) / 2))
                     comfortablyVisible = system.y >= scrollOffset.y - 20
-                        && system.y + system.height <= scrollOffset.y + viewportSize.height
-                                - system.height
+                        && system.y + system.height
+                            <= scrollOffset.y + viewportSize.height - margin
                 }
                 guard !comfortablyVisible else { return }
+                // One follow scroll per system per second at
+                // most, whatever the viewport geometry says.
+                let now = Date()
+                if lastFollowSystem == system.index,
+                   now.timeIntervalSince(lastFollowTime) < 1 {
+                    return
+                }
+                lastFollowSystem = system.index
+                lastFollowTime = now
                 anchorMeasure = measure
                 // Pre-position the tile at the scroll target so it
                 // is already drawn when the animation lands, even
@@ -229,16 +302,18 @@ struct TabCanvasView: View {
                 // previous measure while the tile is pre-positioned
                 // at the target (blank/misaligned score).
                 DispatchQueue.main.async {
-                    withAnimation(scrollAnimation(0.45)) {
+                    withAnimation(scrollAnimation(0.35)) {
                         proxy.scrollTo("cursorAnchor", anchor: .center)
                     }
                 }
             }
-            .onChange(of: playback.isPlaying) { playing in
+            .onReceive(playback.$isPlaying) { playing in
+                let wasPlayingBefore = wasPlaying
+                wasPlaying = playing
                 // Space pause returns the playhead to the start
                 // point without moving the selection; if that
                 // point is off-screen, bring it back into view.
-                guard !playing,
+                guard wasPlayingBefore, !playing,
                       let system = layout.system(
                         forMeasure: playback.currentMeasure)
                 else { return }
@@ -305,14 +380,14 @@ struct TabCanvasView: View {
 
     /// Single funnel for every scroll-offset source (platform
     /// scroll-view observer, preference probe, follow/selection
-    /// estimates). Quantized to 60 pt steps: the visible range only
+    /// estimates). Quantized to 120 pt steps: the visible range only
     /// changes at system granularity, so there is no need to
     /// re-evaluate this view per scrolled pixel.
     private func updateScrollOffset(_ offset: CGPoint) {
         guard offset.x.isFinite, offset.y.isFinite else { return }
         let quantized = CGPoint(
-            x: max(0, (offset.x / 60).rounded() * 60),
-            y: max(0, (offset.y / 60).rounded() * 60))
+            x: max(0, (offset.x / 120).rounded() * 120),
+            y: max(0, (offset.y / 120).rounded() * 120))
         if quantized != scrollOffset {
             scrollOffset = quantized
         }
@@ -482,13 +557,60 @@ struct TabCanvasView: View {
             tileHeight: Double(visible.tileSize.height))
     }
 
+    /// Inputs for one virtualized system row. Selection / range /
+    /// loop are scoped to the row so moving the selection redraws
+    /// at most two rows instead of every instantiated row.
+    private func rowInputs(system: TabLayout.SystemPosition)
+        -> ScoreCanvasView.Inputs {
+        let measures = system.firstMeasure...system.lastMeasure
+        let selectionInRow = measures.contains(
+            store.selection.measureIndex)
+        let rangeInRow = store.selectedMeasureRange.map {
+            $0.overlaps(measures)
+        } ?? false
+        let loopInRow = store.loopEnabled
+            && store.loopStartMeasure <= system.lastMeasure
+            && store.loopEndMeasure >= system.firstMeasure
+        return ScoreCanvasView.Inputs(
+            scoreRevision: store.scoreRevision,
+            trackIndex: store.selectedTrackIndex,
+            layoutKey: layoutBox.key,
+            visibleSystems: system.index...system.index,
+            visibleMeasures: measures,
+            showChords: store.showChords,
+            showStaff: store.showStaff,
+            showTechniques: store.showTechniques,
+            selection: selectionInRow ? store.selection
+                : Selection(measureIndex: -1),
+            selectedRange: rangeInRow
+                ? store.selectedMeasureRange : nil,
+            loopEnabled: loopInRow,
+            loopStartMeasure: store.loopStartMeasure,
+            loopEndMeasure: store.loopEndMeasure,
+            transpose: store.transpose,
+            capoSimulation: store.capoSimulation,
+            issueIndexes: store.issueMeasureIndexes,
+            feedbackVersion: store.feedback.verdictVersion,
+            feedbackEnabled: store.feedback.isEnabled,
+            tileOriginX: 0,
+            tileOriginY: system.y,
+            tileWidth: layoutBoxWidth,
+            tileHeight: system.height)
+    }
+
+    /// Content width of the cached layout (row tile width input).
+    private var layoutBoxWidth: Double {
+        layoutBox.cachedContentWidth
+    }
+
     /// Anchor for follow-scrolling, quantized to the current measure
     /// so it only moves when the measure changes.
     private func cursorAnchorOffset(layout: TabLayout) -> CGSize {
-        let measure = anchorMeasure
-            ?? (playback.isPlaying || playback.currentQuarter > 0
-                ? playback.currentMeasure
-                : store.selection.measureIndex)
+        // Every programmatic scroll sets anchorMeasure first;
+        // the selection is only the resting position. (Reading
+        // the playhead here would need this view to re-render
+        // on playback publishes, which it deliberately does not.)
+        let measure = anchorMeasure ?? store.selection.measureIndex
         guard let placement = layout.measurePlacement(forMeasure: measure),
               let system = layout.system(forMeasure: measure)
         else { return .zero }
@@ -1638,20 +1760,21 @@ struct CursorOverlayView: View {
     var stringCount: Int
 
     var body: some View {
+        // The layer is only as big as the cursor shape itself,
+        // positioned by offset from the score's top-leading
+        // corner (the parent ZStack alignment). It used to be
+        // framed at the full score size (contentWidth x
+        // contentHeight -- thousands of points tall on a long
+        // song), so every 60 fps cursor move updated a
+        // document-sized layer in the display list.
         TimelineView(.animation(minimumInterval: 1.0 / 60.0,
                                 paused: !playback.isPlaying)) { timeline in
             let quarter = playback.isPlaying
                 ? playback.interpolatedQuarter(at: timeline.date)
                 : playback.currentQuarter
-            ZStack(alignment: .topLeading) {
-                Color.clear
-                if playback.isPlaying || quarter > 0 {
-                    cursorShape(quarter: quarter)
-                }
+            if playback.isPlaying || quarter > 0 {
+                cursorShape(quarter: quarter)
             }
-            .frame(width: max(1, layout.contentWidth),
-                   height: max(1, layout.contentHeight),
-                   alignment: .topLeading)
         }
         .allowsHitTesting(false)
     }
@@ -1691,15 +1814,6 @@ struct CursorOverlayView: View {
         case .scrollOnly:
             EmptyView()
         }
-    }
-}
-
-/// Scroll-offset preference for visible-range culling.
-private struct TabScrollOffsetKey: PreferenceKey {
-    static var defaultValue: CGPoint = .zero
-    static func reduce(value: inout CGPoint,
-                       nextValue: () -> CGPoint) {
-        value = nextValue()
     }
 }
 
@@ -1914,6 +2028,7 @@ struct TabLayoutIndex {
 @MainActor
 final class TabLayoutBox {
     private(set) var key = ""
+    private(set) var cachedContentWidth: Double = 0
     private var cachedLayout: TabLayout?
     private var cachedIndex = TabLayoutIndex()
 
@@ -1960,6 +2075,7 @@ final class TabLayoutBox {
             index.chordEventsByMeasure[measure, default: []].append(event)
         }
         key = newKey
+        cachedContentWidth = layout.contentWidth
         cachedLayout = layout
         cachedIndex = index
         return (layout, index)

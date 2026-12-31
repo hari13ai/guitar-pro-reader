@@ -241,7 +241,7 @@ private var positionText: String {
     let current = store.score.seconds(atQuarter: displayQuarter,
                                       speed: store.speed)
     let total = store.score.seconds(
-        atQuarter: store.score.totalQuarters, speed: store.speed)
+        atQuarter: store.cachedTotalQuarters, speed: store.speed)
     func format(_ seconds: Double) -> String {
         let value = max(0, Int(seconds.rounded()))
         return String(format: "%d:%02d", value / 60, value % 60)

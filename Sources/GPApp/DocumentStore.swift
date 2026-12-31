@@ -221,6 +221,17 @@ final class DocumentStore: ObservableObject {
     /// body evaluation).
     private var issueIndexesByTrack: [Int: Set<Int>] = [:]
 
+    /// Total score length in quarters, O(1) from the cached
+    /// measure starts (`score.totalQuarters` rescans the first
+    /// track's measures; the LCD and tab rows read this inside
+    /// view bodies during playback).
+    var cachedTotalQuarters: Double {
+        guard let lastStart = measureStarts.last,
+              let lastMeasure = score.tracks.first?.measures.last
+        else { return score.totalQuarters }
+        return lastStart + lastMeasure.quarterNotes
+    }
+
     /// Binary-search measure lookup over the cached starts.
     func measureIndex(atQuarter quarter: Double) -> Int {
         var low = 0
@@ -449,7 +460,13 @@ final class DocumentStore: ObservableObject {
     }
 
     var canPlayOrExport: Bool {
-        !score.isPartiallyDecoded && score.noteCount > 0
+        // Cached total, not `score.noteCount`: that is a full
+        // 16-track scan and this getter runs inside view bodies
+        // (transport button x2 per 15 Hz playback publish, menu
+        // validation, export buttons) -- a top main-thread frame
+        // in the 2026-12-31 playback sample. `totalNoteCount` is
+        // refreshed with the score in `refreshDerived`.
+        !score.isPartiallyDecoded && totalNoteCount > 0
     }
 
     var sections: [(name: String, measureIndex: Int, quarter: Double)] {

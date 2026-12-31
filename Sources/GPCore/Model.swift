@@ -1018,6 +1018,30 @@ public struct Score: Codable, Equatable, Sendable {
     public var effectiveTempoMap: [TempoPoint] {
         // Re-clamp every point: tempo/tempoMap are public vars and
         // parsers assign them directly, bypassing the initializer.
+        // Fast path (playback hot path: the 60 fps cursor, LCD and
+        // every rendered beat convert through here; a 2026-12-31
+        // sample showed this getter as a top render-thread frame
+        // because it allocated + sorted on every call): a map that
+        // is already sorted, clamped and anchored at quarter 0 is
+        // returned as-is -- the slow path below would produce
+        // exactly these points. The scan is O(points) with no
+        // allocation; callers that convert in a loop should still
+        // hoist the map and use the `tempoMap:` overloads.
+        if let first = tempoMap.first, first.quarter == 0 {
+            var previousQuarter = 0.0
+            var alreadyEffective = true
+            for point in tempoMap {
+                if point.quarter < previousQuarter
+                    || point.quarter > 4_000_000
+                    || !point.quarter.isFinite
+                    || point.bpm != ScoreLimits.bpm(point.bpm) {
+                    alreadyEffective = false
+                    break
+                }
+                previousQuarter = point.quarter
+            }
+            if alreadyEffective { return tempoMap }
+        }
         let safeTempo = ScoreLimits.bpm(tempo)
         if tempoMap.isEmpty {
             return [TempoPoint(quarter: 0, bpm: safeTempo)]
@@ -1041,7 +1065,16 @@ public struct Score: Codable, Equatable, Sendable {
 
     /// Seconds from quarter 0 to `quarter` at the given speed multiplier.
     public func seconds(atQuarter quarter: Double, speed: Double = 1) -> Double {
-        let map = effectiveTempoMap
+        seconds(atQuarter: quarter, speed: speed,
+                tempoMap: effectiveTempoMap)
+    }
+
+    /// `seconds(atQuarter:speed:)` against a hoisted tempo map
+    /// (from `effectiveTempoMap`, non-empty and anchored at 0).
+    /// Loop callers (the renderer's per-beat conversion) pass the
+    /// map they resolved once instead of rebuilding it per beat.
+    public func seconds(atQuarter quarter: Double, speed: Double = 1,
+                        tempoMap map: [TempoPoint]) -> Double {
         var seconds = 0.0
         var previousQuarter = 0.0
         var previousBpm = map[0].bpm
@@ -1061,8 +1094,15 @@ public struct Score: Codable, Equatable, Sendable {
 
     /// Inverse of `seconds(atQuarter:speed:)`.
     public func quarter(atSeconds seconds: Double, speed: Double = 1) -> Double {
+        quarter(atSeconds: seconds, speed: speed,
+                tempoMap: effectiveTempoMap)
+    }
+
+    /// `quarter(atSeconds:speed:)` against a hoisted tempo map;
+    /// see `seconds(atQuarter:speed:tempoMap:)`.
+    public func quarter(atSeconds seconds: Double, speed: Double = 1,
+                        tempoMap map: [TempoPoint]) -> Double {
         let target = seconds * max(0.05, speed)
-        let map = effectiveTempoMap
         var elapsed = 0.0
         var previousQuarter = 0.0
         var previousBpm = map[0].bpm

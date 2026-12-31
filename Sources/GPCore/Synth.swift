@@ -182,6 +182,20 @@ public final class RenderSession: @unchecked Sendable {
     /// its premix level when it moves to its own plugin channel.
     private let masterGain: Float
     private let measureStarts: [Double]
+    /// Tempo map resolved once per session. Per-beat conversion
+    /// used to rebuild it (`score.seconds(atQuarter:)` x4 per
+    /// beat, for every beat of every track, per 4 s chunk --
+    /// renderTrack scanned the whole track and only then
+    /// window-filtered; a top render-thread frame in the
+    /// 2026-12-31 Shine On sample).
+    private let tempoMap: [TempoPoint]
+    /// `score.seconds(atQuarter: segment score start)` per plan
+    /// segment, hoisted out of the per-beat loop.
+    private let segmentStartSeconds: [Double]
+    /// Longest beat (quarters) among renderable tracks; bounds
+    /// how far before a window a beat can start and still sound
+    /// into it, for measure-range culling in renderTrack.
+    private let maxBeatQuarters: Double
     private let trackGain: [Int: Float]
     private let trackPan: [Int: (Float, Float)]
     private let trackTone: [Int: ToneSettings]
@@ -279,6 +293,11 @@ public final class RenderSession: @unchecked Sendable {
                 ?? audibleTracks + stemTracks)
             * options.accompanimentGain * 0.9)
         self.measureStarts = score.measureStartQuarters()
+        let tempoMap = score.effectiveTempoMap
+        self.tempoMap = tempoMap
+        self.segmentStartSeconds = plan.segments.map {
+            score.seconds(atQuarter: $0.1, tempoMap: tempoMap)
+        }
         let volumes = score.tracks.map(\.volume).sorted()
         let medianVolume = volumes.isEmpty ? 0.8 : volumes[volumes.count / 2]
         var gains: [Int: Float] = [:]
@@ -290,6 +309,18 @@ public final class RenderSession: @unchecked Sendable {
         let renderable = audibleTracks + stemTracks.filter {
             !audibleTracks.contains($0)
         }
+        var maxBeatQuarters = 0.0
+        for trackIndex in renderable {
+            for measure in score.tracks[trackIndex].measures {
+                for voice in measure.voices {
+                    for beat in voice {
+                        maxBeatQuarters = max(maxBeatQuarters,
+                                              beat.quarterNotes)
+                    }
+                }
+            }
+        }
+        self.maxBeatQuarters = maxBeatQuarters
         for trackIndex in renderable {
             let track = score.tracks[trackIndex]
             let tone = options.tones[trackIndex]
@@ -608,11 +639,27 @@ public final class RenderSession: @unchecked Sendable {
         let pitchOffset = trackPitchOffset[trackIndex] ?? 0
         var dry = [Float](repeating: 0, count: frameCount)
         var anyNote = false
+        // A beat can only pass the window filter below if it
+        // starts at or before windowEnd and no earlier than
+        // renderStart - max(7, beatSeconds + 3). beatSeconds is
+        // bounded by the longest beat at the slowest tempo, so
+        // measures outside that quarter span cannot sound in
+        // this window and are not scanned at all. (This used to
+        // scan every measure/beat of the track per 4 s chunk --
+        // 348 measures x 16 tracks -- converting each beat
+        // through a rebuilt tempo map before filtering.)
+        let minBpm = tempoMap.map(\.bpm).min() ?? 120
+        let tailBound = max(7, maxBeatQuarters * 60
+                            / max(1, minBpm) / max(0.05, speed) + 3)
 
-        for segment in plan.segments {
+        for (segmentIndex, segment) in plan.segments.enumerated() {
             let segmentStart = segment.1
             let segmentEnd = segment.1 + segment.2
             let segmentSecondsStart = segment.3
+            let segmentScoreStartSeconds =
+                segmentStartSeconds[safe: segmentIndex]
+                ?? score.seconds(atQuarter: segmentStart,
+                                 tempoMap: tempoMap)
             // Segment time span on the performance timeline.
             let segmentAbsStart = plan.countInSeconds + segmentSecondsStart
             let segmentAbsEnd = segmentAbsStart + segment.4
@@ -620,7 +667,58 @@ public final class RenderSession: @unchecked Sendable {
                 || segmentAbsStart > windowEnd {
                 continue
             }
-            for (measureIndex, measure) in track.measures.enumerated() {
+            // Quarter span that can sound in this window (the
+            // +/-1 quarter margin absorbs float rounding at the
+            // edges; the exact per-beat filter still applies).
+            let perfLow = max(segmentAbsStart, renderStart - tailBound)
+            let perfHigh = min(segmentAbsEnd, windowEnd)
+            if perfHigh < perfLow { continue }
+            let quarterLow = score.quarter(
+                atSeconds: segmentScoreStartSeconds
+                    + (perfLow - segmentAbsStart) * speed,
+                tempoMap: tempoMap) - 1
+            let quarterHigh = score.quarter(
+                atSeconds: segmentScoreStartSeconds
+                    + (perfHigh - segmentAbsStart) * speed,
+                tempoMap: tempoMap) + 1
+            // Measure range intersecting that span, by binary
+            // search over the cached measure starts.
+            var firstMeasure = 0
+            var lastMeasure = track.measures.count - 1
+            if !measureStarts.isEmpty, !track.measures.isEmpty {
+                var low = 0
+                var high = measureStarts.count - 1
+                var first = 0
+                while low <= high {
+                    let mid = (low + high) / 2
+                    if measureStarts[mid] <= quarterLow {
+                        first = mid
+                        low = mid + 1
+                    } else {
+                        high = mid - 1
+                    }
+                }
+                firstMeasure = min(first, lastMeasure)
+                if quarterHigh < (measureStarts.last ?? 0) {
+                    low = 0
+                    high = measureStarts.count - 1
+                    var last = 0
+                    while low <= high {
+                        let mid = (low + high) / 2
+                        if measureStarts[mid] <= quarterHigh {
+                            last = mid
+                            low = mid + 1
+                        } else {
+                            high = mid - 1
+                        }
+                    }
+                    lastMeasure = min(last, lastMeasure)
+                }
+            }
+            guard lastMeasure >= firstMeasure,
+                  !track.measures.isEmpty else { continue }
+            for measureIndex in firstMeasure...lastMeasure {
+                let measure = track.measures[measureIndex]
                 let measureStart = measureStarts[safe: measureIndex]
                     ?? Double(measureIndex * 4)
                 if measureStart + measure.quarterNotes <= segmentStart
@@ -635,10 +733,12 @@ public final class RenderSession: @unchecked Sendable {
                         if beat.isRest || beat.notes.isEmpty { continue }
                         if beatStart < segmentStart
                             || beatStart >= segmentEnd { continue }
+                        let beatStartScoreSeconds = score.seconds(
+                            atQuarter: beatStart, tempoMap: tempoMap)
                         let startSeconds = plan.countInSeconds
                             + segmentSecondsStart
-                            + (score.seconds(atQuarter: beatStart)
-                                - score.seconds(atQuarter: segmentStart))
+                            + (beatStartScoreSeconds
+                                - segmentScoreStartSeconds)
                                 / speed
                         // Window filter: skip notes that cannot sound
                         // in [renderStart, windowEnd]. The 7 s tail
@@ -646,8 +746,9 @@ public final class RenderSession: @unchecked Sendable {
                         // extend it. This also avoids decoding samples
                         // for notes outside the window.
                         let beatSeconds = (score.seconds(
-                            atQuarter: beatStart + beat.quarterNotes)
-                            - score.seconds(atQuarter: beatStart)) / speed
+                            atQuarter: beatStart + beat.quarterNotes,
+                            tempoMap: tempoMap)
+                            - beatStartScoreSeconds) / speed
                         if startSeconds > windowEnd { continue }
                         if startSeconds + max(7, beatSeconds + 3)
                             < renderStart { continue }
@@ -692,9 +793,9 @@ public final class RenderSession: @unchecked Sendable {
                                 ? (score.seconds(
                                     atQuarter: beatStart
                                         + beat.quarterNotes
-                                        + extraQuarters)
-                                    - score.seconds(
-                                        atQuarter: beatStart)) / speed
+                                        + extraQuarters,
+                                    tempoMap: tempoMap)
+                                    - beatStartScoreSeconds) / speed
                                 : beatSeconds
                             // Chord gain compensation: full-amp
                             // stacking made 5-note chord tracks
@@ -1375,7 +1476,8 @@ public enum Synth: Sendable {
                 lowpass += 0.35 * (delayed - lowpass)
                 line[index] = dry[frame] + lowpass * 0.35
                 output[frame] += lowpass * Float(tone.delayMix)
-                index = (index + 1) % delayFrames
+                index += 1
+                if index == delayFrames { index = 0 }
             }
         }
         if tone.reverb > 0.01 {
@@ -1390,6 +1492,11 @@ public enum Synth: Sendable {
         return output
     }
 
+    /// 6 delay-line passes over the sounding range per track
+    /// per chunk (top render-thread DSP in the 2026-12-31
+    /// sample). Index wrap is a compare, not a modulo: integer
+    /// division per frame x 6 passes x 16 tracks was pure waste
+    /// and the sequence is identical.
     private static func schroederReverb(_ input: [Float],
                                         rangeStart: Int, rangeEnd: Int,
                                         sampleRate: Double) -> [Float] {
@@ -1404,7 +1511,8 @@ public enum Synth: Sendable {
                 lowpass += 0.25 * (delayed - lowpass)
                 line[index] = input[frame] * 0.25 + lowpass * 0.78
                 output[frame] += delayed * 0.25
-                index = (index + 1) % length
+                index += 1
+                if index == length { index = 0 }
             }
         }
         for time in [0.005, 0.0017] {
@@ -1416,7 +1524,8 @@ public enum Synth: Sendable {
                 let value = output[frame] + delayed * 0.5
                 line[index] = value
                 output[frame] = delayed - value * 0.5
-                index = (index + 1) % length
+                index += 1
+                if index == length { index = 0 }
             }
         }
         return output

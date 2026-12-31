@@ -2748,15 +2748,28 @@ private struct ChannelStrip<Preset: View, PluginStatus: View,
     }
 }
 
+/// A level meter plus the play state that keeps its clock
+/// running. This tiny wrapper is the only playback observer in
+/// the mixer: observing playback in MixerPanel itself
+/// re-evaluated every channel strip (16 on Shine On: preset
+/// menus, plugin status, pan/fader rows) on every 15 Hz
+/// coarse publish, although strips only need `isPlaying` to
+/// gate the meter clock. The meters self-drive at 60 fps
+/// (TimelineView + MeterBallistics), so they attack on the
+/// note and fall smoothly between notes instead of flashing
+/// with the coarse publish.
+private struct PlaybackLevelMeter: View {
+    @ObservedObject var playback: PlaybackController
+    var target: (Date) -> Double
+
+    var body: some View {
+        VerticalLevelMeter(target: target,
+                           active: playback.isPlaying)
+    }
+}
+
 struct MixerPanel: View {
     @ObservedObject var store: DocumentStore
-    /// Observing playback here keeps strip redraws inside the
-    /// mixer panel instead of invalidating the whole window. The
-    /// meters themselves self-drive at 60 fps (TimelineView +
-    /// MeterBallistics, sampling the interpolated playhead), so
-    /// they attack on the note and fall smoothly between notes
-    /// instead of flashing with the coarse (~15 Hz) publish.
-    @ObservedObject private var playback: PlaybackController
     /// Plugin status rows (names/bypass/latency) refresh when
     /// any track chain changes or latency is repolled.
     @ObservedObject private var plugins: PluginHost
@@ -2764,7 +2777,6 @@ struct MixerPanel: View {
 
     init(store: DocumentStore) {
         _store = ObservedObject(wrappedValue: store)
-        _playback = ObservedObject(wrappedValue: store.playback)
         _plugins = ObservedObject(wrappedValue: store.plugins)
     }
 
@@ -2818,11 +2830,14 @@ struct MixerPanel: View {
             faderRow(value: store.effectiveTrackVolume(
                          trackIndex: index),
                      range: 0...1.2,
-                     levelTarget: { date in
-                         store.level(
-                             trackIndex: index,
-                             atQuarter: store.playback
-                                 .interpolatedQuarter(at: date))
+                     // No interpolatedQuarter here: level()
+                     // reads the render session's peak envelope
+                     // at the playhead itself, so the old call
+                     // was pure waste per meter per frame (and,
+                     // before the latency cache, a synchronous
+                     // CoreAudio IPC per meter per frame).
+                     levelTarget: { _ in
+                         store.level(trackIndex: index)
                      },
                      accessibility: language.t(.volume),
                      onCommit: {
@@ -3080,8 +3095,8 @@ struct MixerPanel: View {
                     get: { value }, set: { onChange($0) }),
                     range: range, format: "%.0f", scale: 100,
                     directRightClick: false, onCommit: onCommit)
-            VerticalLevelMeter(target: levelTarget,
-                               active: playback.isPlaying)
+            PlaybackLevelMeter(playback: store.playback,
+                               target: levelTarget)
                 .frame(width: LayoutGrid.gap)
                 .accessibilityLabel(language.t(.level))
         }
@@ -3343,7 +3358,11 @@ struct SettingsPanel: View {
 
 // MARK: - Chord panel (bottom tab)
 
-struct ChordPanel: View {
+/// Current-chord column: the only part of the chord panel
+/// that follows the playhead, so it is the only playback
+/// observer -- the chord library grid beside it no longer
+/// re-evaluates on every 15 Hz coarse publish.
+private struct CurrentChordColumn: View {
     @ObservedObject var store: DocumentStore
     @ObservedObject private var playback: PlaybackController
     @EnvironmentObject private var language: LanguageStore
@@ -3353,36 +3372,42 @@ struct ChordPanel: View {
         _playback = ObservedObject(wrappedValue: store.playback)
     }
 
-    private var quarter: Double {
-        playback.isPlaying
-            ? playback.currentQuarter : store.selectionQuarter
-    }
-
     var body: some View {
+        let quarter = playback.isPlaying
+            ? playback.currentQuarter : store.selectionQuarter
         let event = ChordTimeline.current(in: store.chordTimeline,
                                           atQuarter: quarter)
         let flat = store.preferFlats
-        HStack(alignment: .top, spacing: LayoutGrid.gap) {
-            VStack(spacing: 3) {
-                Text(language.t(.currentChord))
-                    .font(Theme.metadata)
-                    .foregroundColor(Theme.secondaryText)
-                Text(event.map {
-                    TabCanvasView.transposeChordName(
-                        $0.name, by: store.transpose + store.capoSimulation,
-                        preferFlats: flat)
-                } ?? "—")
-                    .font(.title3.bold())
-                    .foregroundColor(Theme.chord)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.65)
-                if let event, !event.frets.isEmpty {
-                    ChordDiagramView(frets: event.frets,
-                                     baseFret: max(1, event.baseFret))
-                        .frame(width: 92, height: 80)
-                }
+        VStack(spacing: 3) {
+            Text(language.t(.currentChord))
+                .font(Theme.metadata)
+                .foregroundColor(Theme.secondaryText)
+            Text(event.map {
+                TabCanvasView.transposeChordName(
+                    $0.name, by: store.transpose + store.capoSimulation,
+                    preferFlats: flat)
+            } ?? "—")
+                .font(.title3.bold())
+                .foregroundColor(Theme.chord)
+                .lineLimit(1)
+                .minimumScaleFactor(0.65)
+            if let event, !event.frets.isEmpty {
+                ChordDiagramView(frets: event.frets,
+                                 baseFret: max(1, event.baseFret))
+                    .frame(width: 92, height: 80)
             }
-            .frame(width: 110)
+        }
+        .frame(width: 110)
+    }
+}
+
+struct ChordPanel: View {
+    @ObservedObject var store: DocumentStore
+    @EnvironmentObject private var language: LanguageStore
+
+    var body: some View {
+        HStack(alignment: .top, spacing: LayoutGrid.gap) {
+            CurrentChordColumn(store: store)
             Rectangle().fill(Theme.hairline).frame(width: 1)
             VStack(alignment: .leading, spacing: LayoutGrid.gap) {
                 HStack(spacing: 14) {

@@ -178,9 +178,18 @@ final class PlaybackController: ObservableObject {
         // Cursor follows the sound actually heard: subtract the
         // output device latency (alphaTab does the same), so the
         // playhead does not run ahead of the audio on sound cards.
+        // The latency is the cached value, never a live query:
+        // `presentationLatency` is a synchronous CoreAudio IPC
+        // (dispatch barrier + mach_msg to the HAL proxy), and
+        // reading it here blocked the main thread for ~13% of a
+        // 2026-12-31 playback sample (208/1539 samples, sound
+        // card attached) at 60 fps from the cursor layer alone.
+        // It only changes when the engine/device changes, which
+        // is exactly when the cache is refreshed (engine start /
+        // graph rebuild / device switch / configuration change).
         var elapsed = (sampleElapsedSeconds()
             ?? date.timeIntervalSince(startedAt))
-            - engine.outputNode.presentationLatency
+            - cachedPresentationLatency
         if loop, plan.totalSeconds > 0 {
             elapsed = elapsed.truncatingRemainder(
                 dividingBy: plan.totalSeconds)
@@ -196,6 +205,21 @@ final class PlaybackController: ObservableObject {
     /// selected, no sound" bug), so every new engine and every
     /// engine start re-applies and read-back-verifies it.
     private var selectedOutputDeviceID: UInt32?
+    /// Output latency for the cursor, queried once per
+    /// engine/device configuration (see interpolatedQuarter).
+    /// Nil = not yet queried for the current engine; refreshed
+    /// by `startEngineIfNeeded` once the engine is running.
+    private var cachedPresentationLatencyValue: Double?
+    private var cachedPresentationLatency: Double {
+        cachedPresentationLatencyValue ?? 0
+    }
+    /// One live latency query, for engine/device transitions
+    /// only -- never from the per-frame cursor path.
+    private func refreshPresentationLatency() {
+        let latency = engine.outputNode.presentationLatency
+        cachedPresentationLatencyValue =
+            latency.isFinite ? max(0, latency) : 0
+    }
     private var configurationChangeObserver: NSObjectProtocol?
     private var player = AVAudioPlayerNode()
     private var previewPlayer = AVAudioPlayerNode()
@@ -571,6 +595,9 @@ final class PlaybackController: ObservableObject {
 
     private func buildGraph() {
         engine = AVAudioEngine()
+        // Fresh engine: the old engine's latency no longer
+        // applies; re-queried on the next engine start.
+        cachedPresentationLatencyValue = nil
         player = AVAudioPlayerNode()
         previewPlayer = AVAudioPlayerNode()
         engine.attach(player)
@@ -1089,6 +1116,7 @@ final class PlaybackController: ObservableObject {
     func setOutputDevice(_ deviceID: UInt32?) {
         #if os(macOS)
         selectedOutputDeviceID = deviceID
+        cachedPresentationLatencyValue = nil
         let wasRunning = engine.isRunning
         if wasRunning { engine.stop() }
         // Verified here for immediate feedback; the restart
@@ -1143,10 +1171,15 @@ final class PlaybackController: ObservableObject {
     /// our own setOutputDevice lands in the matching branch
     /// with the engine running, so it is a no-op, not a loop.
     private func handleEngineConfigurationChange() {
+        // Device/route changed under us: the cached cursor
+        // latency is stale even when the bound device still
+        // matches the selection (system-default switch).
+        cachedPresentationLatencyValue = nil
         let bound = AudioDeviceManager.currentDevice(
             on: engine.outputNode)
         if bound == selectedOutputDeviceID
             || selectedOutputDeviceID == nil {
+            if engine.isRunning { refreshPresentationLatency() }
             if isPlaying, !isPaused, !engine.isRunning {
                 if startEngineIfNeeded() {
                     playAllPlayers()
@@ -1283,6 +1316,11 @@ final class PlaybackController: ObservableObject {
             reportEngineFailure("audio-engine-not-running",
                                 notify: reportFailure)
             return false
+        }
+        // Query the output latency once for this engine/device
+        // configuration; the 60 fps cursor reads the cache.
+        if cachedPresentationLatencyValue == nil {
+            refreshPresentationLatency()
         }
         if engineError != nil { engineError = nil }
         return true

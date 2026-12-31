@@ -251,10 +251,22 @@ final class SampleLibrary: NoteSampleProvider, @unchecked Sendable {
         // different drum (crash must never play the ride sample);
         // an unmatched drum falls back to the synth kit, which
         // voices every GM pitch.
-        let roots = Array(Set(entries.map(\.root))).sorted()
-        guard let root = roots.min(by: {
-            abs($0 - pitch) < abs($1 - pitch)
-        }) else { return nil }
+        // Allocation-free scan: entries are sorted by (root,
+        // layer) at load, and this runs per rendered note on
+        // parallel render threads -- it used to build a Set,
+        // sort roots and layers, and filter on every note.
+        // Ties keep the lower root, as the old sorted-min did.
+        var root = entries[0].root
+        var rootDistance = abs(root - pitch)
+        var previousRoot = root
+        for candidate in entries where candidate.root != previousRoot {
+            previousRoot = candidate.root
+            let distance = abs(candidate.root - pitch)
+            if distance < rootDistance {
+                root = candidate.root
+                rootDistance = distance
+            }
+        }
         if isPercussion, root != pitch { return nil }
         // Beyond +-6 semitones a shifted sample stops sounding like
         // the instrument (Shine On had +15/-12); fall back to the
@@ -262,22 +274,35 @@ final class SampleLibrary: NoteSampleProvider, @unchecked Sendable {
         if !isPercussion, abs(root - pitch) > 6 { return nil }
         // Velocity layer across however many layers this root has
         // (2-4 in the upgraded library): velocity 1...127 maps
-        // evenly onto the layer range.
-        let layers = entries.filter { $0.root == root }
-            .map(\.layer).sorted()
-        let wantedLayer: Int
-        if layers.count <= 1 {
-            wantedLayer = layers.first ?? 0
+        // evenly onto the layer range. The root's entries are
+        // contiguous and layer-sorted.
+        var firstForRoot: BundledEntry?
+        var layerCount = 0
+        for candidate in entries where candidate.root == root {
+            if firstForRoot == nil { firstForRoot = candidate }
+            layerCount += 1
+        }
+        guard let firstForRoot else { return nil }
+        let wantedIndex: Int
+        if layerCount <= 1 {
+            wantedIndex = 0
         } else {
             let fraction = Double(max(1, min(127, velocity)) - 1) / 126
-            let index = min(layers.count - 1,
-                            Int(fraction * Double(layers.count)))
-            wantedLayer = layers[index]
+            wantedIndex = min(layerCount - 1,
+                              Int(fraction * Double(layerCount)))
+        }
+        var wantedLayer = firstForRoot.layer
+        var seenForRoot = 0
+        for candidate in entries where candidate.root == root {
+            if seenForRoot == wantedIndex {
+                wantedLayer = candidate.layer
+                break
+            }
+            seenForRoot += 1
         }
         let entry = entries.first {
             $0.root == root && $0.layer == wantedLayer
-        } ?? entries.first { $0.root == root }
-        guard let entry else { return nil }
+        } ?? firstForRoot
         // Drums play at native pitch (web playbackRate = 1).
         // Choir/pad samples measure ~20 cents flat, so the
         // declared root sits 0.2 semitone BELOW the nominal
