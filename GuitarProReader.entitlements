@@ -10,12 +10,19 @@
            "damaged" and refuse to open it at all.
          - Without the sandbox, third-party AU plugins load in-process
            with their Cocoa UI; no audio-unit-host exception needed.
-         Microphone access is TCC via NSMicrophoneUsageDescription. -->
+         Microphone access is TCC via NSMicrophoneUsageDescription,
+         but Hardened Runtime additionally requires the
+         audio-input resource entitlement below; without it macOS
+         never shows the TCC prompt and the app never appears in
+         Privacy & Security > Microphone. -->
     <!-- Hardened Runtime library validation would refuse in-process
          AUs signed by a different team. Standard DAW entitlement;
          hardened-runtime exception, not restricted, ad-hoc accepts. -->
     <key>com.apple.security.cs.disable-library-validation</key><true/>
     <!-- Some AUs JIT-compile (script/DSP engines) in-process. -->
     <key>com.apple.security.cs.allow-jit</key><true/>
+    <!-- Hardened Runtime resource access: microphone / audio
+         interface input (practice monitor, tuner, feedback). -->
+    <key>com.apple.security.device.audio-input</key><true/>
 </dict>
 </plist>

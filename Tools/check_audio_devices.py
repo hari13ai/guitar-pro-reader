@@ -278,6 +278,21 @@ check(live.count("#if os(macOS)") >= 4,
 check("#if os(macOS)\nimport CoreAudio\n#endif" in playback,
       "Playback CoreAudio import not macOS-gated")
 
+# --- 6. Microphone TCC: usage description + hardened-runtime
+#        audio-input entitlement + requestAccess call site.
+#        Missing entitlement = no prompt, app absent from
+#        Privacy & Security > Microphone (user-hit bug). ---
+check("NSMicrophoneUsageDescription" in read("Info.plist"),
+      "Info.plist missing NSMicrophoneUsageDescription")
+check("<key>com.apple.security.device.audio-input</key><true/>"
+      in read("GuitarProReader.entitlements"),
+      "entitlements missing hardened-runtime audio-input")
+check("AVCaptureDevice.requestAccess(for: .audio)" in live,
+      "LiveAudio missing microphone requestAccess")
+check("ENABLE_HARDENED_RUNTIME[sdk=macosx*]\" = YES"
+      in read("GuitarProReader.xcodeproj/project.pbxproj"),
+      "hardened runtime setting changed; recheck entitlements")
+
 if errors:
     print("check_audio_devices: FAIL")
     for e in errors:
