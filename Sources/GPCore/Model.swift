@@ -27,7 +27,7 @@ extension String {
 /// Int(Double) conversion or blow up an export allocation.
 public enum ScoreLimits {
     public static let maxDots = 3
-    public static let minBpm = 10.0
+    public static let minBpm = 20.0
     public static let maxBpm = 400.0
     public static let maxNumerator = 32
     public static let validDenominators: Set<Int> =

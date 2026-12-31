@@ -198,6 +198,12 @@ public enum GpifParser {
                         }
                     }
                 }
+                // Measure(voices: []) normalizes to one empty
+                // voice ([[]]), so appended parsed voices land
+                // after that empty shell; drop empty voices or
+                // voice 0 (and Measure.beats) stays empty and
+                // hides the real beats in voice 1.
+                measure.voices.removeAll { $0.isEmpty }
                 if measure.voices.isEmpty {
                     measure.voices = [[Beat(duration: .whole, isRest: true)]]
                 }
