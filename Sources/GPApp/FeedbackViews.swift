@@ -6,6 +6,7 @@ import AppKit
 /// Bilingual literal for the take/calibration panels. Proper
 /// LKey entries belong in Localization.swift; until that file
 /// is in scope these follow the same zh/en resolution.
+@MainActor
 private func bi(_ language: LanguageStore,
                 _ zh: String, _ en: String) -> String {
     language.resolved == .chinese ? zh : en
