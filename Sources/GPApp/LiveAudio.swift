@@ -56,17 +56,17 @@ struct AudioOverloadNotice: Equatable, Sendable {
 
 /// Device enumeration and selection.
 ///
-/// macOS: CoreAudio HAL enumeration. A single device (or the same
-/// device for input and output) is set directly on the engine's
-/// I/O audio units (kAudioOutputUnitProperty_CurrentDevice) and
-/// read back, because AVAudioEngine silently ignores a non-default
-/// input device: its input node stays bound to the internal
-/// CADefaultDeviceAggregate and delivers no level. When input and
-/// output are different devices, a private aggregate device
-/// wrapping both (Ardour's CoreAudio backend does the same) is
-/// created and both I/O nodes point at it, so one clock domain
-/// drives capture and playback. Every set is verified by reading
-/// the current device back; failures are reported, never silent.
+/// macOS: CoreAudio HAL enumeration. Live monitoring follows
+/// REAPER's device model (see CoreAudioDuplexMonitor): one
+/// duplex HAL device — the selected device itself, or a private
+/// aggregate when input and output differ — driven by a single
+/// IOProc. AVAudioEngine is not used for live input at all: its
+/// input node cannot be retargeted to a non-default device (the
+/// set returns noErr and reads back, yet the engine keeps
+/// reading its internal CADefaultDeviceAggregate, delivering no
+/// level and no monitor sound). Playback output selection still
+/// binds the playback engine's output node with read-back
+/// verification; failures are reported, never silent.
 /// iOS: AVAudioSession inputs/routes; output follows the system route
 /// (Apple does not allow forcing an output device).
 enum AudioDeviceManager {
@@ -164,15 +164,17 @@ enum AudioDeviceManager {
     }
 
     /// Create a private aggregate device wrapping a separate
-    /// input and output device (Ardour CoreAudio backend logic).
-    /// The output device is the main sub-device / clock source
-    /// and is listed first, so the aggregate's output channels
-    /// start with the output device's channels (the main mixer
-    /// feeds aggregate channels 1-2); the input device follows,
-    /// so its input channels are offset by however many input
-    /// channels the output device has. Drift compensation is on
-    /// for the input device only: the clock source must not
-    /// drift-compensate against itself. Private, so it never
+    /// input and output device (REAPER's one-device model;
+    /// Ardour/JACK CoreAudio backends do the same internally).
+    /// The input device is the main sub-device / clock source
+    /// and is listed first, so the aggregate's input channels
+    /// start with the input device's channels; the output
+    /// device follows, so its output channels are offset by
+    /// however many output channels the input device has.
+    /// Drift compensation is on for the output device only:
+    /// the clock source must not drift-compensate against
+    /// itself, and captured audio is never resampled. Private,
+    /// so it never
     /// appears in Audio MIDI Setup or other apps. Returns the
     /// aggregate device id, or nil with the OSStatus.
     /// The caller owns it and must destroyAggregate it.
@@ -190,14 +192,14 @@ enum AudioDeviceManager {
                 + UUID().uuidString,
             kAudioAggregateDeviceIsPrivateKey: true,
             kAudioAggregateDeviceIsStackedKey: false,
-            kAudioAggregateDeviceMainSubDeviceKey: outputUID,
+            kAudioAggregateDeviceMainSubDeviceKey: inputUID,
             kAudioAggregateDeviceSubDeviceListKey: [
                 [
-                    kAudioSubDeviceUIDKey: outputUID,
+                    kAudioSubDeviceUIDKey: inputUID,
                     kAudioSubDeviceDriftCompensationKey: false,
                 ],
                 [
-                    kAudioSubDeviceUIDKey: inputUID,
+                    kAudioSubDeviceUIDKey: outputUID,
                     kAudioSubDeviceDriftCompensationKey: true,
                 ],
             ],
@@ -422,7 +424,7 @@ enum AudioDeviceManager {
         return name as String
     }
 
-    private static func channelCount(_ deviceID: AudioDeviceID,
+    static func channelCount(_ deviceID: AudioDeviceID,
                                      input: Bool) -> Int {
         var address = AudioObjectPropertyAddress(
             mSelector: kAudioDevicePropertyStreamConfiguration,
@@ -608,6 +610,36 @@ final class AnalysisRingBuffer: @unchecked Sendable {
         return false
     }
 
+    /// Tap-side write of already-extracted mono (HAL duplex
+    /// path). Same backpressure contract as `write`.
+    func writeMono(_ samples: UnsafePointer<Float>, frames: Int,
+                   rate: Double) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        if rate != sampleRate {
+            readIndex = 0
+            writeIndex = 0
+            count = 0
+            sampleRate = rate
+        }
+        let capacity = storage.count
+        for frame in 0..<frames {
+            if count == capacity {
+                readIndex = (readIndex + 1) % capacity
+                count -= 1
+                droppedFrames += 1
+            }
+            storage[writeIndex] = samples[frame]
+            writeIndex = (writeIndex + 1) % capacity
+            count += 1
+        }
+        if !drainScheduled, count > 0 {
+            drainScheduled = true
+            return true
+        }
+        return false
+    }
+
     /// Analysis-side drain of up to `maxFrames` into `scratch`
     /// (resized by the caller once; no per-drain allocation in
     /// the ring itself). Returns frames copied (0 = empty, drain
@@ -660,6 +692,574 @@ final class AnalysisRingBuffer: @unchecked Sendable {
 final class AnalysisScratch: @unchecked Sendable {
     var samples = [Float](repeating: 0, count: 8192)
 }
+
+#if os(macOS)
+/// Live monitor parameters read by the HAL IO thread once per
+/// block. Gains/gate/PDC change while monitoring (fader drags);
+/// everything structural (device, channel, preset, delay/reverb
+/// amounts) restarts the chain, exactly like REAPER applying
+/// device settings.
+final class MonitorLiveParams: @unchecked Sendable {
+    private let lock = NSLock()
+    private var inputGain: Float = 1
+    private var guitarVolume: Float = 1
+    private var gateThreshold: Double = 0
+    private var pdcSeconds: Double = 0
+
+    func update(inputGain: Float, guitarVolume: Float,
+                gateThreshold: Double, pdcSeconds: Double) {
+        lock.lock()
+        self.inputGain = inputGain
+        self.guitarVolume = guitarVolume
+        self.gateThreshold = gateThreshold
+        self.pdcSeconds = pdcSeconds
+        lock.unlock()
+    }
+
+    func snapshot() -> (inputGain: Float, guitarVolume: Float,
+                        gateThreshold: Double, pdcSeconds: Double) {
+        lock.lock()
+        defer { lock.unlock() }
+        return (inputGain, guitarVolume, gateThreshold, pdcSeconds)
+    }
+}
+
+/// One RBJ biquad section, state confined to the IO thread.
+struct MonitorBiquad {
+    var b0: Float = 1, b1: Float = 0, b2: Float = 0
+    var a1: Float = 0, a2: Float = 0
+    private var x1: Float = 0, x2: Float = 0
+    private var y1: Float = 0, y2: Float = 0
+
+    mutating func process(_ x: Float) -> Float {
+        let y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2
+        x2 = x1; x1 = x
+        y2 = y1; y1 = y
+        return y
+    }
+
+    static func highPass(frequency: Double, q: Double,
+                         sampleRate: Double) -> MonitorBiquad {
+        let w = 2 * Double.pi * frequency / sampleRate
+        let alpha = sin(w) / (2 * q)
+        let c = cos(w)
+        let a0 = 1 + alpha
+        return MonitorBiquad(
+            b0: Float((1 + c) / 2 / a0), b1: Float(-(1 + c) / a0),
+            b2: Float((1 + c) / 2 / a0),
+            a1: Float(-2 * c / a0), a2: Float((1 - alpha) / a0))
+    }
+
+    static func lowPass(frequency: Double, q: Double,
+                        sampleRate: Double) -> MonitorBiquad {
+        let w = 2 * Double.pi * frequency / sampleRate
+        let alpha = sin(w) / (2 * q)
+        let c = cos(w)
+        let a0 = 1 + alpha
+        return MonitorBiquad(
+            b0: Float((1 - c) / 2 / a0), b1: Float((1 - c) / a0),
+            b2: Float((1 - c) / 2 / a0),
+            a1: Float(-2 * c / a0), a2: Float((1 - alpha) / a0))
+    }
+
+    static func highShelf(frequency: Double, gainDb: Double,
+                          sampleRate: Double) -> MonitorBiquad {
+        let a = pow(10, gainDb / 40)
+        let w = 2 * Double.pi * frequency / sampleRate
+        let alpha = sin(w) / 2 * sqrt(2)
+        let c = cos(w)
+        let root = 2 * sqrt(a) * alpha
+        let a0 = (a + 1) - (a - 1) * c + root
+        return MonitorBiquad(
+            b0: Float(a * ((a + 1) + (a - 1) * c + root) / a0),
+            b1: Float(-2 * a * ((a - 1) + (a + 1) * c) / a0),
+            b2: Float(a * ((a + 1) + (a - 1) * c - root) / a0),
+            a1: Float(2 * ((a - 1) - (a + 1) * c) / a0),
+            a2: Float(((a + 1) - (a - 1) * c - root) / a0))
+    }
+
+    static func peaking(frequency: Double, gainDb: Double,
+                        q: Double,
+                        sampleRate: Double) -> MonitorBiquad {
+        let a = pow(10, gainDb / 40)
+        let w = 2 * Double.pi * frequency / sampleRate
+        let alpha = sin(w) / (2 * q)
+        let c = cos(w)
+        let a0 = 1 + alpha / a
+        return MonitorBiquad(
+            b0: Float((1 + alpha * a) / a0),
+            b1: Float(-2 * c / a0),
+            b2: Float((1 - alpha * a) / a0),
+            a1: Float(-2 * c / a0),
+            a2: Float((1 - alpha / a) / a0))
+    }
+}
+
+/// REAPER-model CoreAudio duplex monitor (macOS).
+///
+/// REAPER's CoreAudio backend opens ONE device for input and
+/// output (an aggregate device when they differ, created in
+/// Audio MIDI Setup or by the app) and runs a single HAL IOProc:
+/// the callback receives the device's input buffers and fills
+/// its output buffers in the same cycle. It never routes live
+/// input through AVAudioEngine, whose input node cannot be
+/// retargeted to a non-default device: setting
+/// kAudioOutputUnitProperty_CurrentDevice returns noErr and even
+/// reads back the requested device, yet the engine keeps reading
+/// its internal CADefaultDeviceAggregate — selectable device, no
+/// input level, no monitor output, no error. That is the bug
+/// this replaces; Ardour/JACK CoreAudio backends likewise drive
+/// the HAL device directly with an aggregate for split devices.
+///
+/// Chain per block: extract chosen input channel (or mono mix of
+/// the input device's channels only) -> raw tap for analysis ->
+/// input gain -> preset EQ/drive -> delay -> reverb -> hosted AU
+/// effects (renderBlock) -> PDC delay -> monitor volume/gate ->
+/// output channels 1-2 of the output device (offset inside an
+/// aggregate). Bypass preset with no delay/reverb is flat
+/// passthrough. All buffers are preallocated; the IO thread
+/// allocates nothing.
+final class CoreAudioDuplexMonitor: @unchecked Sendable {
+    private let deviceID: AudioDeviceID
+    private let inputChannelOffset: Int
+    private let inputDeviceChannels: Int
+    private let selectedChannel: Int
+    private let outputChannelOffset: Int
+    private let sampleRate: Double
+    private let preset: LiveAudioController.MonitorPreset
+    private let delayMix: Double
+    private let delayTime: Double
+    private let reverbMix: Double
+    private let params: MonitorLiveParams
+    private let pluginUnits: [AVAudioUnit]
+    private let onInput: (UnsafePointer<Float>, Int, Double) -> Void
+    var onDeviceChange: (() -> Void)?
+
+    private var ioProcID: AudioDeviceIOProcID?
+    private var listenerBlock: AudioObjectPropertyListenerBlock?
+    private var aliveAddress = AudioObjectPropertyAddress(
+        mSelector: kAudioDevicePropertyDeviceIsAlive,
+        mScope: kAudioObjectPropertyScopeGlobal,
+        mElement: kAudioObjectPropertyElementMain)
+    private var rateAddress = AudioObjectPropertyAddress(
+        mSelector: kAudioDevicePropertyNominalSampleRate,
+        mScope: kAudioObjectPropertyScopeGlobal,
+        mElement: kAudioObjectPropertyElementMain)
+
+    private let maxFrames = 8192
+    private let mono: UnsafeMutablePointer<Float>
+    private let inL: UnsafeMutablePointer<Float>
+    private let inR: UnsafeMutablePointer<Float>
+    private let outL: UnsafeMutablePointer<Float>
+    private let outR: UnsafeMutablePointer<Float>
+    private let pluginOutputList:
+        UnsafeMutableAudioBufferListPointer
+    private var sampleTime: Float64 = 0
+    private var gateOpen: Float = 1
+
+    private var biquads: [MonitorBiquad] = []
+    private var delayBuffer: [Float]
+    private var delayIndex = 0
+    private var pdcBuffer: [Float]
+    private var pdcIndex = 0
+    // Schroeder reverb: 4 parallel damped combs + 2 allpass.
+    private var combBuffers: [[Float]] = []
+    private var combIndices: [Int] = [0, 0, 0, 0]
+    private var combDamp: [Float] = [0, 0, 0, 0]
+    private var allpassBuffers: [[Float]] = []
+    private var allpassIndices: [Int] = [0, 0]
+
+    init(deviceID: UInt32, inputChannelOffset: Int,
+         inputDeviceChannels: Int, selectedChannel: Int,
+         outputChannelOffset: Int, sampleRate: Double,
+         preset: LiveAudioController.MonitorPreset,
+         delayMix: Double, delayTime: Double, reverbMix: Double,
+         params: MonitorLiveParams, pluginUnits: [AVAudioUnit],
+         onInput: @escaping (UnsafePointer<Float>, Int,
+                             Double) -> Void) {
+        self.deviceID = AudioDeviceID(deviceID)
+        self.inputDeviceChannels = inputDeviceChannels
+        self.selectedChannel = selectedChannel
+        self.outputChannelOffset = outputChannelOffset
+        self.sampleRate = sampleRate
+        self.preset = preset
+        self.delayMix = delayMix
+        self.delayTime = delayTime
+        self.reverbMix = reverbMix
+        self.params = params
+        self.pluginUnits = pluginUnits
+        self.onInput = onInput
+        mono = .allocate(capacity: maxFrames)
+        inL = .allocate(capacity: maxFrames)
+        inR = .allocate(capacity: maxFrames)
+        outL = .allocate(capacity: maxFrames)
+        outR = .allocate(capacity: maxFrames)
+        pluginOutputList = UnsafeMutableAudioBufferListPointer
+            .allocate(maximumBuffers: 2)
+        delayBuffer = [Float](
+            repeating: 0, count: max(1, Int(sampleRate * 2)))
+        pdcBuffer = [Float](
+            repeating: 0, count: max(1, Int(sampleRate * 2)))
+        switch preset {
+        case .bypass:
+            break
+        case .clean, .acoustic:
+            biquads = [
+                .highPass(frequency: 70, q: 0.707,
+                          sampleRate: sampleRate),
+                .highShelf(frequency: 5000,
+                           gainDb: preset == .acoustic ? 3 : 1.5,
+                           sampleRate: sampleRate),
+            ]
+        case .crunch, .lead:
+            biquads = [
+                .peaking(frequency: 900, gainDb: 2, q: 0.9,
+                         sampleRate: sampleRate),
+                .lowPass(frequency: 6500, q: 0.707,
+                         sampleRate: sampleRate),
+            ]
+        }
+        if reverbMix > 0.01 {
+            let scale = sampleRate / 44100
+            combBuffers = [1116, 1188, 1277, 1356].map {
+                [Float](repeating: 0,
+                        count: max(1, Int(Double($0) * scale)))
+            }
+            allpassBuffers = [556, 441].map {
+                [Float](repeating: 0,
+                        count: max(1, Int(Double($0) * scale)))
+            }
+        }
+    }
+
+    deinit {
+        mono.deallocate()
+        inL.deallocate()
+        inR.deallocate()
+        outL.deallocate()
+        outR.deallocate()
+        free(pluginOutputList.unsafeMutablePointer)
+    }
+
+    /// Prepare hosted AU effects for renderBlock use, create
+    /// the IOProc on the duplex device and start it. Any
+    /// failure is returned as an OSStatus for the caller to
+    /// report; nothing runs half-started.
+    func start() -> OSStatus {
+        if !pluginUnits.isEmpty {
+            guard let stereo = AVAudioFormat(
+                standardFormatWithSampleRate: sampleRate,
+                channels: 2) else { return OSStatus(paramErr) }
+            for unit in pluginUnits {
+                let au = unit.auAudioUnit
+                do {
+                    if au.inputBusses.count > 0 {
+                        try au.inputBusses[0].setFormat(stereo)
+                    }
+                    if au.outputBusses.count > 0 {
+                        try au.outputBusses[0].setFormat(stereo)
+                    }
+                } catch {
+                    return OSStatus(paramErr)
+                }
+                au.maximumFramesToRender = AVAudioFrameCount(maxFrames)
+                do {
+                    try au.allocateRenderResources()
+                } catch {
+                    return OSStatus(paramErr)
+                }
+            }
+        }
+        var procID: AudioDeviceIOProcID?
+        var status = AudioDeviceCreateIOProcIDWithBlock(
+            &procID, deviceID, nil) { [weak self] _,
+                inInputData, _, outOutputData, _ in
+            self?.render(input: inInputData, output: outOutputData)
+        }
+        guard status == noErr, let procID else { return status }
+        ioProcID = procID
+        status = AudioDeviceStart(deviceID, procID)
+        guard status == noErr else {
+            AudioDeviceDestroyIOProcID(deviceID, procID)
+            ioProcID = nil
+            return status
+        }
+        // REAPER-style device-change handling: if the device
+        // dies or its rate changes under us, ask the controller
+        // to rebuild instead of running silent. Added after
+        // start so our own rate/buffer requests do not fire it.
+        let block: AudioObjectPropertyListenerBlock = {
+            [weak self] _, _ in
+            self?.onDeviceChange?()
+        }
+        listenerBlock = block
+        AudioObjectAddPropertyListenerBlock(
+            deviceID, &aliveAddress, DispatchQueue.main, block)
+        AudioObjectAddPropertyListenerBlock(
+            deviceID, &rateAddress, DispatchQueue.main, block)
+        return noErr
+    }
+
+    func stop() {
+        if let listenerBlock {
+            AudioObjectRemovePropertyListenerBlock(
+                deviceID, &aliveAddress, DispatchQueue.main,
+                listenerBlock)
+            AudioObjectRemovePropertyListenerBlock(
+                deviceID, &rateAddress, DispatchQueue.main,
+                listenerBlock)
+            self.listenerBlock = nil
+        }
+        if let ioProcID {
+            AudioDeviceStop(deviceID, ioProcID)
+            AudioDeviceDestroyIOProcID(deviceID, ioProcID)
+            self.ioProcID = nil
+        }
+        for unit in pluginUnits {
+            unit.auAudioUnit.deallocateRenderResources()
+        }
+    }
+
+    /// HAL IO thread. No allocation, no publishing: extract,
+    /// tap raw mono for analysis, process, write outputs.
+    private func render(input: UnsafePointer<AudioBufferList>,
+                        output: UnsafeMutablePointer<AudioBufferList>) {
+        let outBuffers = UnsafeMutableAudioBufferListPointer(output)
+        // Silence every output channel first; we then write the
+        // monitor pair. Other clients of the device are mixed
+        // by the HAL, so this never silences score playback.
+        for buffer in outBuffers {
+            if let data = buffer.mData {
+                memset(data, 0, Int(buffer.mDataByteSize))
+            }
+        }
+        let inBuffers = UnsafeMutableAudioBufferListPointer(
+            UnsafeMutablePointer(mutating: input))
+        guard let first = inBuffers.first, first.mData != nil,
+              first.mNumberChannels > 0 else { return }
+        let frames = Int(first.mDataByteSize)
+            / (MemoryLayout<Float>.size
+               * Int(first.mNumberChannels))
+        guard frames > 0 else { return }
+
+        // Flatten (buffer, channel) addressing: HAL streams may
+        // be interleaved in one buffer or one buffer per channel.
+        func channelPointer(_ channel: Int)
+            -> (UnsafeMutablePointer<Float>, Int)? {
+            var remaining = channel
+            for buffer in inBuffers {
+                let channels = Int(buffer.mNumberChannels)
+                if remaining < channels {
+                    guard let data = buffer.mData else { return nil }
+                    return (data.assumingMemoryBound(to: Float.self)
+                                .advanced(by: remaining),
+                            channels)
+                }
+                remaining -= channels
+            }
+            return nil
+        }
+        let totalInputChannels = inBuffers.reduce(0) {
+            $0 + Int($1.mNumberChannels)
+        }
+
+        var offset = 0
+        while offset < frames {
+            let chunk = min(maxFrames, frames - offset)
+            // Extract mono: chosen channel, or mix of exactly
+            // the input device's channels (never the output
+            // device's inputs inside an aggregate).
+            if selectedChannel >= 1,
+               let (pointer, stride) = channelPointer(
+                   inputChannelOffset + selectedChannel - 1) {
+                for frame in 0..<chunk {
+                    mono[frame] = pointer[(offset + frame) * stride]
+                }
+            } else {
+                let start = min(inputChannelOffset,
+                                max(0, totalInputChannels - 1))
+                let count = max(1, min(inputDeviceChannels,
+                                       totalInputChannels - start))
+                for frame in 0..<chunk { mono[frame] = 0 }
+                for channel in start..<(start + count) {
+                    guard let (pointer, stride) =
+                        channelPointer(channel) else { continue }
+                    for frame in 0..<chunk {
+                        mono[frame] += pointer[
+                            (offset + frame) * stride]
+                    }
+                }
+                let scale = Float(1) / Float(count)
+                for frame in 0..<chunk { mono[frame] *= scale }
+            }
+            onInput(mono, chunk, sampleRate)
+            processChunk(frames: chunk)
+            writeOutput(buffers: outBuffers, frames: chunk,
+                        offset: offset)
+            offset += chunk
+        }
+    }
+
+    private func processChunk(frames: Int) {
+        let live = params.snapshot()
+        var sumSquares: Float = 0
+        for frame in 0..<frames {
+            sumSquares += mono[frame] * mono[frame]
+        }
+        let rms = sqrt(sumSquares / Float(max(1, frames)))
+        let gateTarget: Float = live.gateThreshold <= 0
+            || Double(rms) > live.gateThreshold ? 1 : 0
+        let gateCoeff = Float(1 - exp(
+            -Double(frames) / (sampleRate * 0.01)))
+        gateOpen += (gateTarget - gateOpen) * gateCoeff
+
+        let drive: Float = preset == .lead ? 6
+            : preset == .crunch ? 3.5 : 1
+        let driveWet: Float = preset == .lead ? 0.72
+            : preset == .crunch ? 0.55 : 0
+        let delaySamples = min(
+            delayBuffer.count - 1,
+            max(1, Int(delayTime * sampleRate)))
+        let pdcSamples = min(
+            pdcBuffer.count - 1,
+            max(0, Int(live.pdcSeconds * sampleRate)))
+        for frame in 0..<frames {
+            var x = mono[frame] * live.inputGain
+            for index in biquads.indices {
+                x = biquads[index].process(x)
+            }
+            if driveWet > 0 {
+                x = x * (1 - driveWet)
+                    + tanh(x * drive) * 0.7 * driveWet
+            }
+            if delayMix > 0.01 {
+                let read = (delayIndex - delaySamples
+                    + delayBuffer.count) % delayBuffer.count
+                let wet = delayBuffer[read]
+                delayBuffer[delayIndex] = x + wet * 0.35
+                delayIndex = (delayIndex + 1) % delayBuffer.count
+                x += wet * Float(delayMix)
+            }
+            if reverbMix > 0.01, !combBuffers.isEmpty {
+                var wet: Float = 0
+                for comb in combBuffers.indices {
+                    let index = combIndices[comb]
+                    let value = combBuffers[comb][index]
+                    combDamp[comb] = value * 0.7
+                        + combDamp[comb] * 0.3
+                    combBuffers[comb][index] =
+                        x * 0.25 + combDamp[comb] * 0.84
+                    combIndices[comb] =
+                        (index + 1) % combBuffers[comb].count
+                    wet += value
+                }
+                wet *= 0.25
+                for stage in allpassBuffers.indices {
+                    let index = allpassIndices[stage]
+                    let buffered = allpassBuffers[stage][index]
+                    let value = -wet + buffered
+                    allpassBuffers[stage][index] =
+                        wet + buffered * 0.5
+                    allpassIndices[stage] =
+                        (index + 1) % allpassBuffers[stage].count
+                    wet = value
+                }
+                x += wet * Float(reverbMix)
+            }
+            if pdcSamples > 0 {
+                let read = (pdcIndex - pdcSamples
+                    + pdcBuffer.count) % pdcBuffer.count
+                let delayed = pdcBuffer[read]
+                pdcBuffer[pdcIndex] = x
+                pdcIndex = (pdcIndex + 1) % pdcBuffer.count
+                x = delayed
+            }
+            let y = x * live.guitarVolume * gateOpen
+            inL[frame] = y
+            inR[frame] = y
+        }
+        renderPlugins(frames: frames)
+    }
+
+    /// Hosted AU effects via renderBlock (the realtime-safe
+    /// AUAudioUnit entry point), stereo in/out, in place through
+    /// the preallocated buffers.
+    private func renderPlugins(frames: Int) {
+        guard !pluginUnits.isEmpty else { return }
+        for unit in pluginUnits {
+            pluginOutputList.count = 2
+            pluginOutputList[0].mNumberChannels = 1
+            pluginOutputList[0].mDataByteSize =
+                UInt32(frames * MemoryLayout<Float>.size)
+            pluginOutputList[0].mData =
+                UnsafeMutableRawPointer(outL)
+            pluginOutputList[1].mNumberChannels = 1
+            pluginOutputList[1].mDataByteSize =
+                UInt32(frames * MemoryLayout<Float>.size)
+            pluginOutputList[1].mData =
+                UnsafeMutableRawPointer(outR)
+            var flags = AudioUnitRenderActionFlags()
+            var timestamp = AudioTimeStamp()
+            timestamp.mSampleTime = sampleTime
+            timestamp.mFlags = .sampleTimeValid
+            let sourceL = inL
+            let sourceR = inR
+            let status = unit.auAudioUnit.renderBlock(
+                &flags, &timestamp, AVAudioFrameCount(frames), 0,
+                pluginOutputList.unsafeMutablePointer) {
+                    _, _, pullFrames, _, inputData in
+                let buffers = UnsafeMutableAudioBufferListPointer(
+                    inputData)
+                guard buffers.count >= 2 else {
+                    return OSStatus(paramErr)
+                }
+                buffers[0].mNumberChannels = 1
+                buffers[0].mDataByteSize = UInt32(
+                    Int(pullFrames) * MemoryLayout<Float>.size)
+                buffers[0].mData = UnsafeMutableRawPointer(sourceL)
+                buffers[1].mNumberChannels = 1
+                buffers[1].mDataByteSize = UInt32(
+                    Int(pullFrames) * MemoryLayout<Float>.size)
+                buffers[1].mData = UnsafeMutableRawPointer(sourceR)
+                return noErr
+            }
+            if status == noErr {
+                memcpy(inL, outL,
+                       frames * MemoryLayout<Float>.size)
+                memcpy(inR, outR,
+                       frames * MemoryLayout<Float>.size)
+            }
+        }
+        sampleTime += Float64(frames)
+    }
+
+    private func writeOutput(
+        buffers: UnsafeMutableAudioBufferListPointer,
+        frames: Int, offset: Int) {
+        func write(channel: Int,
+                   source: UnsafeMutablePointer<Float>) {
+            var remaining = channel
+            for buffer in buffers {
+                let channels = Int(buffer.mNumberChannels)
+                if remaining < channels {
+                    guard let data = buffer.mData else { return }
+                    let pointer = data
+                        .assumingMemoryBound(to: Float.self)
+                        .advanced(by: remaining)
+                    for frame in 0..<frames {
+                        pointer[(offset + frame) * channels] =
+                            source[frame]
+                    }
+                    return
+                }
+                remaining -= channels
+            }
+        }
+        write(channel: outputChannelOffset, source: inL)
+        write(channel: outputChannelOffset + 1, source: inR)
+    }
+}
+#endif
 
 /// Guitar monitoring + tuner + pitch tracking for note feedback.
 /// Owns a dedicated AVAudioEngine so the playback graph is never
@@ -749,6 +1349,7 @@ final class LiveAudioController: ObservableObject {
     @Published var gateThreshold: Double = 0 {
         didSet {
             UserDefaults.standard.set(gateThreshold, forKey: "liveGate")
+            syncMonitorParams()
         }
     }
     var guitarVolume: Double = 1.0 {
@@ -895,6 +1496,7 @@ final class LiveAudioController: ObservableObject {
                                compensationSeconds: Double = 0) {
         if units == monitorPluginUnits {
             monitorCompensationSeconds = compensationSeconds
+            syncMonitorParams()
             // Live retime; if the graph has no delay node yet the
             // next start picks the value up.
             monitorPDCNode?.delayTime =
@@ -913,13 +1515,17 @@ final class LiveAudioController: ObservableObject {
 
     private var engine: AVAudioEngine?
     #if os(macOS)
+    /// Raw HAL duplex monitor (REAPER model); macOS never
+    /// routes live input through AVAudioEngine.
+    private var duplexMonitor: CoreAudioDuplexMonitor?
+    private let monitorParams = MonitorLiveParams()
+    /// Device-change rebuilds are debounced by generation so
+    /// a rate change we requested cannot loop restarts.
+    private var deviceChangeGeneration = 0
     /// Private aggregate wrapping separate input/output devices
-    /// for the current engine; destroyed in teardownEngine.
+    /// for the current duplex monitor; destroyed in
+    /// teardownEngine after the IOProc stops.
     private var aggregateDeviceID: UInt32?
-    /// Aggregate input channels belonging to the output device
-    /// sit before the input device's channels (sub-device list
-    /// order); channel selection is offset by this many.
-    private var inputChannelOffset = 0
     #endif
     private var inputMixer: AVAudioMixerNode?
     private var gateMixer: AVAudioMixerNode?
@@ -1172,6 +1778,10 @@ final class LiveAudioController: ObservableObject {
     /// hosted unit. Used by stop() and by every failure path, so
     /// a failed start leaves no half-built graph behind.
     private func teardownEngine() {
+        #if os(macOS)
+        duplexMonitor?.stop()
+        duplexMonitor = nil
+        #endif
         engine?.inputNode.removeTap(onBus: 0)
         engine?.stop()
         if let engine {
@@ -1187,13 +1797,12 @@ final class LiveAudioController: ObservableObject {
         monitorPDCNode = nil
         engine = nil
         #if os(macOS)
-        // The engine is stopped above; only then is it safe to
-        // destroy the private aggregate it was bound to.
+        // The IOProc is stopped above; only then is it safe to
+        // destroy the private aggregate it was running on.
         if let aggregateDeviceID {
             AudioDeviceManager.destroyAggregate(aggregateDeviceID)
             self.aggregateDeviceID = nil
         }
-        inputChannelOffset = 0
         #endif
         inputMixer = nil
         gateMixer = nil
@@ -1268,12 +1877,161 @@ final class LiveAudioController: ObservableObject {
     func applyMix() {
         inputGainRamp.setTarget(Float(inputGain))
         gateGainRamp.setTarget(Float(guitarVolume * gateOpen))
+        syncMonitorParams()
+    }
+
+    /// Push live gain/gate/PDC values to the HAL IO thread.
+    func syncMonitorParams() {
+        #if os(macOS)
+        monitorParams.update(
+            inputGain: Float(inputGain),
+            guitarVolume: Float(guitarVolume),
+            gateThreshold: gateThreshold,
+            pdcSeconds: monitorCompensationSeconds)
+        #endif
+    }
+
+    #if os(macOS)
+    /// REAPER-model start: one duplex HAL device (the selected
+    /// device itself, or a private aggregate of the separate
+    /// input/output devices), requested sample rate and block
+    /// size applied to that device and read back, then a single
+    /// IOProc drives capture, processing and monitor output.
+    /// No AVAudioEngine input/output node is involved, so the
+    /// selected sound card is the device that actually runs.
+    private func buildAndStartMac() {
+        if selectedInputID.isEmpty || selectedOutputID.isEmpty {
+            refreshDevices()
+        }
+        let inputDevice = inputDevices.first {
+            $0.id == selectedInputID
+        }
+        let outputDevice = outputDevices.first {
+            $0.id == selectedOutputID
+        }
+        guard let inputDevice, let inputID = inputDevice.coreAudioID,
+              inputDevice.inputChannels > 0 else {
+            failStart("audio-input-device-not-selected")
+            return
+        }
+        guard let outputDevice,
+              let outputID = outputDevice.coreAudioID,
+              outputDevice.outputChannels > 0 else {
+            failStart("audio-output-device-not-selected")
+            return
+        }
+        // Requested sample rate first (REAPER: request rate +
+        // block size, device may refuse; actuals read back).
+        AudioDeviceManager.alignSampleRates(
+            inputID: inputID, outputID: outputID,
+            preferredHertz: sampleRatePreference.hertz)
+        let deviceID: UInt32
+        let inputChannelOffset = 0
+        var outputChannelOffset = 0
+        if inputID != outputID {
+            let aggregate = AudioDeviceManager
+                .createPrivateAggregate(inputID: inputID,
+                                        outputID: outputID)
+            guard let aggregateID = aggregate.deviceID else {
+                failStart("audio-aggregate-device-create-failed: "
+                    + "status \(aggregate.status)")
+                return
+            }
+            aggregateDeviceID = aggregateID
+            deviceID = aggregateID
+            // Input sub-device first: its inputs start at
+            // aggregate channel 1; the output device's outputs
+            // follow the input device's output channels.
+            outputChannelOffset = inputDevice.outputChannels
+        } else {
+            deviceID = inputID
+        }
+        self.inputChannelOffset = inputChannelOffset
+        actualInputBufferFrames = AudioDeviceManager
+            .setBufferFrameSize(
+                deviceID, frames: UInt32(bufferSize.rawValue),
+                input: true)
+        actualOutputBufferFrames = AudioDeviceManager
+            .setBufferFrameSize(
+                deviceID, frames: UInt32(bufferSize.rawValue),
+                input: false)
+        guard let rate = AudioDeviceManager.nominalSampleRate(
+            deviceID), rate > 0 else {
+            failStart("audio-device-sample-rate-unavailable")
+            return
+        }
+        sampleRate = rate
+        currentSampleRate = rate
+        analysisRing.clear()
+        pitchTracker.reset()
+        syncMonitorParams()
+        let monitor = CoreAudioDuplexMonitor(
+            deviceID: deviceID,
+            inputChannelOffset: inputChannelOffset,
+            inputDeviceChannels: inputDevice.inputChannels,
+            selectedChannel: inputChannel,
+            outputChannelOffset: outputChannelOffset,
+            sampleRate: rate, preset: preset,
+            delayMix: delayMix, delayTime: delayTime,
+            reverbMix: reverbMix, params: monitorParams,
+            pluginUnits: monitorPluginUnits) { [weak self]
+                samples, frames, rate in
+            self?.processMonoInput(samples, frames: frames,
+                                   rate: rate)
+        }
+        monitor.onDeviceChange = { [weak self] in
+            guard let self, self.isMonitoring else { return }
+            self.deviceChangeGeneration += 1
+            let generation = self.deviceChangeGeneration
+            DispatchQueue.main.asyncAfter(
+                deadline: .now() + 0.5) { [weak self] in
+                guard let self, self.isMonitoring,
+                      generation == self.deviceChangeGeneration
+                else { return }
+                self.restartIfMonitoring()
+            }
+        }
+        duplexMonitor = monitor
+        let status = monitor.start()
+        guard status == noErr else {
+            failStart("audio-device-start-failed: status \(status)")
+            return
+        }
+        isMonitoring = true
+        overloadMonitor.reset(graceSeconds: 2.5)
+        refreshDeviceAudioInfo()
+    }
+    #endif
+
+    /// HAL IO thread entry: raw mono into the analysis ring,
+    /// drain scheduled exactly like the iOS tap path.
+    nonisolated private func processMonoInput(
+        _ samples: UnsafePointer<Float>, frames: Int,
+        rate: Double) {
+        guard frames > 0 else { return }
+        let shouldDrain = analysisRing.writeMono(
+            samples, frames: frames, rate: rate)
+        guard shouldDrain else { return }
+        let generation = analysisRing.currentGeneration
+        analysisQueue.async { [weak self] in
+            self?.drainAnalysis(generation: generation)
+        }
     }
 
     private func buildAndStart() {
         // Never stack a second graph on a leftover engine.
+        #if os(macOS)
+        if engine != nil || duplexMonitor != nil {
+            teardownEngine()
+        }
+        #else
         if engine != nil { teardownEngine() }
+        #endif
         lastError = nil
+        #if os(macOS)
+        buildAndStartMac()
+        return
+        #endif
         #if os(iOS)
         let session = AVAudioSession.sharedInstance()
         do {
@@ -1316,148 +2074,17 @@ final class LiveAudioController: ObservableObject {
         let engine = AVAudioEngine()
         self.engine = engine
         let input = engine.inputNode
-        #if os(macOS)
-        let inputDevice = inputDevices.first {
-            $0.id == selectedInputID
-        }
-        let outputDevice = outputDevices.first {
-            $0.id == selectedOutputID
-        }
-        // Sample rates aligned first (changing a rate can reset
-        // the buffer; an aggregate needs one rate), then the
-        // device binding, then the I/O buffer size. Every
-        // binding is read back: AVAudioEngine silently keeps a
-        // non-default input on its default-device aggregate, so
-        // an unverified set is exactly the "device selectable,
-        // no level / no sound" bug. A mismatch fails the start
-        // with a reported error instead of running silently.
-        AudioDeviceManager.alignSampleRates(
-            inputID: inputDevice?.coreAudioID,
-            outputID: outputDevice?.coreAudioID,
-            preferredHertz: sampleRatePreference.hertz)
-        if let inputID = inputDevice?.coreAudioID,
-           let outputID = outputDevice?.coreAudioID,
-           inputID != outputID {
-            // Separate input/output devices: wrap both in a
-            // private aggregate and point both I/O nodes at it
-            // (one clock domain; Ardour CoreAudio logic).
-            let aggregate = AudioDeviceManager
-                .createPrivateAggregate(inputID: inputID,
-                                        outputID: outputID)
-            guard let aggregateID = aggregate.deviceID else {
-                failStart("audio-aggregate-device-create-failed: "
-                    + "status \(aggregate.status)")
-                return
-            }
-            aggregateDeviceID = aggregateID
-            // Output sub-device is listed first, so its input
-            // channels precede the input device's channels.
-            inputChannelOffset = outputDevice?.inputChannels ?? 0
-            let inputStatus = AudioDeviceManager.setDevice(
-                aggregateID, on: input)
-            let outputStatus = AudioDeviceManager.setDevice(
-                aggregateID, on: engine.outputNode)
-            let boundInput = AudioDeviceManager
-                .currentDevice(on: input)
-            let boundOutput = AudioDeviceManager
-                .currentDevice(on: engine.outputNode)
-            guard inputStatus == noErr, outputStatus == noErr,
-                  boundInput == aggregateID,
-                  boundOutput == aggregateID else {
-                failStart("audio-aggregate-device-bind-failed: "
-                    + "input status \(inputStatus) bound "
-                    + "\(boundInput.map { String($0) } ?? "none"), "
-                    + "output status \(outputStatus) bound "
-                    + "\(boundOutput.map { String($0) } ?? "none"), "
-                    + "expected aggregate \(aggregateID)")
-                return
-            }
-            actualInputBufferFrames = AudioDeviceManager
-                .setBufferFrameSize(
-                    aggregateID,
-                    frames: UInt32(bufferSize.rawValue), input: true)
-            actualOutputBufferFrames = AudioDeviceManager
-                .setBufferFrameSize(
-                    aggregateID,
-                    frames: UInt32(bufferSize.rawValue),
-                    input: false)
-        } else {
-            // One device for both directions (or only one side
-            // selected): bind it directly, still verified.
-            inputChannelOffset = 0
-            if let inputDevice {
-                let status = AudioDeviceManager.setDevice(
-                    inputDevice.coreAudioID, on: input)
-                let bound = AudioDeviceManager
-                    .currentDevice(on: input)
-                guard status == noErr,
-                      bound == inputDevice.coreAudioID else {
-                    failStart("audio-input-device-bind-failed: "
-                        + "status \(status) bound "
-                        + "\(bound.map { String($0) } ?? "none") "
-                        + "expected "
-                        + "\(inputDevice.coreAudioID.map { String($0) } ?? "none")")
-                    return
-                }
-                actualInputBufferFrames = AudioDeviceManager
-                    .setBufferFrameSize(
-                        inputDevice.coreAudioID,
-                        frames: UInt32(bufferSize.rawValue),
-                        input: true)
-            }
-            if let outputDevice {
-                let status = AudioDeviceManager.setDevice(
-                    outputDevice.coreAudioID,
-                    on: engine.outputNode)
-                let bound = AudioDeviceManager
-                    .currentDevice(on: engine.outputNode)
-                guard status == noErr,
-                      bound == outputDevice.coreAudioID else {
-                    failStart("audio-output-device-bind-failed: "
-                        + "status \(status) bound "
-                        + "\(bound.map { String($0) } ?? "none") "
-                        + "expected "
-                        + "\(outputDevice.coreAudioID.map { String($0) } ?? "none")")
-                    return
-                }
-                actualOutputBufferFrames = AudioDeviceManager
-                    .setBufferFrameSize(
-                        outputDevice.coreAudioID,
-                        frames: UInt32(bufferSize.rawValue),
-                        input: false)
-            }
-        }
-        #endif
 
-        // Real channel selection, after the device binding and
-        // before any connect: route only the chosen device
-        // channel into the graph. On an aggregate the input
-        // device's channels start after the output device's
-        // input channels, and mono mix maps exactly the input
-        // device's channels (a nil map would also mix in the
-        // output device's inputs). Direct binding keeps the
-        // old behavior: 0 (mono mix) clears the map.
-        let hardwareChannels = Int(input.inputFormat(forBus: 0).channelCount)
-        #if os(macOS)
-        let channelOffset = inputChannelOffset
-        let deviceInputChannels = inputDevices.first {
-            $0.id == selectedInputID
-        }?.inputChannels ?? hardwareChannels
-        #else
-        let channelOffset = 0
-        let deviceInputChannels = hardwareChannels
-        #endif
+        // Real channel selection (iOS; macOS extracts the
+        // chosen channel in the HAL IOProc): route only the
+        // chosen device channel into the graph.
+        let hardwareChannels = Int(
+            input.inputFormat(forBus: 0).channelCount)
         if inputChannel >= 1,
-           inputChannel <= deviceInputChannels,
-           channelOffset + inputChannel <= hardwareChannels {
+           inputChannel <= hardwareChannels {
             input.auAudioUnit.channelMap = [
-                NSNumber(value: channelOffset + inputChannel - 1),
+                NSNumber(value: inputChannel - 1),
             ]
-        } else if channelOffset > 0, deviceInputChannels > 0,
-                  channelOffset + deviceInputChannels
-                    <= hardwareChannels {
-            input.auAudioUnit.channelMap = (0..<deviceInputChannels)
-                .map { NSNumber(value: channelOffset + $0) }
         } else {
             input.auAudioUnit.channelMap = nil
         }
@@ -1593,13 +2220,10 @@ final class LiveAudioController: ObservableObject {
         // real-time thread); analysis drains it on its queue.
         analysisRing.clear()
         pitchTracker.reset()
-        // Tap-side extraction index includes the aggregate
-        // offset: if the channel map took effect the buffer is
-        // already single-channel and the ring falls back to a
-        // mono mix; if it did not, this picks the right
-        // aggregate channel instead of the output device's.
-        let selectedChannel = inputChannel >= 1
-            ? channelOffset + inputChannel : 0
+        // Tap-side extraction: if the channel map took effect
+        // the buffer is single-channel and the ring mixes it;
+        // otherwise this picks the chosen channel.
+        let selectedChannel = inputChannel
         input.installTap(onBus: 0, bufferSize: 512,
                          format: inputFormat) { [weak self] buffer, _ in
             self?.processTap(buffer, selectedChannel: selectedChannel)

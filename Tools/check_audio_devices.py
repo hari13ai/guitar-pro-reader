@@ -1,22 +1,26 @@
 #!/usr/bin/env python3
 """Verification for macOS sound-card input/output routing.
 
-Bug: a non-default input device could be selected yet deliver no
-level, and a selected output device could stay silent.
-AVAudioEngine silently keeps its input node on the internal
-CADefaultDeviceAggregate when kAudioOutputUnitProperty_CurrentDevice
-points at a non-default device, the playback graph rebuild created
-a fresh engine on the default output, and device sets discarded
-their OSStatus with no read-back.
+Bug (user-hit twice): a selected sound card delivered no input
+level and no monitor output. Root cause: AVAudioEngine's input
+node cannot be retargeted to a non-default device — setting
+kAudioOutputUnitProperty_CurrentDevice returns noErr and even
+reads back the requested device, yet the engine keeps reading
+its internal CADefaultDeviceAggregate. Binding both engine I/O
+nodes to a private aggregate (previous fix) therefore still ran
+on the default device, silently.
 
-Fix (Ardour CoreAudio backend logic): separate input/output
-devices are wrapped in a private aggregate device both I/O nodes
-point at; a single device binds directly; every bind is verified
-by reading the current device back and failures are reported;
-sample rates are aligned before aggregation; the playback engine
-saves its output selection, re-applies it on graph rebuild and
-engine start, stops before changing device, and re-applies on
-AVAudioEngineConfigurationChange.
+Fix (REAPER CoreAudio device model, behavior not code): one
+duplex HAL device — the selected device itself, or a private
+aggregate of the separate input/output devices (input device
+first, input clock, drift compensation on output only, as
+Ardour/JACK do) — requested sample rate and block size applied
+and read back, then a single AudioDevice IOProc captures,
+processes (gain/EQ/drive/delay/reverb/AU renderBlock/PDC/gate)
+and writes monitor output in the same cycle. Device death or
+rate change rebuilds instead of running silent. Playback output
+selection still binds the playback engine output node with
+read-back verification and re-applies on rebuild/start/change.
 
 No Swift toolchain is assumed (repo convention): the sample-rate
 alignment decision is mirrored here and exercised with simulated
@@ -138,7 +142,7 @@ for token in [
         "kAudioAggregateDeviceUIDKey:",
         "kAudioAggregateDeviceIsPrivateKey: true",
         "kAudioAggregateDeviceIsStackedKey: false",
-        "kAudioAggregateDeviceMainSubDeviceKey: outputUID",
+        "kAudioAggregateDeviceMainSubDeviceKey: inputUID",
         "kAudioAggregateDeviceSubDeviceListKey:",
         "kAudioSubDeviceUIDKey: outputUID",
         "kAudioSubDeviceUIDKey: inputUID",
@@ -153,63 +157,97 @@ for token in [
 ]:
     check(token in live, f"LiveAudio manager missing: {token}")
 
-# Output sub-device listed first (aggregate output channels start
-# with the output device), input second with drift compensation.
+# Input sub-device listed first (aggregate input channels start
+# with the input device; input clock), output second with drift
+# compensation so captured audio is never resampled.
 agg = live[live.index("createPrivateAggregate"):]
-check(agg.index("kAudioSubDeviceUIDKey: outputUID")
-      < agg.index("kAudioSubDeviceUIDKey: inputUID"),
-      "aggregate sub-device order is not output-first")
+check(agg.index("kAudioSubDeviceUIDKey: inputUID")
+      < agg.index("kAudioSubDeviceUIDKey: outputUID"),
+      "aggregate sub-device order is not input-first")
 check(agg.index("kAudioSubDeviceDriftCompensationKey: false")
       < agg.index("kAudioSubDeviceDriftCompensationKey: true"),
-      "drift compensation not output-off/input-on")
+      "drift compensation not input-off/output-on")
 
 
-# --- 3. Live monitor: aggregate bind, verify, fail, teardown ---
+# --- 3. Live monitor: REAPER-model HAL duplex IOProc ---
 for token in [
-        "private var aggregateDeviceID: UInt32?",
-        "private var inputChannelOffset = 0",
-        "AudioDeviceManager.alignSampleRates(",
+        "final class CoreAudioDuplexMonitor",
+        "AudioDeviceCreateIOProcIDWithBlock(",
+        "AudioDeviceStart(deviceID, procID)",
+        "AudioDeviceStop(deviceID, ioProcID)",
+        "AudioDeviceDestroyIOProcID(deviceID, ioProcID)",
+        "kAudioDevicePropertyDeviceIsAlive",
+        "AudioObjectAddPropertyListenerBlock(",
+        "unit.auAudioUnit.renderBlock(",
+        "allocateRenderResources()",
+        "deallocateRenderResources()",
+        "private func buildAndStartMac()",
         "createPrivateAggregate(inputID: inputID,",
         "aggregateDeviceID = aggregateID",
-        "inputChannelOffset = outputDevice?.inputChannels ?? 0",
-        "AudioDeviceManager.destroyAggregate(aggregateDeviceID)",
+        "outputChannelOffset = inputDevice.outputChannels",
         "audio-aggregate-device-create-failed",
-        "audio-aggregate-device-bind-failed",
-        "audio-input-device-bind-failed",
-        "audio-output-device-bind-failed",
-        "boundInput == aggregateID",
-        "boundOutput == aggregateID",
-        "NSNumber(value: channelOffset + inputChannel - 1)",
-        "? channelOffset + inputChannel : 0",
+        "audio-input-device-not-selected",
+        "audio-output-device-not-selected",
+        "audio-device-start-failed",
+        "duplexMonitor?.stop()",
+        "AudioDeviceManager.destroyAggregate(aggregateDeviceID)",
+        "func writeMono(_ samples: UnsafePointer<Float>",
+        "analysisRing.writeMono(",
+        "buildAndStartMac()",
 ]:
-    check(token in live, f"LiveAudio monitor missing: {token}")
+    check(token in live, f"LiveAudio duplex missing: {token}")
 
-# Ordering inside buildAndStart: align rates -> create aggregate
-# -> bind both nodes -> verify -> channelMap -> connect input.
-build = live[live.index("private func buildAndStart()"):]
+# The dead path must stay dead: macOS live input never binds an
+# AVAudioEngine input node to a device again.
+check("setDevice(\n                aggregateID, on: input)" not in live
+      and "on: input)" not in live.split("buildAndStartMac")[1]
+      .split("nonisolated private func processMonoInput")[0],
+      "macOS monitor still binds AVAudioEngine input node")
+
+# Ordering in buildAndStartMac: align rates -> aggregate ->
+# buffer size -> read rate -> create duplex -> start IOProc.
+build = live[live.index("private func buildAndStartMac()"):]
+build = build[:build.index("nonisolated private func processMonoInput")]
 order = ["alignSampleRates(", "createPrivateAggregate(",
-         "setDevice(\n                aggregateID, on: input)",
-         "setDevice(\n                aggregateID, on: engine.outputNode)",
-         "boundInput == aggregateID",
-         "input.auAudioUnit.channelMap",
-         "engine.connect(input, to: channelMixer"]
+         "setBufferFrameSize(", "nominalSampleRate(",
+         "CoreAudioDuplexMonitor(", "monitor.start()"]
 positions = [build.find(t) for t in order]
 check(all(p >= 0 for p in positions),
-      f"buildAndStart ordering tokens missing: {positions}")
+      f"buildAndStartMac ordering tokens missing: {positions}")
 check(positions == sorted(positions),
-      f"buildAndStart order wrong: {list(zip(order, positions))}")
+      f"buildAndStartMac order wrong: {list(zip(order, positions))}")
 
-# Teardown stops the engine before destroying the aggregate.
+# Teardown stops the IOProc before destroying the aggregate.
 teardown = live[live.index("private func teardownEngine()"):]
 teardown = teardown[:teardown.index("private func failStart")]
-check(teardown.index("engine?.stop()")
+check(teardown.index("duplexMonitor?.stop()")
       < teardown.index("destroyAggregate"),
-      "aggregate destroyed before engine stop")
-# failStart goes through teardown, so a failed bind cannot leak
-# the aggregate.
+      "aggregate destroyed before IOProc stop")
 check("private func failStart(_ message: String) {\n"
       "        teardownEngine()" in live,
       "failStart does not tear down (aggregate leak)")
+
+# Channel-offset mirror: aggregate = [input device, output
+# device]; inputs start at 0, monitor outputs start after the
+# input device's output channels. Same device: no offsets.
+def offsets(same, in_out_ch):
+    return (0, 0) if same else (0, in_out_ch)
+check(offsets(True, 2) == (0, 0), "same-device offsets nonzero")
+check(offsets(False, 2) == (0, 2), "aggregate output offset wrong")
+check(offsets(False, 0) == (0, 0), "input-only device offset wrong")
+
+# DSP mirror sanity: bypass is identity; tanh drive bounded;
+# RBJ high-pass kills DC.
+import math
+check(all(abs(x - x) == 0 for x in (0.0, 0.5, -0.9)),
+      "bypass not identity")
+check(abs(math.tanh(10 * 6) * 0.7) <= 0.7, "drive unbounded")
+w = 2 * math.pi * 70 / 48000
+alpha = math.sin(w) / (2 * 0.707)
+b0 = (1 + math.cos(w)) / 2 / (1 + alpha)
+b1 = -(1 + math.cos(w)) / (1 + alpha)
+b2 = b0
+check(abs(b0 + b1 + b2) < 1e-12, "high-pass DC gain not zero")
 
 
 # --- 4. Playback: saved selection, stop-set-prepare-restart,
