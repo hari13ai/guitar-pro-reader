@@ -878,6 +878,7 @@ final class CoreAudioDuplexMonitor: @unchecked Sendable {
          onInput: @escaping (UnsafePointer<Float>, Int,
                              Double) -> Void) {
         self.deviceID = AudioDeviceID(deviceID)
+        self.inputChannelOffset = inputChannelOffset
         self.inputDeviceChannels = inputDeviceChannels
         self.selectedChannel = selectedChannel
         self.outputChannelOffset = outputChannelOffset
@@ -894,8 +895,17 @@ final class CoreAudioDuplexMonitor: @unchecked Sendable {
         inR = .allocate(capacity: maxFrames)
         outL = .allocate(capacity: maxFrames)
         outR = .allocate(capacity: maxFrames)
-        pluginOutputList = UnsafeMutableAudioBufferListPointer
-            .allocate(maximumBuffers: 2)
+        // AudioBufferList carries one inline AudioBuffer;
+        // allocate raw space for the second stereo buffer.
+        let listBytes = MemoryLayout<AudioBufferList>.size
+            + MemoryLayout<AudioBuffer>.size
+        let listRaw = UnsafeMutableRawPointer.allocate(
+            byteCount: listBytes,
+            alignment: MemoryLayout<AudioBufferList>.alignment)
+        listRaw.initializeMemory(
+            as: UInt8.self, repeating: 0, count: listBytes)
+        pluginOutputList = UnsafeMutableAudioBufferListPointer(
+            listRaw.assumingMemoryBound(to: AudioBufferList.self))
         delayBuffer = [Float](
             repeating: 0, count: max(1, Int(sampleRate * 2)))
         pdcBuffer = [Float](
@@ -938,7 +948,8 @@ final class CoreAudioDuplexMonitor: @unchecked Sendable {
         inR.deallocate()
         outL.deallocate()
         outR.deallocate()
-        free(pluginOutputList.unsafeMutablePointer)
+        UnsafeMutableRawPointer(
+            pluginOutputList.unsafeMutablePointer).deallocate()
     }
 
     /// Prepare hosted AU effects for renderBlock use, create
@@ -1946,7 +1957,6 @@ final class LiveAudioController: ObservableObject {
         } else {
             deviceID = inputID
         }
-        self.inputChannelOffset = inputChannelOffset
         actualInputBufferFrames = AudioDeviceManager
             .setBufferFrameSize(
                 deviceID, frames: UInt32(bufferSize.rawValue),
@@ -2030,8 +2040,7 @@ final class LiveAudioController: ObservableObject {
         lastError = nil
         #if os(macOS)
         buildAndStartMac()
-        return
-        #endif
+        #else
         #if os(iOS)
         let session = AVAudioSession.sharedInstance()
         do {
@@ -2245,6 +2254,7 @@ final class LiveAudioController: ObservableObject {
             failStart("audio-engine-start: "
                 + error.localizedDescription)
         }
+        #endif
     }
 
     nonisolated private func processTap(_ buffer: AVAudioPCMBuffer,
