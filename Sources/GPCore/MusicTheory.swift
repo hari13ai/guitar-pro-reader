@@ -1481,3 +1481,182 @@ public enum RepeatExpander: Sendable {
         return segments.isEmpty ? nil : segments
     }
 }
+
+// MARK: - Jianpu / numbered notation (Top10 #8, basic)
+//
+// 简谱 display model: 1 = tonic of the key signature, 2...7 the
+// major scale degrees, 0 = rest. Chromatic pitches take a #
+// (sharp keys / C major) or b (flat keys) on the nearest degree.
+// Octave dots: one combining dot above/below per octave away
+// from the tonic's home octave (the tonic nearest middle C).
+// Duration marks follow the usual convention: underlines for
+// eighth-and-shorter, " -" extensions for half/whole, a dot
+// for dotted values. This is the text/model layer a canvas
+// renderer draws from; it makes no layout decisions.
+
+public struct JianpuNote: Equatable, Sendable {
+    /// 1...7 scale degree, 0 = rest.
+    public var degree: Int
+    /// -1 flat, 0 natural, 1 sharp (chromatic pitches only).
+    public var accidental: Int
+    /// +1 = one dot above, -1 = one dot below, etc.
+    public var octaveDots: Int
+
+    public init(degree: Int, accidental: Int = 0,
+                octaveDots: Int = 0) {
+        self.degree = min(7, max(0, degree))
+        self.accidental = min(1, max(-1, accidental))
+        self.octaveDots = min(3, max(-3, octaveDots))
+    }
+
+    /// Display text, e.g. "1", "#4", "b7", "5" + combining dot
+    /// above (U+0307) / below (U+0323) per octave.
+    public var text: String {
+        var result = accidental > 0 ? "#"
+            : accidental < 0 ? "b" : ""
+        result += String(degree)
+        if octaveDots > 0 {
+            result += String(repeating: "\u{0307}",
+                             count: octaveDots)
+        } else if octaveDots < 0 {
+            result += String(repeating: "\u{0323}",
+                             count: -octaveDots)
+        }
+        return result
+    }
+}
+
+public enum Jianpu {
+    /// Tonic pitch class for a key signature (sharps positive):
+    /// fifths * 7 mod 12 (C=0, G=7, F=5, Eb=3, ...).
+    public static func tonicPitchClass(keySignature: Int) -> Int {
+        let key = min(7, max(-7, keySignature))
+        return ((key * 7) % 12 + 12) % 12
+    }
+
+    /// "1=C" / "1=G" / "1=Eb" header text for a key signature.
+    public static func keyLabel(keySignature: Int) -> String {
+        let tonic = tonicPitchClass(keySignature: keySignature)
+        let name = PitchName.name(
+            pitchClass: tonic, preferFlats: keySignature < 0)
+        return "1=\(name)"
+    }
+
+    /// Home-octave tonic pitch: the tonic nearest middle C
+    /// (C4=60 in C major, G4=67 in G major, F4=65 in F major).
+    static func referenceTonic(keySignature: Int) -> Int {
+        let pc = tonicPitchClass(keySignature: keySignature)
+        return pc <= 6 ? 60 + pc : 48 + pc
+    }
+
+    /// Convert a MIDI pitch to a jianpu degree in the given key.
+    public static func note(pitch: Int,
+                            keySignature: Int) -> JianpuNote {
+        let clamped = min(127, max(0, pitch))
+        let tonic = tonicPitchClass(keySignature: keySignature)
+        let offset = ((clamped - tonic) % 12 + 12) % 12
+        // Major scale semitone offsets by degree 1...7.
+        let scale = [0, 2, 4, 5, 7, 9, 11]
+        var degree = 1
+        var accidental = 0
+        if let index = scale.firstIndex(of: offset) {
+            degree = index + 1
+        } else if keySignature < 0 {
+            // Flat spelling: b2, b3, b5, b6, b7.
+            let flatMap: [Int: Int] = [1: 2, 3: 3, 6: 5, 8: 6,
+                                       10: 7]
+            degree = flatMap[offset] ?? 1
+            accidental = -1
+        } else {
+            // Sharp spelling: #1, #2, #4, #5, #6.
+            let sharpMap: [Int: Int] = [1: 1, 3: 2, 6: 4, 8: 5,
+                                        10: 6]
+            degree = sharpMap[offset] ?? 1
+            accidental = 1
+        }
+        // Octave dots relative to the home tonic: floor division
+        // so a pitch just below the tonic (7 under 1) already
+        // carries one dot below, as written jianpu does.
+        let reference = referenceTonic(
+            keySignature: keySignature)
+        let distance = clamped - reference
+        var octaveDots = distance / 12
+        if distance < 0 && distance % 12 != 0 {
+            octaveDots -= 1
+        }
+        // A chromatic flat/sharp spelling can sit in the next
+        // degree's octave (b1 above the tonic is really b2 of
+        // the home octave in flat keys); the maps above already
+        // pick the in-octave degree, so no correction is needed
+        // beyond clamping in JianpuNote.init.
+        return JianpuNote(degree: degree,
+                          accidental: accidental,
+                          octaveDots: octaveDots)
+    }
+
+    /// Underlines under the digit: eighth 1, 16th 2, 32nd 3,
+    /// 64th 4; quarter and longer 0.
+    public static func underlines(for duration: NoteDuration)
+        -> Int {
+        switch duration {
+        case .whole, .half, .quarter: return 0
+        case .eighth: return 1
+        case .sixteenth: return 2
+        case .thirtySecond: return 3
+        case .sixtyFourth: return 4
+        }
+    }
+
+    /// One beat as jianpu text: rest "0", single note, or a
+    /// chord as stacked degrees joined by "/" (basic display;
+    /// a canvas renderer stacks them vertically). Duration
+    /// marks: " -" per extra quarter for half/whole, "." for
+    /// dotted, underlines as combining low line (U+0332).
+    public static func text(for beat: Beat, track: Track,
+                            keySignature: Int) -> String {
+        let pitches = beat.notes.compactMap {
+            track.pitch(for: $0)
+        }.sorted()
+        var body: String
+        if beat.isRest || pitches.isEmpty {
+            body = "0"
+        } else {
+            body = pitches.map {
+                note(pitch: $0, keySignature: keySignature).text
+            }.joined(separator: "/")
+        }
+        let lines = underlines(for: beat.duration)
+        if lines > 0 {
+            body += String(repeating: "\u{0332}", count: lines)
+        }
+        if beat.dots > 0 {
+            body += String(repeating: ".",
+                           count: ScoreLimits.dots(beat.dots))
+        }
+        // Half = "1 -", whole = "1 - - -" (one dash per extra
+        // quarter note).
+        let extraQuarters = Int(beat.quarterNotes.rounded()) - 1
+        if extraQuarters > 0,
+           (beat.duration == .half || beat.duration == .whole) {
+            body += String(repeating: " -",
+                           count: extraQuarters)
+        }
+        return body
+    }
+
+    /// One measure (one voice) as space-separated jianpu with
+    /// barlines: "| 1 2 3 5 |". Key header is separate
+    /// (`keyLabel`) so callers show it once per system.
+    public static func measureText(_ measure: Measure,
+                                   track: Track,
+                                   voice: Int = 0) -> String {
+        guard measure.voices.indices.contains(voice) else {
+            return "| |"
+        }
+        let beats = measure.voices[voice].map {
+            text(for: $0, track: track,
+                 keySignature: measure.keySignature)
+        }
+        return "| " + beats.joined(separator: " ") + " |"
+    }
+}

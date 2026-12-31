@@ -187,6 +187,22 @@ enum LKey: String, CaseIterable {
     case deleteFolder, moveToFolder, unfiled, libraryDropHint
     case tipLibraryTab, tipNewFolder
     case followTab, tipTabFollow
+    // Top10 #1-5 (basic): focus highlight, fixed tempo + live
+    // speed, command palette, polyphonic tuner, per-note params.
+    case focusTrackHint, focusTrackOn, tipFocusTrack
+    case fixedTempoHint, tipFixedTempo, liveSpeedHint
+    case commandPalette, commandPaletteHint, commandPaletteEmpty
+    case cmdPlayPause, cmdStop, cmdGoToStart, cmdToggleLoop
+    case cmdToggleMetronome, cmdToggleCountIn, cmdToggleFocus
+    case cmdToggleFixedTempo, cmdSpeedPreset, cmdOpenTuner
+    case cmdOpenLibrary, cmdOpenScore, cmdUndo, cmdRedo
+    case cmdSelectTrack, cmdJumpSection, cmdBottomPanel
+    case tunerMono, tunerPoly, polyTunerHint, polyDetected
+    case polySilent, polyInTuneCount
+    case notePerformance, notePerfHint, timingOffset
+    case durationScale, dynamicsLabel, resetNotePerf
+    case pickAttack, pickAttackSoft, pickAttackNormal
+    case pickAttackHard
 }
 
 @MainActor
@@ -802,6 +818,48 @@ final class LanguageStore: ObservableObject {
         .tipTabPractice: ("监听 Monitor：速度、循环、速度训练与声卡监听", "Monitor: speed, loop, speed trainer and interface monitoring"),
         .followTab: ("跟弹", "Play Along"),
         .tipTabFollow: ("跟弹 Play Along：判定开关、Wait 模式、判定容差、准确率与连对", "Play Along: judging on/off, wait mode, tolerance, accuracy and streak"),
+        .focusTrackHint: ("只听当前轨，其余轨变暗", "Hear only this track; others dim"),
+        .focusTrackOn: ("专注中", "Focused"),
+        .tipFocusTrack: ("专注当前轨道 Focus：只听这一轨（F 按钮），其余轨道变暗；播放中切换立即生效", "Focus Track: hear only this track (F button), other tracks dim; switching applies during playback"),
+        .fixedTempoHint: ("忽略谱内速度变化，全程按谱面速度", "Ignore tempo changes in the score; keep the written tempo throughout"),
+        .tipFixedTempo: ("固定速度：忽略谱内变速记号，全程一个速度；播放中切换立即生效", "Fixed tempo: ignore written tempo changes; switching applies during playback"),
+        .liveSpeedHint: ("播放中拖动速度立即从当前位置变速", "Drag speed during playback to change tempo from the current position"),
+        .commandPalette: ("命令面板", "Command Palette"),
+        .commandPaletteHint: ("搜索命令…（↑↓ 选择，Enter 执行，Esc 关闭）", "Search commands… (arrows to choose, Enter to run, Esc to close)"),
+        .commandPaletteEmpty: ("没有匹配的命令", "No matching commands"),
+        .cmdPlayPause: ("播放 / 暂停", "Play / Pause"),
+        .cmdStop: ("停止", "Stop"),
+        .cmdGoToStart: ("回到开头", "Go to Start"),
+        .cmdToggleLoop: ("开关循环", "Toggle Loop"),
+        .cmdToggleMetronome: ("开关节拍器", "Toggle Metronome"),
+        .cmdToggleCountIn: ("开关预备拍", "Toggle Count-in"),
+        .cmdToggleFocus: ("开关专注当前轨道", "Toggle Focus Track"),
+        .cmdToggleFixedTempo: ("开关固定速度", "Toggle Fixed Tempo"),
+        .cmdSpeedPreset: ("速度设为", "Set Speed to"),
+        .cmdOpenTuner: ("打开调音器", "Open Tuner"),
+        .cmdOpenLibrary: ("打开曲库", "Open Library"),
+        .cmdOpenScore: ("打开谱子…", "Open Score…"),
+        .cmdUndo: ("撤销", "Undo"),
+        .cmdRedo: ("重做", "Redo"),
+        .cmdSelectTrack: ("切换轨道", "Select Track"),
+        .cmdJumpSection: ("跳到段落", "Jump to Section"),
+        .cmdBottomPanel: ("打开底部面板", "Open Bottom Panel"),
+        .tunerMono: ("单音", "Single"),
+        .tunerPoly: ("复音", "Poly"),
+        .polyTunerHint: ("扫弦同时检测各弦：亮起=检测到该弦音高，精确音分请切单音逐弦确认", "Strum to detect all strings at once: lit = that string's pitch detected; use Single mode for exact cents"),
+        .polyDetected: ("已检测", "Detected"),
+        .polySilent: ("未检测", "—"),
+        .polyInTuneCount: ("检测到", "Detected"),
+        .notePerformance: ("每音符演奏参数", "Per-note Performance"),
+        .notePerfHint: ("力度/重音/闷音等技巧立即影响播放；时值偏移、时值缩放与拨弦强度保存在本机（按音符），待接入渲染与导出", "Velocity/accent/mute techniques affect playback now; timing offset, duration scale and pick attack are stored on this device per note, pending render/export wiring"),
+        .timingOffset: ("时值偏移 ms", "Timing offset ms"),
+        .durationScale: ("时值缩放", "Duration scale"),
+        .dynamicsLabel: ("力度记号", "Dynamics"),
+        .resetNotePerf: ("重置该音符参数", "Reset Note Parameters"),
+        .pickAttack: ("拨弦强度", "Pick attack"),
+        .pickAttackSoft: ("轻", "Soft"),
+        .pickAttackNormal: ("中", "Normal"),
+        .pickAttackHard: ("重", "Hard"),
         .tipTabSettings: ("设置与说明：语言、外观、快捷键与采样许可", "Settings and help: language, appearance, shortcuts and sample licenses"),
         .tipMute: ("静音这一轨（M）", "Mute this track (M)"),
         .tipSolo: ("独奏这一轨，只听它（S）", "Solo this track — hear only it (S)"),

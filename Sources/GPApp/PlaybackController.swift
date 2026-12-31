@@ -1094,6 +1094,18 @@ final class PlaybackController: ObservableObject {
         updateMeasure()
     }
 
+    /// Snap the coarse published position to the exact
+    /// interpolated playhead. Live setting changes (speed,
+    /// focus track, fixed tempo) restart rendering from
+    /// `currentQuarter` in DocumentStore, which is up to
+    /// 1/15 s stale; syncing first keeps a mid-playback
+    /// speed change from audibly jumping backwards.
+    func syncCoarsePositionForRestart() {
+        guard isPlaying else { return }
+        currentQuarter = interpolatedQuarter(at: Date())
+        updateMeasure()
+    }
+
     /// Short one-note preview through a dedicated player node.
     func preview(audio: RenderedAudio) {
         guard let buffer = makeBuffer(samples: audio.samples,

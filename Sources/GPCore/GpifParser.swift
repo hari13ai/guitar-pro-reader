@@ -727,7 +727,14 @@ public enum GpifParser {
         for child in node.children {
             switch child.name {
             case "Tie":
-                if child.child("Destination") != nil { techniques.insert(.tie) }
+                // Real GPIF marks the destination note with a
+                // destination="true" attribute (alphaTab model:
+                // isTieDestination); older exports used a
+                // <Destination/> child. Accept both.
+                if child.attributes["destination"] == "true"
+                    || child.child("Destination") != nil {
+                    techniques.insert(.tie)
+                }
             case "Hopo":
                 // Origin = this note starts a hammer/pull; direction is
                 // resolved by pitch comparison in the renderer, so record

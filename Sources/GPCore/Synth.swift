@@ -78,6 +78,11 @@ public struct RenderOptions: Sendable {
     /// sum back to the mix balance instead of each being
     /// normalized as a solo render.
     public var gainReferenceTracks: [Int]? = nil
+    /// Per-piece drum mix overrides by track index (Top10 #6).
+    /// Wins over Track.drumMix so the mixer UI can audition
+    /// piece levels without mutating the score; absent = the
+    /// track's own drumMix (nil there = unity/center).
+    public var drumMixOverrides: [Int: DrumMixSettings] = [:]
     public var sampleProvider: NoteSampleProvider?
 
     public init() {}
@@ -233,6 +238,31 @@ public final class RenderSession: @unchecked Sendable {
         return Double(max(buckets[bucket] ?? 0,
                           buckets[bucket - 1] ?? 0,
                           buckets[bucket + 1] ?? 0))
+    }
+
+    /// Effective per-piece drum mix for a track (override wins
+    /// over the track's stored mix); nil = unity/center.
+    func drumMix(trackIndex: Int) -> DrumMixSettings? {
+        if let override = options.drumMixOverrides[trackIndex] {
+            return override
+        }
+        guard score.tracks.indices.contains(trackIndex) else {
+            return nil
+        }
+        return score.tracks[trackIndex].drumMix
+    }
+
+    /// A percussion track with any audible piece panned off
+    /// center renders as two mono sides (left/right) instead of
+    /// one mono buffer, so piece pan is real stereo placement,
+    /// not a fold-down gain trick.
+    func hasDrumPan(trackIndex: Int) -> Bool {
+        guard score.tracks.indices.contains(trackIndex),
+              score.tracks[trackIndex].isPercussion,
+              let mix = drumMix(trackIndex: trackIndex) else {
+            return false
+        }
+        return mix.hasPan
     }
 
     private func recordPeaks(trackIndex: Int, wet: [Float],
@@ -540,33 +570,81 @@ public final class RenderSession: @unchecked Sendable {
         final class WetBox: @unchecked Sendable {
             private let lock = NSLock()
             private var dict: [Int: [Float]] = [:]
+            private var stereo: [Int: ([Float], [Float])] = [:]
             func set(_ value: [Float], for key: Int) {
                 lock.lock(); dict[key] = value; lock.unlock()
             }
             func get(_ key: Int) -> [Float]? {
                 lock.lock(); defer { lock.unlock() }; return dict[key]
             }
+            func setStereo(_ value: ([Float], [Float]),
+                           for key: Int) {
+                lock.lock(); stereo[key] = value; lock.unlock()
+            }
+            func getStereo(_ key: Int) -> ([Float], [Float])? {
+                lock.lock(); defer { lock.unlock() }
+                return stereo[key]
+            }
         }
         let wets = WetBox()
         DispatchQueue.concurrentPerform(iterations: audible.count) { slot in
             let trackIndex = audible[slot]
-            let wet = renderTrack(trackIndex: trackIndex,
-                                  windowStart: windowStart,
-                                  windowEnd: windowEnd,
-                                  speed: speed)
-            wets.set(wet, for: trackIndex)
+            if hasDrumPan(trackIndex: trackIndex) {
+                // Panned drum pieces: one mono render per side,
+                // each with its own effect state (see renderTrack).
+                let leftWet = renderTrack(
+                    trackIndex: trackIndex,
+                    windowStart: windowStart,
+                    windowEnd: windowEnd, speed: speed,
+                    drumSide: -1)
+                let rightWet = renderTrack(
+                    trackIndex: trackIndex,
+                    windowStart: windowStart,
+                    windowEnd: windowEnd, speed: speed,
+                    drumSide: 1)
+                wets.setStereo((leftWet, rightWet), for: trackIndex)
+            } else {
+                let wet = renderTrack(trackIndex: trackIndex,
+                                      windowStart: windowStart,
+                                      windowEnd: windowEnd,
+                                      speed: speed)
+                wets.set(wet, for: trackIndex)
+            }
         }
         for trackIndex in audible {
-            guard let wet = wets.get(trackIndex),
-                  let gain = trackGain[trackIndex],
+            guard let gain = trackGain[trackIndex],
                   let pan = trackPan[trackIndex] else { continue }
+            let left = gain * pan.0
+            let right = gain * pan.1
+            if left == 0 && right == 0 { continue }
+            if let (leftWet, rightWet) = wets.getStereo(trackIndex) {
+                recordPeaks(trackIndex: trackIndex, wet: leftWet,
+                            offsetFrames: 0,
+                            windowStart: windowStart,
+                            gain: gain * max(pan.0, pan.1)
+                                * masterGain)
+                recordPeaks(trackIndex: trackIndex, wet: rightWet,
+                            offsetFrames: 0,
+                            windowStart: windowStart,
+                            gain: gain * max(pan.0, pan.1)
+                                * masterGain)
+                let frames = min(frameCount, leftWet.count,
+                                 rightWet.count)
+                for frame in 0..<frames {
+                    if leftWet[frame] != 0 {
+                        mix[frame * 2] += leftWet[frame] * left
+                    }
+                    if rightWet[frame] != 0 {
+                        mix[frame * 2 + 1] += rightWet[frame] * right
+                    }
+                }
+                continue
+            }
+            guard let wet = wets.get(trackIndex) else { continue }
             recordPeaks(trackIndex: trackIndex, wet: wet,
                         offsetFrames: 0,
                         windowStart: windowStart,
                         gain: gain * max(pan.0, pan.1) * masterGain)
-            let left = gain * pan.0
-            let right = gain * pan.1
-            if left == 0 && right == 0 { continue }
             for frame in 0..<min(frameCount, wet.count) {
                 let sample = wet[frame]
                 if sample != 0 {
@@ -616,6 +694,41 @@ public final class RenderSession: @unchecked Sendable {
         guard stemTracks.contains(trackIndex),
               let gain = trackGain[trackIndex],
               let pan = trackPan[trackIndex] else { return output }
+        let left = gain * pan.0 * masterGain
+        let right = gain * pan.1 * masterGain
+        if hasDrumPan(trackIndex: trackIndex) {
+            let leftWet = renderTrack(trackIndex: trackIndex,
+                                      windowStart: windowStart,
+                                      windowEnd: windowEnd,
+                                      speed: plan.speed,
+                                      drumSide: -1)
+            let rightWet = renderTrack(trackIndex: trackIndex,
+                                       windowStart: windowStart,
+                                       windowEnd: windowEnd,
+                                       speed: plan.speed,
+                                       drumSide: 1)
+            recordPeaks(trackIndex: trackIndex, wet: leftWet,
+                        offsetFrames: 0,
+                        windowStart: windowStart,
+                        gain: gain * max(pan.0, pan.1) * masterGain)
+            recordPeaks(trackIndex: trackIndex, wet: rightWet,
+                        offsetFrames: 0,
+                        windowStart: windowStart,
+                        gain: gain * max(pan.0, pan.1) * masterGain)
+            let frames = min(keptFrames, leftWet.count,
+                             rightWet.count)
+            for frame in 0..<frames {
+                if leftWet[frame] != 0 {
+                    output[frame * 2] = Synth.softCeiling(
+                        leftWet[frame] * left)
+                }
+                if rightWet[frame] != 0 {
+                    output[frame * 2 + 1] = Synth.softCeiling(
+                        rightWet[frame] * right)
+                }
+            }
+            return output
+        }
         let wet = renderTrack(trackIndex: trackIndex,
                               windowStart: windowStart,
                               windowEnd: windowEnd,
@@ -624,8 +737,6 @@ public final class RenderSession: @unchecked Sendable {
                     offsetFrames: 0,
                     windowStart: windowStart,
                     gain: gain * max(pan.0, pan.1) * masterGain)
-        let left = gain * pan.0 * masterGain
-        let right = gain * pan.1 * masterGain
         for frame in 0..<min(keptFrames, wet.count) {
             let sample = wet[frame]
             if sample != 0 {
@@ -661,19 +772,29 @@ public final class RenderSession: @unchecked Sendable {
     /// windows carry effect state over and only re-render the 50 ms
     /// dry-continuity preroll; other windows render the tone's
     /// needed preroll and discard it after warming the state.
+    /// `drumSide`: nil = mono (all pieces, gain only); -1 / 1 =
+    /// left / right side of a panned drum track, where each
+    /// note also takes its piece's equal-power pan coefficient
+    /// for that side (normalized so a center piece matches the
+    /// mono level). Effect state is keyed per side so the two
+    /// sides never advance each other's reverb/delay.
     private func renderTrack(trackIndex: Int, windowStart: Double,
                              windowEnd: Double,
-                             speed: Double) -> [Float] {
+                             speed: Double,
+                             drumSide: Int? = nil) -> [Float] {
         let sampleRate = plan.sampleRate
         let track = score.tracks[trackIndex]
         let tone = trackTone[trackIndex]
             ?? ToneSettings.default(for: track)
         let pitchOffset = trackPitchOffset[trackIndex] ?? 0
+        let trackDrumMix = track.isPercussion
+            ? drumMix(trackIndex: trackIndex) : nil
         let keptFrames = max(1, Int(((windowEnd - windowStart)
             * sampleRate).rounded()))
         let windowStartFrame = Int((windowStart * sampleRate).rounded())
+        let effectKey = trackIndex * 4 + ((drumSide ?? 0) + 1)
         effectStateLock.lock()
-        let claimed = effectStates.removeValue(forKey: trackIndex)
+        let claimed = effectStates.removeValue(forKey: effectKey)
         effectStateLock.unlock()
         let sequential = windowStart > 0
             && claimed?.endFrame == windowStartFrame
@@ -829,6 +950,27 @@ public final class RenderSession: @unchecked Sendable {
                                 basePitch + pitchOffset))
                             if track.isPercussion,
                                !(35...81).contains(pitch) { continue }
+                            // Per-piece drum mix (Top10 #6):
+                            // volume/mute/solo always; pan only
+                            // in a side render, normalized by
+                            // the center coefficient (0.7071) so
+                            // center pieces keep mono level.
+                            var drumGain = 1.0
+                            if let mix = trackDrumMix {
+                                drumGain = mix.gain(forPitch: pitch)
+                                if drumGain <= 0 { continue }
+                                if let drumSide {
+                                    let coefficients = mix
+                                        .panCoefficients(
+                                            forPitch: pitch)
+                                    let coefficient = drumSide < 0
+                                        ? coefficients.left
+                                        : coefficients.right
+                                    drumGain *= coefficient
+                                        / 0.7071067811865476
+                                    if drumGain <= 0 { continue }
+                                }
+                            }
                             let strumIndex = beat.strumDirection == -1
                                 ? ordered.count - 1 - noteIndex
                                 : noteIndex
@@ -853,6 +995,7 @@ public final class RenderSession: @unchecked Sendable {
                                       beatTone.kind.isSustained
                                           ? -0.35 : -0.75)
                             let noteGain = chordGain * dynamicsGain
+                                * drumGain
                             let noteStart = startSeconds + strum
                                 - renderStart
                             let fadeInSeconds = note.techniques
@@ -977,7 +1120,7 @@ public final class RenderSession: @unchecked Sendable {
             processToEnd: true)
         if let newState {
             effectStateLock.lock()
-            effectStates[trackIndex] = newState
+            effectStates[effectKey] = newState
             effectStateLock.unlock()
         }
         return Array(wet.dropFirst(prerollFrames))

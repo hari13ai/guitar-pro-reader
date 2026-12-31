@@ -25,6 +25,10 @@ struct SongState: Codable, Equatable, Sendable {
     var backingVolume: Double = 0.9
     var backingMuted: Bool = false
     var synthMuted: Bool = false
+    /// Last-change stamp for iCloud sync merge (newer wins).
+    /// Optional so pre-sync states.json files decode unchanged;
+    /// nil counts as oldest in a merge.
+    var updatedAt: Date? = nil
 }
 
 struct LibraryEntry: Codable, Equatable, Identifiable, Sendable {
@@ -55,6 +59,40 @@ struct LibraryFolder: Codable, Equatable, Identifiable, Sendable {
 
 enum LibraryFilter: String, CaseIterable {
     case all, favorites, recent
+}
+
+/// iCloud library sync state (Top10 #10, basic). The current
+/// direct-distribution build has no iCloud entitlement, so the
+/// ubiquity container is nil and sync degrades to local-only:
+/// the library keeps working exactly as before and `syncNow`
+/// reports the fallback instead of failing. With an entitled
+/// build the same code syncs through the container.
+enum LibrarySyncState: Equatable, Sendable {
+    /// Sync off, or no iCloud container (local fallback).
+    case localOnly(reason: String)
+    /// Container reachable; last successful sync time.
+    case synced(at: Date)
+    /// Container reachable but the last sync failed.
+    case failed(message: String)
+}
+
+enum LibrarySyncResult: Equatable, Sendable {
+    /// No container / sync disabled: nothing left the device.
+    case localFallback(reason: String)
+    case synced(entries: Int, copiedIn: Int, copiedOut: Int)
+    case failed(message: String)
+}
+
+/// What travels through iCloud: the index, folders and per-song
+/// states in one manifest, plus the hash-named score files
+/// beside it. Deletions are NOT propagated in this basic
+/// version (merge is a union), so a sync can never delete a
+/// song from another device.
+struct LibrarySyncManifest: Codable, Equatable, Sendable {
+    var entries: [LibraryEntry] = []
+    var folders: [LibraryFolder] = []
+    var states: [String: SongState] = [:]
+    var exportedAt: Date = Date()
 }
 
 /// Library sort order (settings page). Title is the long-standing
@@ -90,6 +128,16 @@ final class LibraryStore: ObservableObject {
                                       forKey: "libraryGroupByArtist")
         }
     }
+    /// iCloud sync opt-in (default off). Even when on, a build
+    /// without the iCloud entitlement stays local-only.
+    @Published var syncEnabled: Bool = false {
+        didSet {
+            UserDefaults.standard.set(syncEnabled,
+                                      forKey: "librarySyncEnabled")
+        }
+    }
+    @Published private(set) var syncState: LibrarySyncState =
+        .localOnly(reason: "disabled")
 
     private var states: [String: SongState] = [:]
 
@@ -144,6 +192,12 @@ final class LibraryStore: ObservableObject {
         }
         if defaults.object(forKey: "libraryGroupByArtist") != nil {
             groupByArtist = defaults.bool(forKey: "libraryGroupByArtist")
+        }
+        if defaults.object(forKey: "librarySyncEnabled") != nil {
+            syncEnabled = defaults.bool(forKey: "librarySyncEnabled")
+        }
+        if !syncEnabled {
+            syncState = .localOnly(reason: "disabled")
         }
     }
 
@@ -255,8 +309,18 @@ final class LibraryStore: ObservableObject {
     }
 
     func saveState(_ state: SongState, forHash hash: String) {
-        guard states[hash] != state else { return }
-        states[hash] = state
+        // Compare ignoring the sync stamp: an unchanged state
+        // must not rewrite states.json (or look "newer" in a
+        // sync merge) just because it was captured again.
+        if var existing = states[hash] {
+            existing.updatedAt = nil
+            var probe = state
+            probe.updatedAt = nil
+            guard existing != probe else { return }
+        }
+        var stamped = state
+        stamped.updatedAt = Date()
+        states[hash] = stamped
         saveStates()
     }
 
@@ -678,5 +742,180 @@ final class LibraryStore: ObservableObject {
               let url = backingURL(forHash: hash, fileName: fileName)
         else { return }
         try? FileManager.default.removeItem(at: url)
+    }
+}
+
+// MARK: - iCloud library sync (Top10 #10, basic + local fallback)
+
+extension LibraryStore {
+    /// Ubiquity container sync folder, or nil when iCloud is
+    /// unavailable (no entitlement in this build, signed out,
+    /// or iCloud Drive off). Nil is the local-fallback signal,
+    /// never an error by itself.
+    nonisolated static func ubiquitySyncURL() -> URL? {
+        FileManager.default
+            .url(forUbiquityContainerIdentifier: nil)?
+            .appendingPathComponent("Documents/LibrarySync",
+                                    isDirectory: true)
+    }
+
+    func currentManifest() -> LibrarySyncManifest {
+        LibrarySyncManifest(entries: entries, folders: folders,
+                            states: states, exportedAt: Date())
+    }
+
+    /// Union merge: entries/folders by id, states by hash with
+    /// the newer `updatedAt` winning. Favorite is OR-ed,
+    /// lastOpenedAt takes the max, importedAt the min, and a
+    /// folder assignment from either side survives. Nothing is
+    /// ever removed by a merge (basic version).
+    nonisolated static func mergeManifests(
+        local: LibrarySyncManifest,
+        remote: LibrarySyncManifest) -> LibrarySyncManifest {
+        var entriesByID: [String: LibraryEntry] = [:]
+        for entry in remote.entries {
+            entriesByID[entry.id] = entry
+        }
+        for entry in local.entries {
+            if var merged = entriesByID[entry.id] {
+                merged.favorite = merged.favorite || entry.favorite
+                merged.lastOpenedAt = [merged.lastOpenedAt,
+                                       entry.lastOpenedAt]
+                    .compactMap { $0 }.max()
+                merged.importedAt = min(merged.importedAt,
+                                        entry.importedAt)
+                if merged.folderID == nil {
+                    merged.folderID = entry.folderID
+                }
+                // Local metadata (title/artist from the local
+                // parse) wins; identity fields are the same hash.
+                merged.title = entry.title
+                merged.artist = entry.artist
+                merged.album = entry.album
+                entriesByID[entry.id] = merged
+            } else {
+                entriesByID[entry.id] = entry
+            }
+        }
+        var foldersByID: [String: LibraryFolder] = [:]
+        for folder in remote.folders {
+            foldersByID[folder.id] = folder
+        }
+        for folder in local.folders {
+            // Local name wins on a rename conflict (no folder
+            // timestamps in the basic version).
+            foldersByID[folder.id] = folder
+        }
+        var mergedStates = remote.states
+        for (hash, state) in local.states {
+            if let remoteState = mergedStates[hash] {
+                let localTime = state.updatedAt ?? .distantPast
+                let remoteTime = remoteState.updatedAt
+                    ?? .distantPast
+                if localTime >= remoteTime {
+                    mergedStates[hash] = state
+                }
+            } else {
+                mergedStates[hash] = state
+            }
+        }
+        return LibrarySyncManifest(
+            entries: entriesByID.values.sorted {
+                $0.importedAt < $1.importedAt
+            },
+            folders: foldersByID.values.sorted {
+                $0.createdAt < $1.createdAt
+            },
+            states: mergedStates,
+            exportedAt: Date())
+    }
+
+    /// One sync pass. Local fallback (sync off or no iCloud
+    /// container) changes nothing and says so; otherwise the
+    /// manifest is merged both ways and missing score files
+    /// are copied in/out. Safe to call repeatedly.
+    @discardableResult
+    func syncNow() -> LibrarySyncResult {
+        guard syncEnabled else {
+            syncState = .localOnly(reason: "disabled")
+            return .localFallback(reason: "disabled")
+        }
+        guard let syncURL = Self.ubiquitySyncURL() else {
+            // No entitlement / signed out: degrade to local.
+            syncState = .localOnly(reason: "no-icloud-container")
+            return .localFallback(reason: "no-icloud-container")
+        }
+        let fileManager = FileManager.default
+        let remoteScores = syncURL.appendingPathComponent(
+            "Scores", isDirectory: true)
+        let manifestURL = syncURL.appendingPathComponent(
+            "manifest.json")
+        do {
+            try fileManager.createDirectory(
+                at: remoteScores, withIntermediateDirectories: true)
+            ensureDirectories()
+            // Ask iCloud to materialize a not-yet-downloaded
+            // manifest; if it is still absent this is a first
+            // sync and the remote side is simply empty.
+            if !fileManager.fileExists(atPath: manifestURL.path) {
+                try? fileManager.startDownloadingUbiquitousItem(
+                    at: manifestURL)
+            }
+            var remote = LibrarySyncManifest()
+            if let data = try? Data(contentsOf: manifestURL),
+               let decoded = try? JSONDecoder().decode(
+                   LibrarySyncManifest.self, from: data) {
+                remote = decoded
+            }
+            let merged = Self.mergeManifests(
+                local: currentManifest(), remote: remote)
+            var copiedIn = 0
+            var copiedOut = 0
+            for entry in merged.entries {
+                let localURL = storedURL(for: entry)
+                let remoteURL = remoteScores.appendingPathComponent(
+                    localURL.lastPathComponent)
+                let localExists = fileManager.fileExists(
+                    atPath: localURL.path)
+                let remoteExists = fileManager.fileExists(
+                    atPath: remoteURL.path)
+                if localExists && !remoteExists {
+                    try fileManager.copyItem(at: localURL,
+                                             to: remoteURL)
+                    copiedOut += 1
+                } else if !localExists && remoteExists {
+                    try? fileManager
+                        .startDownloadingUbiquitousItem(at: remoteURL)
+                    try fileManager.copyItem(at: remoteURL,
+                                             to: localURL)
+                    copiedIn += 1
+                }
+            }
+            // Keep only entries whose score file is actually
+            // present locally after the copy pass, matching
+            // loadIndex's no-dead-entries rule.
+            entries = merged.entries.filter {
+                fileManager.fileExists(
+                    atPath: storedURL(for: $0).path)
+            }
+            folders = merged.folders
+            states = merged.states
+            saveIndex()
+            saveFolders()
+            saveStates()
+            let data = try JSONEncoder().encode(
+                currentManifest())
+            try data.write(to: manifestURL, options: .atomic)
+            syncState = .synced(at: Date())
+            return .synced(entries: entries.count,
+                           copiedIn: copiedIn,
+                           copiedOut: copiedOut)
+        } catch {
+            syncState = .failed(
+                message: error.localizedDescription)
+            reportPersistence("library-sync: "
+                + error.localizedDescription)
+            return .failed(message: error.localizedDescription)
+        }
     }
 }

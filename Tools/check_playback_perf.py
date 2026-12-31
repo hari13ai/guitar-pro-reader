@@ -90,8 +90,10 @@ checks = {
     'cursor layer not full-score framed':
         'height: max(1, layout.contentHeight),\n                   alignment: .topLeading)'
         not in tab,
-    # Pre-existing scroll virtualization retained.
-    'lazy rows retained': 'LazyVStack(spacing: 0)' in tab,
+    # Scroll virtualization retained, now bounded-window rows
+    # (LazyVStack retained every visited row; see
+    # check_scroll_perf).
+    'windowed rows retained': 'ForEach(windowSystems' in tab,
 }
 
 # --- Equivalence: effectiveTempoMap fast path ---

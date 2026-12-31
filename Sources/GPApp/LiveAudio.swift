@@ -259,6 +259,61 @@ enum AudioDeviceManager {
         return Int(value)
     }
 
+    /// Driver-reported latency in frames for one direction:
+    /// device latency (converter + safety offset) plus the
+    /// first stream's latency, the same sum DAWs show in their
+    /// audio preferences. Nil when the driver reports nothing;
+    /// some drivers under-report, so callers treat this as an
+    /// estimate to seed manual calibration, not ground truth.
+    static func latencyFrames(_ deviceID: UInt32?,
+                              input: Bool) -> Int? {
+        guard let deviceID else { return nil }
+        let scope = input ? kAudioDevicePropertyScopeInput
+            : kAudioDevicePropertyScopeOutput
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyLatency,
+            mScope: scope,
+            mElement: kAudioObjectPropertyElementMain)
+        var deviceLatency: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        guard AudioObjectGetPropertyData(
+            AudioDeviceID(deviceID), &address, 0, nil,
+            &size, &deviceLatency) == noErr else { return nil }
+        var total = Int(deviceLatency)
+        // Stream latency of the first stream in this direction.
+        var streamsAddress = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyStreams,
+            mScope: scope,
+            mElement: kAudioObjectPropertyElementMain)
+        var streamsSize: UInt32 = 0
+        if AudioObjectGetPropertyDataSize(
+            AudioDeviceID(deviceID), &streamsAddress, 0, nil,
+            &streamsSize) == noErr, streamsSize > 0 {
+            let streamCount = Int(streamsSize)
+                / MemoryLayout<AudioStreamID>.size
+            var streams = [AudioStreamID](
+                repeating: 0, count: streamCount)
+            if AudioObjectGetPropertyData(
+                AudioDeviceID(deviceID), &streamsAddress, 0, nil,
+                &streamsSize, &streams) == noErr,
+               let stream = streams.first {
+                var streamAddress = AudioObjectPropertyAddress(
+                    mSelector: kAudioStreamPropertyLatency,
+                    mScope: kAudioObjectPropertyScopeGlobal,
+                    mElement: kAudioObjectPropertyElementMain)
+                var streamLatency: UInt32 = 0
+                var streamSize = UInt32(
+                    MemoryLayout<UInt32>.size)
+                if AudioObjectGetPropertyData(
+                    stream, &streamAddress, 0, nil,
+                    &streamSize, &streamLatency) == noErr {
+                    total += Int(streamLatency)
+                }
+            }
+        }
+        return total
+    }
+
     /// The device's current nominal sample rate, if readable.
     static func nominalSampleRate(_ deviceID: UInt32?) -> Double? {
         guard let deviceID else { return nil }
@@ -693,6 +748,330 @@ final class AnalysisScratch: @unchecked Sendable {
     var samples = [Float](repeating: 0, count: 8192)
 }
 
+// MARK: - Recording take (DI + wet, punch-in/out)
+//
+// DAW take model (Logic/REAPER, GP8 audio track): one take is a
+// pair of WAV files on a continuous timeline -- DI (the raw input
+// mono, pre-gain/pre-preset, so it can be re-amped later) and wet
+// (the monitor chain output the player actually heard, post
+// preset/plugins/PDC/gate/volume). Punch-in/out does not stop the
+// timeline: outside the punch region silence is written, so the
+// files stay aligned with the transport position they were
+// recorded against and loop passes simply append as further
+// punch segments. Comping is deliberately out of scope (basic
+// version); segments are reported so a later comp UI can use them.
+
+/// Finished take, as reported to the UI after the writer drains.
+struct TakeInfo: Equatable, Sendable {
+    var directory: URL
+    var diURL: URL
+    var wetURL: URL
+    var sampleRate: Double
+    var frameCount: Int64
+    /// Frames lost to ring overflow (writer fell behind). The
+    /// timeline is short by this much; surfaced, never hidden.
+    var droppedFrames: Int64
+    /// Frame ranges that contain recorded audio (the rest of the
+    /// timeline is punch-out silence), one per punch pass.
+    var punchSegments: [ClosedRange<Int64>]
+    /// DI max-abs peak per `TakeRecorder.peakBucketFrames`,
+    /// for the waveform strip.
+    var diPeaks: [Float]
+    var punchInQuarter: Double?
+    var punchOutQuarter: Double?
+    var durationSeconds: Double {
+        sampleRate > 0 ? Double(frameCount) / sampleRate : 0
+    }
+}
+
+/// Lock-protected hand-off of the active recorder to the IO
+/// thread / tap, mirroring AnalysisRingBuffer's lock idiom.
+/// The controller (main actor) installs/clears it; the audio
+/// thread only reads the current reference once per chunk.
+final class TakeRecorderBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var recorder: TakeRecorder?
+
+    func set(_ recorder: TakeRecorder?) {
+        lock.lock()
+        self.recorder = recorder
+        lock.unlock()
+    }
+
+    func current() -> TakeRecorder? {
+        lock.lock()
+        defer { lock.unlock() }
+        return recorder
+    }
+}
+
+/// Interleaved 3-channel (DI, wet L, wet R) ring drained by a
+/// writer queue into two float32 WAV files. The audio thread
+/// only copies into preallocated storage under a short lock --
+/// no allocation, no file IO -- exactly like the analysis ring.
+final class TakeRecorder: @unchecked Sendable {
+    static let peakBucketFrames = 1024
+
+    private let lock = NSLock()
+    private var storage: [Float]
+    private let capacityFrames: Int
+    private var readIndex = 0
+    private var writeIndex = 0
+    private var count = 0
+    private var punchActive = false
+    private var accepting = true
+    private var totalFrames: Int64 = 0
+    private var droppedFrames: Int64 = 0
+    private var segmentStart: Int64?
+    private var punchSegments: [ClosedRange<Int64>] = []
+
+    private let directory: URL
+    private let diURL: URL
+    private let wetURL: URL
+    private let sampleRate: Double
+    private let punchInQuarter: Double?
+    private let punchOutQuarter: Double?
+    private var diFile: AVAudioFile?
+    private var wetFile: AVAudioFile?
+    private let writerQueue = DispatchQueue(
+        label: "guitarproreader.take-writer", qos: .utility)
+    private let writerSemaphore = DispatchSemaphore(value: 0)
+    private var finishCompletion: (@Sendable (TakeInfo) -> Void)?
+    // Writer-queue confined:
+    private var diPeaks: [Float] = []
+    private var peakBucketMax: Float = 0
+    private var peakBucketCount = 0
+    private var writtenFrames: Int64 = 0
+
+    init(directory: URL, sampleRate: Double,
+         punchInQuarter: Double?,
+         punchOutQuarter: Double?) throws {
+        self.directory = directory
+        self.sampleRate = sampleRate
+        self.punchInQuarter = punchInQuarter
+        self.punchOutQuarter = punchOutQuarter
+        diURL = directory.appendingPathComponent("DI.wav")
+        wetURL = directory.appendingPathComponent("Wet.wav")
+        // ~2.7 s at 48 kHz: the writer drains every 200 ms, so
+        // this only overflows if the disk stalls for seconds.
+        capacityFrames = 131_072
+        storage = [Float](repeating: 0, count: capacityFrames * 3)
+        try FileManager.default.createDirectory(
+            at: directory, withIntermediateDirectories: true)
+        diFile = try Self.makeFile(url: diURL, channels: 1,
+                                   sampleRate: sampleRate)
+        wetFile = try Self.makeFile(url: wetURL, channels: 2,
+                                    sampleRate: sampleRate)
+        writerQueue.async { [weak self] in self?.writerLoop() }
+    }
+
+    private static func makeFile(url: URL, channels: Int,
+                                 sampleRate: Double)
+        throws -> AVAudioFile {
+        let settings: [String: Any] = [
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVSampleRateKey: sampleRate,
+            AVNumberOfChannelsKey: channels,
+            AVLinearPCMBitDepthKey: 32,
+            AVLinearPCMIsFloatKey: true,
+            AVLinearPCMIsBigEndianKey: false,
+            AVLinearPCMIsNonInterleaved: false,
+        ]
+        return try AVAudioFile(
+            forWriting: url, settings: settings,
+            commonFormat: .pcmFormatFloat32, interleaved: false)
+    }
+
+    /// Audio-thread write. `wetL`/`wetR` are nil on paths with
+    /// no monitor-chain tap (iOS input tap): the wet file then
+    /// gets silence rather than a DI copy passed off as wet.
+    /// While punched out, silence is written on all channels so
+    /// the take timeline never shifts.
+    func write(di: UnsafePointer<Float>,
+               wetL: UnsafePointer<Float>?,
+               wetR: UnsafePointer<Float>?, frames: Int) {
+        guard frames > 0 else { return }
+        lock.lock()
+        guard accepting else {
+            lock.unlock()
+            return
+        }
+        let active = punchActive
+        for frame in 0..<frames {
+            if count == capacityFrames {
+                readIndex = (readIndex + 1) % capacityFrames
+                count -= 1
+                droppedFrames += 1
+            }
+            let base = writeIndex * 3
+            if active {
+                storage[base] = di[frame]
+                storage[base + 1] = wetL?[frame] ?? 0
+                storage[base + 2] = wetR?[frame] ?? 0
+            } else {
+                storage[base] = 0
+                storage[base + 1] = 0
+                storage[base + 2] = 0
+            }
+            writeIndex = (writeIndex + 1) % capacityFrames
+            count += 1
+            totalFrames += 1
+        }
+        lock.unlock()
+        writerSemaphore.signal()
+    }
+
+    /// Punch gate, driven from the transport (main actor).
+    /// Segment boundaries are stamped in take frames, accurate
+    /// to the chunk in flight when the gate flips.
+    func setPunchActive(_ active: Bool) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard accepting, active != punchActive else { return }
+        punchActive = active
+        if active {
+            segmentStart = totalFrames
+        } else if let start = segmentStart {
+            if totalFrames > start {
+                punchSegments.append(start...(totalFrames - 1))
+            }
+            segmentStart = nil
+        }
+    }
+
+    /// Stop accepting audio, drain the ring to disk, close the
+    /// files and report. Completion runs on the writer queue.
+    func finish(completion: @escaping @Sendable (TakeInfo) -> Void) {
+        lock.lock()
+        accepting = false
+        if punchActive, let start = segmentStart,
+           totalFrames > start {
+            punchSegments.append(start...(totalFrames - 1))
+        }
+        punchActive = false
+        segmentStart = nil
+        finishCompletion = completion
+        lock.unlock()
+        writerSemaphore.signal()
+    }
+
+    private func writerLoop() {
+        var scratch = [Float](repeating: 0, count: 16_384 * 3)
+        while true {
+            _ = writerSemaphore.wait(timeout: .now() + 0.2)
+            while drainOnce(into: &scratch) {}
+            lock.lock()
+            let done = !accepting && count == 0
+            let completion = done ? finishCompletion : nil
+            if done { finishCompletion = nil }
+            lock.unlock()
+            if done {
+                if peakBucketCount > 0 {
+                    diPeaks.append(peakBucketMax)
+                    peakBucketMax = 0
+                    peakBucketCount = 0
+                }
+                // Closing the files flushes the WAV headers.
+                diFile = nil
+                wetFile = nil
+                lock.lock()
+                let info = TakeInfo(
+                    directory: directory, diURL: diURL,
+                    wetURL: wetURL, sampleRate: sampleRate,
+                    frameCount: writtenFrames,
+                    droppedFrames: droppedFrames,
+                    punchSegments: punchSegments,
+                    diPeaks: diPeaks,
+                    punchInQuarter: punchInQuarter,
+                    punchOutQuarter: punchOutQuarter)
+                lock.unlock()
+                completion?(info)
+                return
+            }
+        }
+    }
+
+    /// Copy up to one scratch buffer out of the ring and write
+    /// it. Returns false when the ring is empty.
+    private func drainOnce(into scratch: inout [Float]) -> Bool {
+        lock.lock()
+        let frames = min(count, scratch.count / 3)
+        guard frames > 0 else {
+            lock.unlock()
+            return false
+        }
+        for frame in 0..<frames {
+            let source = ((readIndex + frame) % capacityFrames) * 3
+            scratch[frame * 3] = storage[source]
+            scratch[frame * 3 + 1] = storage[source + 1]
+            scratch[frame * 3 + 2] = storage[source + 2]
+        }
+        readIndex = (readIndex + frames) % capacityFrames
+        count -= frames
+        lock.unlock()
+
+        guard let diFormat = AVAudioFormat(
+                standardFormatWithSampleRate: sampleRate,
+                channels: 1),
+              let wetFormat = AVAudioFormat(
+                standardFormatWithSampleRate: sampleRate,
+                channels: 2),
+              let diBuffer = AVAudioPCMBuffer(
+                pcmFormat: diFormat,
+                frameCapacity: AVAudioFrameCount(frames)),
+              let wetBuffer = AVAudioPCMBuffer(
+                pcmFormat: wetFormat,
+                frameCapacity: AVAudioFrameCount(frames)),
+              let diChannels = diBuffer.floatChannelData,
+              let wetChannels = wetBuffer.floatChannelData
+        else { return true }
+        diBuffer.frameLength = AVAudioFrameCount(frames)
+        wetBuffer.frameLength = AVAudioFrameCount(frames)
+        for frame in 0..<frames {
+            let di = scratch[frame * 3]
+            diChannels[0][frame] = di
+            wetChannels[0][frame] = scratch[frame * 3 + 1]
+            wetChannels[1][frame] = scratch[frame * 3 + 2]
+            peakBucketMax = max(peakBucketMax, abs(di))
+            peakBucketCount += 1
+            if peakBucketCount == Self.peakBucketFrames {
+                diPeaks.append(peakBucketMax)
+                peakBucketMax = 0
+                peakBucketCount = 0
+            }
+        }
+        // A failed write (disk full) must not kill the writer
+        // loop or the monitor; the short file + dropped count
+        // are what the UI reports.
+        try? diFile?.write(from: diBuffer)
+        try? wetFile?.write(from: wetBuffer)
+        writtenFrames += Int64(frames)
+        return true
+    }
+}
+
+/// Device-reported latency breakdown for the calibration
+/// wizard. Drivers do not always report truthfully (the report
+/// this implements flags exactly that), so this is an estimate
+/// to seed the manual compensation slider, never a lock.
+struct LatencyEstimate: Equatable, Sendable {
+    var inputMs: Double
+    var outputMs: Double
+    /// One I/O buffer period; round trip crosses two.
+    var bufferMs: Double
+    /// True when the device/session actually reported latency
+    /// values (vs. buffer-only fallback).
+    var deviceReported: Bool
+
+    var roundTripMs: Double { inputMs + outputMs + 2 * bufferMs }
+    /// Suggested judge compensation: the detection path is
+    /// input latency + one buffer + pitch-detection allowance
+    /// (~one slow YIN hop), not the full round trip.
+    var suggestedCompensationMs: Double {
+        min(120, max(0, inputMs + bufferMs + 10))
+    }
+}
+
 #if os(macOS)
 /// Live monitor parameters read by the HAL IO thread once per
 /// block. Gains/gate/PDC change while monitoring (fader drags);
@@ -833,6 +1212,9 @@ final class CoreAudioDuplexMonitor: @unchecked Sendable {
     private let params: MonitorLiveParams
     private let pluginUnits: [AVAudioUnit]
     private let onInput: (UnsafePointer<Float>, Int, Double) -> Void
+    /// Active take recorder, if any (shared box: recording can
+    /// start/stop while the IOProc runs).
+    private let takeRecorderBox: TakeRecorderBox
     var onDeviceChange: (() -> Void)?
 
     private var ioProcID: AudioDeviceIOProcID?
@@ -875,6 +1257,7 @@ final class CoreAudioDuplexMonitor: @unchecked Sendable {
          preset: LiveAudioController.MonitorPreset,
          delayMix: Double, delayTime: Double, reverbMix: Double,
          params: MonitorLiveParams, pluginUnits: [AVAudioUnit],
+         takeRecorderBox: TakeRecorderBox,
          onInput: @escaping (UnsafePointer<Float>, Int,
                              Double) -> Void) {
         self.deviceID = AudioDeviceID(deviceID)
@@ -889,6 +1272,7 @@ final class CoreAudioDuplexMonitor: @unchecked Sendable {
         self.reverbMix = reverbMix
         self.params = params
         self.pluginUnits = pluginUnits
+        self.takeRecorderBox = takeRecorderBox
         self.onInput = onInput
         mono = .allocate(capacity: maxFrames)
         inL = .allocate(capacity: maxFrames)
@@ -1105,6 +1489,12 @@ final class CoreAudioDuplexMonitor: @unchecked Sendable {
             }
             onInput(mono, chunk, sampleRate)
             processChunk(frames: chunk)
+            // Take tap: DI is the raw mono (processChunk does
+            // not mutate it), wet is the processed monitor pair
+            // exactly as heard. Punch gating lives in the
+            // recorder; outside the region it writes silence.
+            takeRecorderBox.current()?.write(
+                di: mono, wetL: inL, wetR: inR, frames: chunk)
             writeOutput(buffers: outBuffers, frames: chunk,
                         offset: offset)
             offset += chunk
@@ -1498,6 +1888,209 @@ final class LiveAudioController: ObservableObject {
     /// Called on the main actor for every analysis hop (~5.3 ms).
     var onPitchFrame: (@MainActor (PitchFrame) -> Void)?
 
+    // MARK: Recording take (DI + wet, punch-in/out)
+
+    @Published private(set) var isRecordingTake = false
+    /// True while the punch gate is open (audio, not silence,
+    /// is being written). Without a punch region the gate is
+    /// open for the whole take.
+    @Published private(set) var takePunchActive = false
+    @Published private(set) var lastTake: TakeInfo?
+    @Published private(set) var takeError: String?
+    /// Which take file is playing back (true = wet, false = DI,
+    /// nil = stopped).
+    @Published private(set) var playingTakeWet: Bool?
+    private nonisolated let takeRecorderBox = TakeRecorderBox()
+    private var takePunchInQuarter: Double?
+    private var takePunchOutQuarter: Double?
+    private var takePlayer: AVAudioPlayer?
+    private var takePlaybackReset: DispatchWorkItem?
+
+    /// Start a take into ~/Music/InstPro Takes/<timestamp>/.
+    /// Requires monitoring (the take taps the monitor chain).
+    /// With a punch region, audio is only written while the
+    /// transport is inside it (see updateTakeTransport);
+    /// without one, the whole take records. Changing device /
+    /// preset / channel rebuilds the chain and ends the take
+    /// (stop() finalizes it) -- basic-version boundary.
+    func startTake(punchInQuarter: Double?,
+                   punchOutQuarter: Double?) {
+        guard isMonitoring, !isRecordingTake else { return }
+        stopTakePlayback()
+        takeError = nil
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd HH.mm.ss"
+        let base = FileManager.default.urls(
+            for: .musicDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        let directory = base
+            .appendingPathComponent("InstPro Takes")
+            .appendingPathComponent(
+                formatter.string(from: Date()))
+        do {
+            let recorder = try TakeRecorder(
+                directory: directory, sampleRate: sampleRate,
+                punchInQuarter: punchInQuarter,
+                punchOutQuarter: punchOutQuarter)
+            takePunchInQuarter = punchInQuarter
+            takePunchOutQuarter = punchOutQuarter
+            takeRecorderBox.set(recorder)
+            isRecordingTake = true
+            // No punch region: gate open immediately. With one,
+            // the next transport tick decides.
+            let open = punchInQuarter == nil
+            recorder.setPunchActive(open)
+            takePunchActive = open
+        } catch {
+            takeError = error.localizedDescription
+            onError?("take-record-failed: "
+                + error.localizedDescription)
+        }
+    }
+
+    /// Transport position feed (30 Hz playhead tick, forwarded
+    /// by FeedbackController whether judging is on or not).
+    /// Punch gate follows the region; loop wraps re-enter it
+    /// naturally and append another segment.
+    func updateTakeTransport(quarter: Double, isPlaying: Bool) {
+        guard isRecordingTake,
+              let recorder = takeRecorderBox.current() else {
+            return
+        }
+        let open: Bool
+        if let punchIn = takePunchInQuarter,
+           let punchOut = takePunchOutQuarter {
+            open = isPlaying && quarter >= punchIn
+                && quarter < punchOut
+        } else {
+            open = true
+        }
+        if open != takePunchActive {
+            recorder.setPunchActive(open)
+            takePunchActive = open
+        }
+    }
+
+    func stopTake() {
+        guard isRecordingTake,
+              let recorder = takeRecorderBox.current() else {
+            return
+        }
+        takeRecorderBox.set(nil)
+        isRecordingTake = false
+        takePunchActive = false
+        takePunchInQuarter = nil
+        takePunchOutQuarter = nil
+        recorder.finish { [weak self] info in
+            Task { @MainActor [weak self] in
+                self?.lastTake = info
+            }
+        }
+    }
+
+    /// Play back the last take (wet = as heard, DI = dry).
+    func playTake(wet: Bool) {
+        guard let take = lastTake else { return }
+        if playingTakeWet == wet {
+            stopTakePlayback()
+            return
+        }
+        stopTakePlayback()
+        do {
+            let player = try AVAudioPlayer(
+                contentsOf: wet ? take.wetURL : take.diURL)
+            player.prepareToPlay()
+            player.play()
+            takePlayer = player
+            playingTakeWet = wet
+            let reset = DispatchWorkItem { [weak self] in
+                Task { @MainActor [weak self] in
+                    self?.playingTakeWet = nil
+                    self?.takePlayer = nil
+                }
+            }
+            takePlaybackReset = reset
+            DispatchQueue.main.asyncAfter(
+                deadline: .now() + player.duration + 0.1,
+                execute: reset)
+        } catch {
+            takeError = error.localizedDescription
+        }
+    }
+
+    func stopTakePlayback() {
+        takePlaybackReset?.cancel()
+        takePlaybackReset = nil
+        takePlayer?.stop()
+        takePlayer = nil
+        playingTakeWet = nil
+    }
+
+    // MARK: Calibration (level + latency)
+
+    /// Peak captured by the calibration wizard's level step,
+    /// dBFS; nil while not capturing / nothing heard yet.
+    @Published private(set) var capturedPeakDbFS: Double?
+    private var levelCaptureActive = false
+
+    func beginLevelCapture() {
+        capturedPeakDbFS = nil
+        levelCaptureActive = true
+    }
+
+    func endLevelCapture() {
+        levelCaptureActive = false
+    }
+
+    /// Input gain that would put the captured peak at the
+    /// -18 dBFS target, clamped to the fader's 0...2 range.
+    /// Nil when no peak was captured. Software gain tops out
+    /// at +6 dB, so a very quiet capture still needs the
+    /// interface's own gain raised -- the wizard says so.
+    var suggestedInputGain: Double? {
+        guard let peak = capturedPeakDbFS else { return nil }
+        let multiplier = pow(10, (-18 - peak) / 20)
+        return min(2, max(0, inputGain * multiplier))
+    }
+
+    /// Latency breakdown from the driver/session plus the
+    /// running buffer, for the calibration wizard. Nil when
+    /// no rate is known yet (monitor never started).
+    func latencyEstimate() -> LatencyEstimate? {
+        guard let rate = currentSampleRate, rate > 0 else {
+            return nil
+        }
+        let bufferFrames = actualInputBufferFrames
+            ?? bufferSize.rawValue
+        let bufferMs = Double(bufferFrames) / rate * 1000
+        #if os(macOS)
+        let inputID = inputDevices.first {
+            $0.id == selectedInputID
+        }?.coreAudioID
+        let outputID = outputDevices.first {
+            $0.id == selectedOutputID
+        }?.coreAudioID
+        let inputFrames = AudioDeviceManager.latencyFrames(
+            inputID, input: true)
+        let outputFrames = AudioDeviceManager.latencyFrames(
+            outputID, input: false)
+        return LatencyEstimate(
+            inputMs: Double(inputFrames ?? 0) / rate * 1000,
+            outputMs: Double(outputFrames ?? 0) / rate * 1000,
+            bufferMs: bufferMs,
+            deviceReported: inputFrames != nil
+                || outputFrames != nil)
+        #else
+        let session = AVAudioSession.sharedInstance()
+        return LatencyEstimate(
+            inputMs: session.inputLatency * 1000,
+            outputMs: session.outputLatency * 1000,
+            bufferMs: bufferMs,
+            deviceReported: session.inputLatency > 0
+                || session.outputLatency > 0)
+        #endif
+    }
+
     /// Hosted AU effects inserted after the built-in preset chain
     /// (PluginHost monitor chain). The engine is recreated on every
     /// start, so units are detached on stop and re-attached here.
@@ -1868,6 +2461,10 @@ final class LiveAudioController: ObservableObject {
     func stop() {
         startGeneration += 1
         isStarting = false
+        // A take taps the monitor chain; tearing the chain
+        // down (stop, device/preset rebuild) finalizes it.
+        if isRecordingTake { stopTake() }
+        endLevelCapture()
         teardownEngine()
         analysisRing.clear()
         isMonitoring = false
@@ -2019,7 +2616,8 @@ final class LiveAudioController: ObservableObject {
             sampleRate: rate, preset: preset,
             delayMix: delayMix, delayTime: delayTime,
             reverbMix: reverbMix, params: monitorParams,
-            pluginUnits: monitorPluginUnits) { [weak self]
+            pluginUnits: monitorPluginUnits,
+            takeRecorderBox: takeRecorderBox) { [weak self]
                 samples, frames, rate in
             self?.processMonoInput(samples, frames: frames,
                                    rate: rate)
@@ -2297,6 +2895,16 @@ final class LiveAudioController: ObservableObject {
         guard let channels = buffer.floatChannelData else { return }
         let frames = Int(buffer.frameLength)
         guard frames > 0 else { return }
+        // Take DI tap (iOS): selected/first channel, no wet
+        // tap on this path, so the wet file stays silent.
+        if let recorder = takeRecorderBox.current() {
+            let channelCount = Int(buffer.format.channelCount)
+            let channel = selectedChannel >= 1
+                && selectedChannel <= channelCount
+                ? selectedChannel - 1 : 0
+            recorder.write(di: channels[channel],
+                           wetL: nil, wetR: nil, frames: frames)
+        }
         let shouldDrain = analysisRing.write(
             channels: channels, frames: frames,
             channelCount: Int(buffer.format.channelCount),
@@ -2375,6 +2983,16 @@ final class LiveAudioController: ObservableObject {
                     .map(\.rms).max() ?? 0) * 4)
                 self.rawInputPeak = pitchFrames.map(\.peak)
                     .max() ?? 0
+                // Calibration level capture: peak-hold in dBFS,
+                // published only on a material rise so the
+                // wizard does not redraw per analysis batch.
+                if self.levelCaptureActive,
+                   self.rawInputPeak > 0.0001 {
+                    let db = 20 * log10(self.rawInputPeak)
+                    if db > (self.capturedPeakDbFS ?? -120) + 0.5 {
+                        self.capturedPeakDbFS = db
+                    }
+                }
                 if self.rawInputPeak >= 0.99 {
                     self.lastClipAt = Date()
                 }

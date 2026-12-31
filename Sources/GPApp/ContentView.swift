@@ -168,7 +168,10 @@ private var barBeatText: String {
 }
 
 private var effectiveTempo: Double {
-    store.score.effectiveTempoMap
+    // Fixed tempo: the LCD shows the one tempo actually
+    // playing, not the written tempo map it overrides.
+    if store.fixedTempo { return store.score.tempo }
+    return store.score.effectiveTempoMap
         .last(where: { $0.quarter <= displayQuarter + 0.001 })?.bpm
         ?? store.score.tempo
 }
@@ -268,6 +271,7 @@ struct ContentView: View {
     @State private var showMusicXmlConfirm = false
     @State private var showTrackList = true
     @State private var showTuner = false
+    @State private var showCommandPalette = false
     @State private var showInspector = true
     @State private var showInspectorSheet = false
     @State private var bottomTab: BottomTab = .mixer
@@ -351,6 +355,22 @@ struct ContentView: View {
         }
         .overlay(alignment: .bottom) { toastOverlay }
         .overlay { dropOverlay }
+        .overlay {
+            if showCommandPalette {
+                ZStack(alignment: .top) {
+                    Color.black.opacity(0.45)
+                        .ignoresSafeArea()
+                        .onTapGesture {
+                            showCommandPalette = false
+                        }
+                    CommandPaletteView(
+                        commands: paletteCommands,
+                        onClose: { showCommandPalette = false })
+                        .environmentObject(language)
+                        .padding(.top, 72)
+                }
+            }
+        }
         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
             handleDrop(providers)
         }
@@ -594,6 +614,164 @@ struct ContentView: View {
             + lines.joined(separator: "\n")
     }
 
+    /// Restart rendering after a live setting change (speed /
+    /// focus track / fixed tempo) from the exact playhead:
+    /// sync the coarse position first so the restart does not
+    /// jump back up to 1/15 s. The store debounces, so calling
+    /// this per slider tick is the live-speed path.
+    private func restartForSettingChange() {
+        store.playback.syncCoarsePositionForRestart()
+        store.scheduleRestartIfPlaying()
+    }
+
+    private func setSpeedLive(_ value: Double) {
+        store.speed = min(1.5, max(0.3, value))
+        restartForSettingChange()
+    }
+
+    /// Cmd+K palette contents: transport, practice toggles,
+    /// speed presets, track/section jumps and panel opens.
+    /// Titles/subtitles are localized; keywords carry the
+    /// other language + pinyin-ish aliases for search.
+    private var paletteCommands: [PaletteCommand] {
+        var commands: [PaletteCommand] = [
+            PaletteCommand(
+                id: "play-pause",
+                title: language.t(.cmdPlayPause),
+                icon: "playpause.fill",
+                keywords: "play pause bofang zanting 播放 暂停") {
+                store.togglePlay()
+            },
+            PaletteCommand(
+                id: "stop", title: language.t(.cmdStop),
+                icon: "stop.fill",
+                keywords: "stop tingzhi 停止") {
+                store.stopPlayback()
+            },
+            PaletteCommand(
+                id: "go-start", title: language.t(.cmdGoToStart),
+                icon: "backward.end.fill",
+                keywords: "start beginning kaitou 开头") {
+                store.stopPlayback()
+                store.selection.measureIndex = 0
+                store.selection.beatIndex = 0
+            },
+            PaletteCommand(
+                id: "loop", title: language.t(.cmdToggleLoop),
+                subtitle: store.loopEnabled
+                    ? "\(store.loopStartMeasure + 1)–"
+                        + "\(store.loopEndMeasure + 1)" : "",
+                icon: "repeat",
+                keywords: "loop xunhuan 循环") {
+                store.loopEnabled.toggle()
+                restartForSettingChange()
+            },
+            PaletteCommand(
+                id: "metronome",
+                title: language.t(.cmdToggleMetronome),
+                icon: "music.note",
+                keywords: "metronome click jiepaiqi 节拍器") {
+                store.metronome.toggle()
+                restartForSettingChange()
+            },
+            PaletteCommand(
+                id: "count-in",
+                title: language.t(.cmdToggleCountIn),
+                icon: "timer",
+                keywords: "count in yubeipai 预备拍") {
+                store.countIn.toggle()
+            },
+            PaletteCommand(
+                id: "focus-track",
+                title: language.t(.cmdToggleFocus),
+                subtitle: store.selectedTrack?.name ?? "",
+                icon: "target",
+                keywords: "focus track zhuanzhu 专注 轨道") {
+                store.focusTrack.toggle()
+                restartForSettingChange()
+            },
+            PaletteCommand(
+                id: "fixed-tempo",
+                title: language.t(.cmdToggleFixedTempo),
+                icon: "lock.fill",
+                keywords: "fixed tempo guding sudu 固定速度") {
+                store.fixedTempo.toggle()
+                restartForSettingChange()
+            },
+            PaletteCommand(
+                id: "tuner", title: language.t(.cmdOpenTuner),
+                icon: "tuningfork",
+                keywords: "tuner tuning tiaoyin 调音器") {
+                showTuner = true
+            },
+            PaletteCommand(
+                id: "library", title: language.t(.cmdOpenLibrary),
+                icon: "music.note.list",
+                keywords: "library quku 曲库") {
+                showLibrary = true
+            },
+            PaletteCommand(
+                id: "open", title: language.t(.cmdOpenScore),
+                icon: "folder",
+                keywords: "open file dakai 打开") {
+                showImporter = true
+            },
+            PaletteCommand(
+                id: "undo", title: language.t(.cmdUndo),
+                icon: "arrow.uturn.backward",
+                keywords: "undo chexiao 撤销") { store.undo() },
+            PaletteCommand(
+                id: "redo", title: language.t(.cmdRedo),
+                icon: "arrow.uturn.forward",
+                keywords: "redo chongzuo 重做") { store.redo() },
+        ]
+        for preset in [0.5, 0.75, 1.0, 1.25] {
+            commands.append(PaletteCommand(
+                id: "speed-\(Int(preset * 100))",
+                title: language.t(.cmdSpeedPreset)
+                    + " \(Int(preset * 100))%",
+                icon: "speedometer",
+                keywords: "speed tempo sudu 速度 \(Int(preset * 100))") {
+                setSpeedLive(preset)
+            })
+        }
+        for (index, track) in store.score.tracks.enumerated() {
+            commands.append(PaletteCommand(
+                id: "track-\(index)",
+                title: language.t(.cmdSelectTrack) + ": "
+                    + (track.name.isEmpty ? "\(index + 1)"
+                       : track.name),
+                icon: "music.note",
+                keywords: "track guidao 轨道 \(index + 1)") {
+                store.selectedTrackIndex = index
+                if store.focusTrack { restartForSettingChange() }
+            })
+        }
+        for section in store.sections {
+            commands.append(PaletteCommand(
+                id: "section-\(section.measureIndex)-\(section.name)",
+                title: language.t(.cmdJumpSection) + ": "
+                    + section.name,
+                subtitle: "\(section.measureIndex + 1)",
+                icon: "bookmark",
+                keywords: "section jump duanluo 段落") {
+                store.jumpToSection(quarter: section.quarter)
+            })
+        }
+        for tab in BottomTab.allCases {
+            commands.append(PaletteCommand(
+                id: "panel-\(tab.rawValue)",
+                title: language.t(.cmdBottomPanel) + ": "
+                    + bottomTabLabel(tab).label,
+                icon: bottomTabLabel(tab).icon,
+                keywords: "panel mianban 面板 \(tab.rawValue)") {
+                bottomTab = tab
+                bottomPanelOpen = true
+            })
+        }
+        return commands
+    }
+
     // MARK: - Top control bar
 
     private func chromeButton(systemName: String, label: String,
@@ -830,6 +1008,17 @@ struct ContentView: View {
             playGroup
             groupDivider
             trackSelectMenu
+            // Focus Track: hear only the selected track, the
+            // rest dim in the track list. In the transport row
+            // (not only the eye menu) so it is one click away
+            // while practicing; applies during playback.
+            chromeButton(systemName: "target",
+                         label: language.t(.focusTrack),
+                         help: language.t(.tipFocusTrack),
+                         isOn: store.focusTrack) {
+                store.focusTrack.toggle()
+                restartForSettingChange()
+            }
             groupDivider
             metronomeGroup
             groupDivider
@@ -908,6 +1097,10 @@ struct ContentView: View {
                     id: \.offset) { index, track in
                 Button {
                     store.selectedTrackIndex = index
+                    // Focus follows the selection audibly.
+                    if store.focusTrack {
+                        restartForSettingChange()
+                    }
                 } label: {
                     if index == store.selectedTrackIndex {
                         Label(track.name.isEmpty
@@ -935,7 +1128,7 @@ struct ContentView: View {
             }
             .foregroundColor(Theme.secondaryText)
             .padding(.horizontal, LayoutGrid.gap)
-            .frame(width: 128, height: LayoutGrid.control,
+            .frame(width: 104, height: LayoutGrid.control,
                    alignment: .leading)
             .contentShape(Rectangle())
         }
@@ -985,24 +1178,37 @@ struct ContentView: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
                 .frame(width: 28, alignment: .leading)
-            Slider(value: $store.speed, in: 0.3...1.5) { editing in
-                if !editing { store.scheduleRestartIfPlaying() }
-            }
+            // Live speed: every drag tick restarts rendering
+            // (debounced 120 ms in the store) from the exact
+            // playhead, instead of waiting for release.
+            Slider(value: Binding(
+                get: { store.speed },
+                set: { setSpeedLive($0) }), in: 0.3...1.5)
             .controlSize(.small)
-            .frame(width: 72, height: LayoutGrid.control)
+            .frame(width: 56, height: LayoutGrid.control)
             .accessibilityLabel(language.t(.speed))
+            .hoverTip(language.t(.liveSpeedHint))
             valueResetButton(
                 text: "\(Int((store.speed * 100).rounded()))%",
                 label: language.t(.speed)) {
-                store.speed = 1.0
-                store.scheduleRestartIfPlaying()
+                setSpeedLive(1.0)
             }
-            .numericEntry(value: $store.speed, range: 0.3...1.5,
+            .numericEntry(value: Binding(
+                get: { store.speed },
+                set: { setSpeedLive($0) }),
+                          range: 0.3...1.5,
                           format: "%.0f", scale: 100,
-                          directRightClick: false,
-                          onCommit: {
-                store.scheduleRestartIfPlaying()
-            })
+                          directRightClick: false)
+            // Fixed tempo lock beside speed: ignore written
+            // tempo changes; applies during playback.
+            chromeButton(systemName: store.fixedTempo
+                         ? "lock.fill" : "lock.open",
+                         label: language.t(.fixedTempo),
+                         help: language.t(.tipFixedTempo),
+                         isOn: store.fixedTempo) {
+                store.fixedTempo.toggle()
+                restartForSettingChange()
+            }
         }
     }
 
@@ -1102,7 +1308,15 @@ struct ContentView: View {
     private var displayOptionsMenu: some View {
         Menu {
             Toggle(language.t(.staff), isOn: $store.showStaff)
-            Toggle(language.t(.focusTrack), isOn: $store.focusTrack)
+            Toggle(language.t(.focusTrack), isOn: Binding(
+                get: { store.focusTrack },
+                set: { value in
+                    store.focusTrack = value
+                    restartForSettingChange()
+                }))
+            Button(language.t(.commandPalette) + " ⌘K") {
+                showCommandPalette = true
+            }
             Toggle(language.t(.horizontalScroll),
                    isOn: $store.horizontalScroll)
             Divider()
@@ -1293,6 +1507,11 @@ struct ContentView: View {
 
     private func trackRow(index: Int, track: Track) -> some View {
         let selected = index == store.selectedTrackIndex
+        // Focus highlight: the focused track stays full
+        // strength with an orange outline; every other track
+        // dims so the ear/eye target is unmistakable.
+        let focused = store.focusTrack && selected
+        let dimmed = store.focusTrack && !selected
         return HStack(spacing: LayoutGrid.gap) {
             RoundedRectangle(cornerRadius: Theme.microRadius)
                 .fill(Theme.trackColor(index))
@@ -1318,6 +1537,20 @@ struct ContentView: View {
                              accessibility: language.t(.solo),
                              help: language.t(.tipSolo)) {
                         store.toggleSolo(trackIndex: index)
+                    }
+                    MSButton(label: "F",
+                             isOn: focused,
+                             onColor: Theme.accentOrange,
+                             accessibility: language.t(.focusTrack),
+                             help: language.t(.tipFocusTrack),
+                             width: 24) {
+                        if focused {
+                            store.focusTrack = false
+                        } else {
+                            store.selectedTrackIndex = index
+                            store.focusTrack = true
+                        }
+                        restartForSettingChange()
                     }
                 }
                 Text(language.t(store.tone(for: index).kind.localizationKey)
@@ -1353,8 +1586,15 @@ struct ContentView: View {
         .background(selected ? Theme.accentOrange.opacity(0.30)
                              : Color.clear)
         .cornerRadius(Theme.panelRadius)
+        .overlay(RoundedRectangle(cornerRadius: Theme.panelRadius)
+            .stroke(focused ? Theme.accentOrange : Color.clear,
+                    lineWidth: 2))
+        .opacity(dimmed ? 0.45 : 1)
         .contentShape(Rectangle())
-        .onTapGesture { store.selectedTrackIndex = index }
+        .onTapGesture {
+            store.selectedTrackIndex = index
+            if store.focusTrack { restartForSettingChange() }
+        }
     }
 
     // MARK: - Center score column
@@ -1368,6 +1608,33 @@ struct ContentView: View {
                 .overlay(alignment: .topTrailing) {
                     FeedbackHUD(store: store)
                         .padding(LayoutGrid.gap)
+                }
+                .overlay(alignment: .topLeading) {
+                    if store.focusTrack {
+                        Button {
+                            store.focusTrack = false
+                            restartForSettingChange()
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "target")
+                                Text(language.t(.focusTrackOn)
+                                     + ": "
+                                     + (store.selectedTrack?.name
+                                        ?? ""))
+                                    .lineLimit(1)
+                            }
+                            .font(Theme.controlLabelSmall.bold())
+                            .foregroundColor(Theme.onAccent)
+                            .padding(.horizontal, LayoutGrid.gap)
+                            .padding(.vertical, 4)
+                            .background(Theme.accentOrange)
+                            .cornerRadius(Theme.controlRadius)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(language.t(.focusTrack))
+                        .hoverTip(language.t(.tipFocusTrack))
+                        .padding(LayoutGrid.gap)
+                    }
                 }
             LyricStrip(store: store, playback: store.playback)
         }
@@ -1997,11 +2264,11 @@ struct ContentView: View {
         case ".":
             store.stepSelectedBeatDuration(by: 1)
         case "+":
-            store.speed = min(1.5, store.speed + 0.05)
-            store.scheduleRestartIfPlaying()
+            setSpeedLive(store.speed + 0.05)
         case "-":
-            store.speed = max(0.3, store.speed - 0.05)
-            store.scheduleRestartIfPlaying()
+            setSpeedLive(store.speed - 0.05)
+        case "cmd+k":
+            showCommandPalette.toggle()
         default:
             if let digit = Int(key), (0...9).contains(digit) {
                 let now = Date()
@@ -2045,6 +2312,7 @@ struct ContentView: View {
                 case "v": key = "cmd+v"
                 case "x": key = "cmd+x"
                 case "d": key = "cmd+d"
+                case "k": key = "cmd+k"
                 default: return event
                 }
             } else if modifiers == [.command, .shift] {
@@ -2076,7 +2344,8 @@ struct ContentView: View {
                             "up", "down", "delete",
                             "home", "S", "[", "]", "shift+left",
                             "shift+right", "cmd+c", "cmd+v", "cmd+x",
-                            "cmd+shift+f", "cmd+d", "l", "b", "h", "s",
+                            "cmd+shift+f", "cmd+d", "cmd+k",
+                            "l", "b", "h", "s",
                             "v", "x", "p", "g", "t", "q", "d", "r", "n",
                             ";", "'", ",", ".", "+", "-", "0", "1", "2",
                             "3", "4", "5", "6", "7", "8", "9"]
@@ -2126,6 +2395,7 @@ struct ContentView: View {
             shortcutButton("cmd+c", key: "c", modifiers: .command)
             shortcutButton("cmd+v", key: "v", modifiers: .command)
             shortcutButton("cmd+x", key: "x", modifiers: .command)
+            shortcutButton("cmd+k", key: "k", modifiers: .command)
             ForEach(["b", "h", "s", "v", "x", "p", "g", "l", "t",
                      "q", "d", "r", "n", ";", "'", ",", "."],
                     id: \.self) { letter in

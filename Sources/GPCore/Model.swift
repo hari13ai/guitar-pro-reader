@@ -727,6 +727,10 @@ public struct Track: Codable, Equatable, Identifiable, Sendable {
     /// vocal track that merely carries the default 6-string
     /// tuning must never be transposed by the capo simulator.
     public var isFretted: Bool?
+    /// Per-piece drum mix (kick/snare/hats/toms/cymbals/other)
+    /// for percussion tracks; nil = every piece at unity, center.
+    /// Optional so documents saved before this field decode.
+    public var drumMix: DrumMixSettings?
     public var measures: [Measure]
 
     public init(id: UUID = UUID(), name: String, shortName: String = "",
@@ -737,7 +741,8 @@ public struct Track: Codable, Equatable, Identifiable, Sendable {
                 tuning: [Int] = [64, 59, 55, 50, 45, 40], capo: Int = 0,
                 volume: Double = 0.8, pan: Double = 0,
                 instrumentType: String = "", measures: [Measure] = [],
-                isFretted: Bool? = nil) {
+                isFretted: Bool? = nil,
+                drumMix: DrumMixSettings? = nil) {
         self.id = id
         self.name = name
         self.shortName = shortName
@@ -758,12 +763,14 @@ public struct Track: Codable, Equatable, Identifiable, Sendable {
         self.measures = Array(measures.prefix(
             ScoreLimits.maxMeasures))
         self.isFretted = isFretted
+        self.drumMix = drumMix
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, name, shortName, midiProgram, midiPort, midiChannel
         case midiBank, programChanges, isPercussion, tuning, capo
         case volume, pan, instrumentType, measures, isFretted
+        case drumMix
     }
 
     /// Tolerant decoding: documents saved before the MIDI routing
@@ -814,6 +821,8 @@ public struct Track: Codable, Equatable, Identifiable, Sendable {
         measures = decodedMeasures
         isFretted = try container.decodeIfPresent(
             Bool.self, forKey: .isFretted)
+        drumMix = try container.decodeIfPresent(
+            DrumMixSettings.self, forKey: .drumMix)
     }
 
     public var stringCount: Int { max(1, tuning.count) }
@@ -1192,5 +1201,482 @@ public enum ScoreError: Error, Equatable, Sendable {
 extension Array {
     public subscript(safe index: Int) -> Element? {
         indices.contains(index) ? self[index] : nil
+    }
+}
+
+// MARK: - Drum piece mix (Top10 #6, basic)
+//
+// A percussion track is one track in the mixer, but drummers mix
+// the kit by piece: kick under the bass, snare up, hats down.
+// Pieces are GM pitch groups; each carries volume/pan/mute/solo.
+// The renderer applies gain per note and, when any piece is
+// panned, renders the drum track as two mono sides (see Synth).
+
+public enum DrumPiece: String, Codable, CaseIterable, Sendable {
+    case kick
+    case snare
+    case hiHat
+    case toms
+    case cymbals
+    case other
+
+    /// GM percussion pitch -> piece. Unlisted pitches (shakers,
+    /// cowbell, congas, ...) land in `other`, never dropped.
+    public static func piece(forPitch pitch: Int) -> DrumPiece {
+        switch pitch {
+        case 35, 36:
+            return .kick
+        case 38, 40:
+            return .snare
+        case 42, 44, 46:
+            return .hiHat
+        case 41, 43, 45, 47, 48, 50:
+            return .toms
+        case 49, 51, 52, 53, 55, 57, 59:
+            return .cymbals
+        default:
+            return .other
+        }
+    }
+
+    /// Representative GM pitches, for matrix rows / UI listing.
+    public var representativePitches: [Int] {
+        switch self {
+        case .kick: return [36]
+        case .snare: return [38]
+        case .hiHat: return [42, 46]
+        case .toms: return [50, 48, 47, 45, 43, 41]
+        case .cymbals: return [49, 51]
+        case .other: return []
+        }
+    }
+}
+
+public struct DrumPieceMix: Codable, Equatable, Sendable {
+    /// 0...1.5, 1 = unity (same headroom as track volume 1.2+).
+    public var volume: Double
+    /// -1 (hard left) ... 1 (hard right), equal-power in Synth.
+    public var pan: Double
+    public var muted: Bool
+    public var solo: Bool
+
+    public init(volume: Double = 1, pan: Double = 0,
+                muted: Bool = false, solo: Bool = false) {
+        self.volume = min(1.5, max(0,
+            ScoreLimits.finite(volume, fallback: 1)))
+        self.pan = min(1, max(-1, ScoreLimits.finite(pan)))
+        self.muted = muted
+        self.solo = solo
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case volume, pan, muted, solo
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            volume: try container.decodeIfPresent(
+                Double.self, forKey: .volume) ?? 1,
+            pan: try container.decodeIfPresent(
+                Double.self, forKey: .pan) ?? 0,
+            muted: try container.decodeIfPresent(
+                Bool.self, forKey: .muted) ?? false,
+            solo: try container.decodeIfPresent(
+                Bool.self, forKey: .solo) ?? false)
+    }
+
+    public var isDefault: Bool {
+        volume == 1 && pan == 0 && !muted && !solo
+    }
+}
+
+public struct DrumMixSettings: Codable, Equatable, Sendable {
+    /// Keyed by DrumPiece raw value (JSON-safe dictionary).
+    public var pieces: [String: DrumPieceMix]
+
+    public init(pieces: [String: DrumPieceMix] = [:]) {
+        // Keep only known pieces, re-clamped through the init.
+        var cleaned: [String: DrumPieceMix] = [:]
+        for piece in DrumPiece.allCases {
+            if let mix = pieces[piece.rawValue] {
+                cleaned[piece.rawValue] = DrumPieceMix(
+                    volume: mix.volume, pan: mix.pan,
+                    muted: mix.muted, solo: mix.solo)
+            }
+        }
+        self.pieces = cleaned
+    }
+
+    private enum CodingKeys: String, CodingKey { case pieces }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(pieces: try container.decodeIfPresent(
+            [String: DrumPieceMix].self, forKey: .pieces) ?? [:])
+    }
+
+    public func mix(for piece: DrumPiece) -> DrumPieceMix {
+        pieces[piece.rawValue] ?? DrumPieceMix()
+    }
+
+    public mutating func setMix(_ mix: DrumPieceMix,
+                                for piece: DrumPiece) {
+        if mix.isDefault {
+            pieces[piece.rawValue] = nil
+        } else {
+            pieces[piece.rawValue] = DrumPieceMix(
+                volume: mix.volume, pan: mix.pan,
+                muted: mix.muted, solo: mix.solo)
+        }
+    }
+
+    public var hasSolo: Bool {
+        pieces.values.contains { $0.solo }
+    }
+
+    /// True when the renderer must split the drum track into
+    /// left/right sides (any audible piece panned off center).
+    public var hasPan: Bool {
+        DrumPiece.allCases.contains {
+            let mix = self.mix(for: $0)
+            return mix.pan != 0 && gain(for: $0) > 0
+        }
+    }
+
+    public var isDefault: Bool {
+        pieces.values.allSatisfy { $0.isDefault }
+    }
+
+    /// Effective linear gain for a piece: mute wins over solo;
+    /// any solo silences every non-solo piece.
+    public func gain(for piece: DrumPiece) -> Double {
+        let mix = self.mix(for: piece)
+        if mix.muted { return 0 }
+        if hasSolo && !mix.solo { return 0 }
+        return min(1.5, max(0,
+            ScoreLimits.finite(mix.volume, fallback: 1)))
+    }
+
+    public func gain(forPitch pitch: Int) -> Double {
+        gain(for: DrumPiece.piece(forPitch: pitch))
+    }
+
+    public func pan(forPitch pitch: Int) -> Double {
+        mix(for: DrumPiece.piece(forPitch: pitch)).pan
+    }
+
+    /// Equal-power pan coefficients (left, right) for a pitch:
+    /// center = (0.707, 0.707), hard left = (1, 0). The mono
+    /// renderer path divides by 0.707 so center stays unity;
+    /// see Synth's drum side rendering.
+    public func panCoefficients(forPitch pitch: Int)
+        -> (left: Double, right: Double) {
+        let pan = min(1, max(-1, pan(forPitch: pitch)))
+        let angle = (pan + 1) * Double.pi / 4
+        return (cos(angle), sin(angle))
+    }
+}
+
+// MARK: - Two-voice editing (Top10 #9, basic)
+//
+// Measure.voices already carries multiple voices; these are the
+// bounded, index-checked mutations an editor UI needs. Every
+// operation returns false instead of trapping on a stale index.
+// An intentionally empty second voice is kept in memory (direct
+// assignment bypasses Measure.init's empty-voice filter); it is
+// dropped again on Codable round-trip, which is fine -- an empty
+// voice carries no notes to lose.
+
+public enum VoiceEditor {
+    /// Grow `measure` to at least `count` voices (1...4 for the
+    /// basic editor; the model itself allows more).
+    @discardableResult
+    public static func ensureVoices(_ measure: inout Measure,
+                                    count: Int) -> Bool {
+        let target = min(4, max(1, count))
+        while measure.voices.count < target {
+            measure.voices.append([])
+        }
+        return measure.voices.count >= target
+    }
+
+    /// Replace one beat. Voice is created when missing.
+    @discardableResult
+    public static func setBeat(_ beat: Beat, voice: Int,
+                               beatIndex: Int,
+                               in measure: inout Measure) -> Bool {
+        guard voice >= 0, voice < 4, beatIndex >= 0 else {
+            return false
+        }
+        ensureVoices(&measure, count: voice + 1)
+        guard beatIndex < measure.voices[voice].count else {
+            return false
+        }
+        measure.voices[voice][beatIndex] = beat
+        return true
+    }
+
+    /// Insert a beat (append when beatIndex == count).
+    @discardableResult
+    public static func insertBeat(_ beat: Beat, voice: Int,
+                                  at beatIndex: Int,
+                                  in measure: inout Measure) -> Bool {
+        guard voice >= 0, voice < 4, beatIndex >= 0 else {
+            return false
+        }
+        ensureVoices(&measure, count: voice + 1)
+        guard beatIndex <= measure.voices[voice].count,
+              measure.voices[voice].count
+                  < ScoreLimits.maxBeatsPerVoice else {
+            return false
+        }
+        measure.voices[voice].insert(beat, at: beatIndex)
+        return true
+    }
+
+    @discardableResult
+    public static func deleteBeat(voice: Int, beatIndex: Int,
+                                  in measure: inout Measure) -> Bool {
+        guard measure.voices.indices.contains(voice),
+              measure.voices[voice].indices.contains(beatIndex)
+        else { return false }
+        measure.voices[voice].remove(at: beatIndex)
+        return true
+    }
+
+    /// Fill a voice with rests matching the time signature, the
+    /// starting point for writing a second voice into a bar that
+    /// only has one. Quarter-note rests, remainder as one beat
+    /// of the closest duration (basic editor granularity).
+    @discardableResult
+    public static func fillWithRests(voice: Int,
+                                     in measure: inout Measure) -> Bool {
+        guard voice >= 0, voice < 4 else { return false }
+        ensureVoices(&measure, count: voice + 1)
+        var remaining = measure.quarterNotes
+        var beats: [Beat] = []
+        while remaining >= 1 {
+            beats.append(Beat(duration: .quarter, isRest: true))
+            remaining -= 1
+        }
+        if remaining >= 0.5 {
+            beats.append(Beat(duration: .eighth, isRest: true))
+            remaining -= 0.5
+        }
+        if remaining >= 0.25 {
+            beats.append(Beat(duration: .sixteenth, isRest: true))
+        }
+        measure.voices[voice] = beats
+        return true
+    }
+
+    /// Copy one voice over another (new beat/note ids so tie and
+    /// hairpin lookups keyed by id never alias the source).
+    @discardableResult
+    public static func copyVoice(from source: Int, to target: Int,
+                                 in measure: inout Measure) -> Bool {
+        guard measure.voices.indices.contains(source),
+              target >= 0, target < 4, source != target else {
+            return false
+        }
+        ensureVoices(&measure, count: target + 1)
+        measure.voices[target] = measure.voices[source].map { beat in
+            var copy = beat
+            copy.id = UUID()
+            copy.notes = beat.notes.map { note in
+                var noteCopy = note
+                noteCopy.id = UUID()
+                return noteCopy
+            }
+            return copy
+        }
+        return true
+    }
+
+    @discardableResult
+    public static func swapVoices(_ first: Int, _ second: Int,
+                                  in measure: inout Measure) -> Bool {
+        guard measure.voices.indices.contains(first),
+              measure.voices.indices.contains(second),
+              first != second else { return false }
+        measure.voices.swapAt(first, second)
+        return true
+    }
+
+    /// Summed length of a voice in quarter notes (0 when absent).
+    public static func voiceQuarters(_ voice: Int,
+                                     in measure: Measure) -> Double {
+        guard measure.voices.indices.contains(voice) else { return 0 }
+        return measure.voices[voice].reduce(0) {
+            $0 + $1.quarterNotes
+        }
+    }
+
+    /// True when both voices fill the bar exactly (the state a
+    /// two-voice edit should end in; MeasureValidator flags the
+    /// rest in the UI).
+    public static func voicesFillMeasure(_ measure: Measure) -> Bool {
+        measure.voices.allSatisfy { voice in
+            voice.isEmpty
+                || abs(voice.reduce(0) { $0 + $1.quarterNotes }
+                       - measure.quarterNotes) <= 1e-6
+        }
+    }
+}
+
+// MARK: - Drum matrix editing (Top10 #9, basic)
+//
+// A step-sequencer view of one percussion measure: rows are GM
+// drum pitches, columns are equal steps (16ths by default).
+// Reading quantizes existing beats to the nearest step; writing
+// rebuilds voice 0 as one beat per step, preserving other
+// voices. Velocities survive the round trip per cell.
+
+public struct DrumMatrix: Equatable, Sendable {
+    /// Row pitches, top row first (cymbals -> kick, kit order).
+    public var pitches: [Int]
+    /// Steps per measure (16 in 4/4 at 16th resolution).
+    public var steps: Int
+    /// Quarter notes per step.
+    public var stepQuarters: Double
+    /// cells[row][step] = velocity, nil = empty.
+    public var cells: [[Int?]]
+
+    public static let defaultPitches: [Int] = [
+        49, 51, 46, 42, 50, 48, 47, 45, 43, 41, 38, 36,
+    ]
+
+    public init(pitches: [Int] = DrumMatrix.defaultPitches,
+                steps: Int, stepQuarters: Double = 0.25) {
+        self.pitches = pitches.map { min(127, max(0, $0)) }
+        self.steps = min(64, max(1, steps))
+        self.stepQuarters = min(4, max(0.0625,
+            ScoreLimits.finite(stepQuarters, fallback: 0.25)))
+        self.cells = Array(
+            repeating: Array(repeating: nil, count: self.steps),
+            count: self.pitches.count)
+    }
+
+    /// Steps that fill a measure at the given resolution.
+    public static func steps(for measure: Measure,
+                             stepQuarters: Double = 0.25) -> Int {
+        let step = min(4, max(0.0625,
+            ScoreLimits.finite(stepQuarters, fallback: 0.25)))
+        return min(64, max(1,
+            Int((measure.quarterNotes / step).rounded())))
+    }
+
+    /// Read voice 0 of a measure into the grid. Notes whose
+    /// pitch has no row are kept out of the grid (apply()
+    /// preserves them, see below).
+    public init(measure: Measure,
+                pitches: [Int] = DrumMatrix.defaultPitches,
+                stepQuarters: Double = 0.25) {
+        self.init(pitches: pitches,
+                  steps: DrumMatrix.steps(
+                      for: measure, stepQuarters: stepQuarters),
+                  stepQuarters: stepQuarters)
+        var cursor = 0.0
+        for beat in measure.beats {
+            let step = Int((cursor / self.stepQuarters).rounded())
+            cursor += beat.quarterNotes
+            guard step >= 0, step < steps, !beat.isRest else {
+                continue
+            }
+            for note in beat.notes {
+                guard let pitch = note.explicitPitch,
+                      let row = self.pitches.firstIndex(of: pitch)
+                else { continue }
+                cells[row][step] = note.velocity
+            }
+        }
+    }
+
+    public func velocity(row: Int, step: Int) -> Int? {
+        guard cells.indices.contains(row),
+              cells[row].indices.contains(step) else { return nil }
+        return cells[row][step]
+    }
+
+    /// Toggle a cell; turning on uses `velocity` (default 100).
+    @discardableResult
+    public mutating func toggle(row: Int, step: Int,
+                                velocity: Int = 100) -> Bool {
+        guard cells.indices.contains(row),
+              cells[row].indices.contains(step) else { return false }
+        if cells[row][step] == nil {
+            cells[row][step] = min(127, max(1, velocity))
+        } else {
+            cells[row][step] = nil
+        }
+        return true
+    }
+
+    @discardableResult
+    public mutating func setVelocity(_ velocity: Int?,
+                                     row: Int, step: Int) -> Bool {
+        guard cells.indices.contains(row),
+              cells[row].indices.contains(step) else { return false }
+        cells[row][step] = velocity.map { min(127, max(1, $0)) }
+        return true
+    }
+
+    public var activeCellCount: Int {
+        cells.reduce(0) { $0 + $1.compactMap { $0 }.count }
+    }
+
+    /// Note duration matching the step size (16th default).
+    public var stepDuration: NoteDuration {
+        switch stepQuarters {
+        case 4...: return .whole
+        case 2..<4: return .half
+        case 1..<2: return .quarter
+        case 0.5..<1: return .eighth
+        case 0.25..<0.5: return .sixteenth
+        case 0.125..<0.25: return .thirtySecond
+        default: return .sixtyFourth
+        }
+    }
+
+    /// Write the grid back into voice 0 of `measure`. Notes in
+    /// the old voice 0 whose pitch has no matrix row are kept at
+    /// their quantized step, so editing the grid never deletes a
+    /// shaker/cowbell part the matrix does not show. Other
+    /// voices are untouched.
+    public func apply(to measure: inout Measure) {
+        var preserved: [Int: [Note]] = [:]
+        var cursor = 0.0
+        for beat in measure.beats {
+            let step = Int((cursor / stepQuarters).rounded())
+            cursor += beat.quarterNotes
+            guard step >= 0, step < steps, !beat.isRest else {
+                continue
+            }
+            for note in beat.notes
+            where note.explicitPitch == nil
+                || !pitches.contains(note.explicitPitch ?? -1) {
+                preserved[step, default: []].append(note)
+            }
+        }
+        var beats: [Beat] = []
+        for step in 0..<steps {
+            var notes: [Note] = preserved[step] ?? []
+            for row in pitches.indices {
+                if let velocity = cells[row][step] {
+                    notes.append(Note(
+                        string: 1, fret: 0, velocity: velocity,
+                        explicitPitch: pitches[row]))
+                }
+            }
+            beats.append(Beat(duration: stepDuration,
+                              isRest: notes.isEmpty,
+                              notes: notes))
+        }
+        if measure.voices.isEmpty {
+            measure.voices = [beats]
+        } else {
+            measure.voices[0] = beats
+        }
     }
 }

@@ -1,4 +1,15 @@
 import SwiftUI
+#if os(macOS)
+import AppKit
+#endif
+
+/// Bilingual literal for the take/calibration panels. Proper
+/// LKey entries belong in Localization.swift; until that file
+/// is in scope these follow the same zh/en resolution.
+private func bi(_ language: LanguageStore,
+                _ zh: String, _ en: String) -> String {
+    language.resolved == .chinese ? zh : en
+}
 
 // MARK: - Note feedback UI (panel / HUD / settlement)
 
@@ -240,6 +251,8 @@ struct FollowPanel: View {
             LazyVGrid(columns: LayoutGrid.cardColumns,
                       alignment: .leading, spacing: LayoutGrid.gap) {
                 FeedbackPanel(store: store, live: live)
+                TakePanel(store: store, live: live)
+                CalibrationPanel(store: store, live: live)
                 PanelSection(title: language.t(.judgeTolerance)) {
                     Picker(language.t(.judgeTolerance),
                            selection: Binding(
@@ -467,5 +480,373 @@ struct FeedbackSettlementView: View {
                 .foregroundColor(Theme.text)
                 .frame(width: 32, alignment: .trailing)
         }
+    }
+}
+
+// MARK: - Recording take panel (DI + wet, punch-in/out)
+
+/// Record a take against the score: DI (dry, re-ampable) and
+/// wet (monitor chain as heard) WAV pair in ~/Music/InstPro
+/// Takes. With punch enabled the loop region gates recording
+/// (silence outside, timeline stays aligned, loop passes
+/// append as segments); without it the whole take records.
+struct TakePanel: View {
+    @ObservedObject var store: DocumentStore
+    @ObservedObject var live: LiveAudioController
+    @EnvironmentObject private var language: LanguageStore
+    @State private var punchToLoop = true
+
+    var body: some View {
+        PanelSection(title: bi(language, "录音 Take", "Record Take")) {
+            if !live.isMonitoring {
+                Text(language.t(.feedbackNeedsMonitor))
+                    .font(Theme.controlLabelSmall)
+                    .foregroundColor(Theme.chord)
+            }
+            Toggle(bi(language, "Punch 到循环段",
+                      "Punch to loop region"),
+                   isOn: $punchToLoop)
+                .disabled(live.isRecordingTake)
+            if punchToLoop && !store.loopEnabled {
+                Text(bi(language,
+                        "未开启循环：将整段录音。先在谱面拖选小节开启循环再 punch。",
+                        "Loop is off: the whole take will record. Drag-select measures to set a loop first."))
+                    .font(Theme.hint)
+                    .foregroundColor(Theme.secondaryText)
+            }
+            HStack(spacing: LayoutGrid.gap) {
+                if live.isRecordingTake {
+                    Button {
+                        live.stopTake()
+                    } label: {
+                        Label(bi(language, "停止", "Stop"),
+                              systemImage: "stop.circle.fill")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    Text(live.takePunchActive
+                         ? bi(language, "● 录音中",
+                              "● Recording")
+                         : bi(language, "○ 等待 punch-in…",
+                              "○ Waiting for punch-in…"))
+                        .font(Theme.controlLabelSmall)
+                        .foregroundColor(live.takePunchActive
+                                         ? Theme.muteRed
+                                         : Theme.secondaryText)
+                } else {
+                    Button {
+                        startTake()
+                    } label: {
+                        Label(bi(language, "录音", "Record"),
+                              systemImage: "record.circle")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(!live.isMonitoring)
+                    Text(bi(language, "DI + 湿声双轨",
+                            "DI + wet pair"))
+                        .font(Theme.metadata)
+                        .foregroundColor(Theme.secondaryText)
+                }
+                Spacer()
+            }
+            if let error = live.takeError {
+                Text(error)
+                    .font(Theme.hint)
+                    .foregroundColor(Theme.muteRed)
+            }
+            if let take = live.lastTake {
+                takeSummary(take)
+            }
+            Text(bi(language,
+                    "保存在 ~/Music/InstPro Takes；切换设备/音色会结束当前 take。iOS 暂无湿声轨（静音）。",
+                    "Saved to ~/Music/InstPro Takes; changing device/preset ends the take. Wet track is silent on iOS for now."))
+                .font(Theme.hint)
+                .foregroundColor(Theme.secondaryText)
+        }
+        .font(Theme.controlLabelSmall)
+        .toggleStyle(.switch)
+        .controlSize(.small)
+    }
+
+    private func startTake() {
+        var punchIn: Double?
+        var punchOut: Double?
+        if punchToLoop && store.loopEnabled {
+            punchIn = store.measureStarts[safe:
+                store.loopStartMeasure] ?? 0
+            punchOut = store.measureStarts[safe:
+                store.loopEndMeasure + 1]
+                ?? store.cachedTotalQuarters
+        }
+        live.startTake(punchInQuarter: punchIn,
+                       punchOutQuarter: punchOut)
+    }
+
+    @ViewBuilder
+    private func takeSummary(_ take: TakeInfo) -> some View {
+        let seconds = take.durationSeconds
+        Text(bi(language,
+                "上条 take：\(String(format: "%.1f", seconds)) 秒 · \(take.punchSegments.count) 段 punch"
+                    + (take.droppedFrames > 0
+                       ? " · 丢帧 \(take.droppedFrames)" : ""),
+                "Last take: \(String(format: "%.1f", seconds)) s · \(take.punchSegments.count) punch segment(s)"
+                    + (take.droppedFrames > 0
+                       ? " · dropped \(take.droppedFrames) frames"
+                       : "")))
+            .font(Theme.metadata)
+            .foregroundColor(take.droppedFrames > 0
+                             ? Theme.warningAmber
+                             : Theme.secondaryText)
+        TakeWaveform(peaks: take.diPeaks,
+                     segments: take.punchSegments,
+                     frameCount: take.frameCount)
+            .frame(height: 36)
+        HStack(spacing: LayoutGrid.gap) {
+            Button {
+                live.playTake(wet: true)
+            } label: {
+                Label(bi(language, "回听湿声", "Play wet"),
+                      systemImage: live.playingTakeWet == true
+                          ? "stop.fill" : "play.fill")
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            Button {
+                live.playTake(wet: false)
+            } label: {
+                Label(bi(language, "回听 DI", "Play DI"),
+                      systemImage: live.playingTakeWet == false
+                          ? "stop.fill" : "play.fill")
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            #if os(macOS)
+            Button(bi(language, "在访达中显示", "Reveal in Finder")) {
+                NSWorkspace.shared
+                    .activateFileViewerSelecting([take.wetURL])
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            #endif
+            Spacer()
+        }
+    }
+}
+
+/// DI peak strip; punch segments are tinted, punch-out silence
+/// stays flat gray so the recorded passes are visible at a
+/// glance.
+private struct TakeWaveform: View {
+    var peaks: [Float]
+    var segments: [ClosedRange<Int64>]
+    var frameCount: Int64
+
+    var body: some View {
+        Canvas { context, size in
+            guard !peaks.isEmpty, size.width > 0,
+                  size.height > 0 else { return }
+            let barCount = max(1, Int(size.width / 3))
+            let barWidth = size.width / CGFloat(barCount)
+            for bar in 0..<barCount {
+                let start = bar * peaks.count / barCount
+                let end = max(start + 1,
+                              (bar + 1) * peaks.count / barCount)
+                var peak: Float = 0
+                for index in start..<min(end, peaks.count) {
+                    peak = max(peak, peaks[index])
+                }
+                let height = max(
+                    1, CGFloat(min(1, peak)) * size.height)
+                let frame = frameCount > 0
+                    ? Int64(Double(bar) / Double(barCount)
+                            * Double(frameCount))
+                    : 0
+                let inPunch = segments.contains {
+                    $0.contains(frame)
+                }
+                let rect = CGRect(
+                    x: CGFloat(bar) * barWidth,
+                    y: (size.height - height) / 2,
+                    width: max(1, barWidth - 1),
+                    height: height)
+                context.fill(
+                    Path(rect),
+                    with: .color(inPunch
+                                 ? Theme.accentOrange
+                                 : Theme.faderFill))
+            }
+        }
+        .background(Theme.controlBar)
+        .cornerRadius(Theme.smallRadius)
+    }
+}
+
+// MARK: - Calibration wizard (level + latency, basic)
+
+/// Three steps sharing one result: 1) play your loudest and
+/// capture the peak, gain is suggested toward -18 dBFS;
+/// 2) device-reported latency + buffer seed the judge
+/// compensation; 3) manual slider override (drivers do not
+/// always report truthfully, so the estimate never locks).
+struct CalibrationPanel: View {
+    @ObservedObject var store: DocumentStore
+    @ObservedObject var live: LiveAudioController
+    @EnvironmentObject private var language: LanguageStore
+    @State private var capturing = false
+
+    private var feedback: FeedbackController { store.feedback }
+
+    var body: some View {
+        PanelSection(title: bi(language, "延迟/电平校准",
+                               "Latency / Level Calibration")) {
+            if !live.isMonitoring {
+                Text(language.t(.feedbackNeedsMonitor))
+                    .font(Theme.controlLabelSmall)
+                    .foregroundColor(Theme.chord)
+            }
+            // Step 1: level.
+            Text(bi(language, "1. 电平：用最大力度弹几下",
+                    "1. Level: play your loudest a few times"))
+                .font(Theme.sectionHeader)
+                .foregroundColor(Theme.text)
+            HStack(spacing: LayoutGrid.gap) {
+                Button(capturing
+                       ? bi(language, "停止捕获", "Stop capture")
+                       : bi(language, "开始捕获峰值",
+                            "Capture peak")) {
+                    capturing.toggle()
+                    if capturing {
+                        live.beginLevelCapture()
+                    } else {
+                        live.endLevelCapture()
+                    }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(!live.isMonitoring)
+                Text(peakLabel)
+                    .font(Theme.metadata.monospacedDigit())
+                    .foregroundColor(Theme.secondaryText)
+                Spacer()
+            }
+            if let peak = live.capturedPeakDbFS {
+                if peak < -30 {
+                    Text(bi(language,
+                            "峰值太低：先调高声卡输入增益，软件增益最多 +6 dB 补不回来。",
+                            "Peak too low: raise the interface input gain first; software gain adds at most +6 dB."))
+                        .font(Theme.hint)
+                        .foregroundColor(Theme.warningAmber)
+                }
+                if let suggested = live.suggestedInputGain {
+                    HStack(spacing: LayoutGrid.gap) {
+                        Button(bi(language,
+                                  "应用增益 → -18 dBFS",
+                                  "Apply gain → -18 dBFS")) {
+                            live.inputGain = suggested
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        Text(String(format: "%.2f → %.2f",
+                                    live.inputGain, suggested))
+                            .font(Theme.metadata.monospacedDigit())
+                            .foregroundColor(Theme.secondaryText)
+                        Spacer()
+                    }
+                }
+            }
+            // Step 2: latency estimate.
+            Text(bi(language, "2. 延迟：设备报告值 + 缓冲",
+                    "2. Latency: device report + buffer"))
+                .font(Theme.sectionHeader)
+                .foregroundColor(Theme.text)
+            if let estimate = live.latencyEstimate() {
+                Text(latencyLabel(estimate))
+                    .font(Theme.metadata.monospacedDigit())
+                    .foregroundColor(Theme.secondaryText)
+                HStack(spacing: LayoutGrid.gap) {
+                    Button(bi(language,
+                              "应用到判定补偿",
+                              "Apply to judge compensation")) {
+                        feedback.applyCalibration(
+                            latencyMs:
+                                estimate.suggestedCompensationMs,
+                            peakDbFS: live.capturedPeakDbFS,
+                            deviceName: inputDeviceName)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    Text(String(
+                        format: "→ %.0f ms",
+                        estimate.suggestedCompensationMs))
+                        .font(Theme.metadata.monospacedDigit())
+                        .foregroundColor(Theme.secondaryText)
+                    Spacer()
+                }
+                if !estimate.deviceReported {
+                    Text(bi(language,
+                            "设备未报告延迟，仅按缓冲估算；请用下方滑杆按判定早/晚微调。",
+                            "Device reported no latency; buffer-only estimate. Fine-tune with the slider below."))
+                        .font(Theme.hint)
+                        .foregroundColor(Theme.warningAmber)
+                }
+            } else {
+                Text(bi(language, "开启监听后显示估算值。",
+                        "Start monitoring to see the estimate."))
+                    .font(Theme.hint)
+                    .foregroundColor(Theme.secondaryText)
+            }
+            // Step 3: manual override.
+            Text(bi(language, "3. 手动微调（兜底）",
+                    "3. Manual fine-tune (override)"))
+                .font(Theme.sectionHeader)
+                .foregroundColor(Theme.text)
+            LabeledSlider(
+                label: language.t(.latencyCompensation),
+                value: Binding(
+                    get: { feedback.latencyCompensationMs },
+                    set: { feedback.latencyCompensationMs = $0 }),
+                range: 0...120, format: "%.0f")
+            if let record = feedback.lastCalibration {
+                Text(bi(language,
+                        "上次校准：\(record.deviceName) · \(String(format: "%.0f", record.latencyMs)) ms",
+                        "Last calibration: \(record.deviceName) · \(String(format: "%.0f", record.latencyMs)) ms"))
+                    .font(Theme.metadata)
+                    .foregroundColor(Theme.secondaryText)
+            }
+        }
+        .font(Theme.controlLabelSmall)
+        .controlSize(.small)
+        .onDisappear {
+            if capturing {
+                capturing = false
+                live.endLevelCapture()
+            }
+        }
+    }
+
+    private var peakLabel: String {
+        guard let peak = live.capturedPeakDbFS else {
+            return bi(language, "峰值 — dBFS（目标 -18）",
+                      "Peak — dBFS (target -18)")
+        }
+        return String(format: "%.1f dBFS", peak)
+            + bi(language, "（目标 -18）", " (target -18)")
+    }
+
+    private var inputDeviceName: String {
+        live.inputDevices.first { $0.id == live.selectedInputID }?
+            .name ?? live.selectedInputID
+    }
+
+    private func latencyLabel(_ estimate: LatencyEstimate)
+        -> String {
+        bi(language,
+           "输入 \(f(estimate.inputMs)) + 缓冲 \(f(estimate.bufferMs))×2 + 输出 \(f(estimate.outputMs)) ms，往返约 \(f(estimate.roundTripMs)) ms",
+           "In \(f(estimate.inputMs)) + buffer \(f(estimate.bufferMs))×2 + out \(f(estimate.outputMs)) ms, round trip ≈ \(f(estimate.roundTripMs)) ms")
+    }
+
+    private func f(_ value: Double) -> String {
+        String(format: "%.1f", value)
     }
 }

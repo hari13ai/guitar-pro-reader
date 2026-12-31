@@ -1,9 +1,225 @@
 import SwiftUI
+import Darwin
 #if os(macOS)
 import AppKit
 #elseif os(iOS)
 import UIKit
 #endif
+
+/// Scroll-performance probe, off unless `~/Downloads/instpro-perf.enabled`
+/// exists at launch. When on, it auto-scrolls the score (slow and
+/// fast, down and up) and appends one summary line per second to
+/// `~/Downloads/instpro-perf.log`: process CPU%, display-link
+/// frame intervals while scrolling, TabCanvasView body and
+/// ScoreCanvasView draw counts/durations, scroll-offset
+/// notifications vs quantized state writes. This is the
+/// measurement harness for scroll-jank work; with the file absent
+/// every hook is a single boolean check.
+enum PerfProbe {
+    static let enabled = FileManager.default.fileExists(
+        atPath: NSHomeDirectory() + "/Downloads/instpro-perf.enabled")
+    /// Set from TabCanvasView so summaries can segment by state.
+    static var playing = false
+    static var scrollY: Double = 0
+
+    private struct Bucket {
+        var count = 0
+        var totalMs = 0.0
+        var maxMs = 0.0
+        mutating func add(_ ms: Double) {
+            count += 1
+            totalMs += ms
+            maxMs = max(maxMs, ms)
+        }
+        var summary: String {
+            count == 0 ? "n=0"
+                : "n=\(count) avg=\(fmt(totalMs / Double(count)))"
+                    + " max=\(fmt(maxMs)) tot=\(fmt(totalMs))"
+        }
+    }
+
+    private static func fmt(_ v: Double) -> String {
+        String(format: "%.2f", v)
+    }
+
+    private static var body = Bucket()
+    private static var draw = Bucket()
+    private static var cursor = Bucket()
+    private static var offsetNotifs = 0
+    private static var offsetWrites = 0
+    private static var frames = 0
+    private static var frameTotalMs = 0.0
+    private static var frameMaxMs = 0.0
+    private static var frameDropped = 0 // interval > 25 ms
+    private static var frameBuckets = [Int](repeating: 0, count: 8)
+    private static var lastFrameTime = 0.0
+    private static var lastScrollTime = 0.0
+    private static var lastFlush = CFAbsoluteTimeGetCurrent()
+    private static var lastCpuSeconds = cpuSeconds()
+    private static var started = false
+
+    static func now() -> Double {
+        enabled ? CFAbsoluteTimeGetCurrent() : 0
+    }
+
+    private static func cpuSeconds() -> Double {
+        var usage = rusage()
+        getrusage(RUSAGE_SELF, &usage)
+        return Double(usage.ru_utime.tv_sec)
+            + Double(usage.ru_utime.tv_usec) / 1e6
+            + Double(usage.ru_stime.tv_sec)
+            + Double(usage.ru_stime.tv_usec) / 1e6
+    }
+
+    static func recordBody(since t0: Double) {
+        guard enabled else { return }
+        body.add((CFAbsoluteTimeGetCurrent() - t0) * 1000)
+    }
+
+    static func recordDraw(since t0: Double) {
+        guard enabled else { return }
+        draw.add((CFAbsoluteTimeGetCurrent() - t0) * 1000)
+    }
+
+    static func recordCursor(since t0: Double) {
+        guard enabled else { return }
+        cursor.add((CFAbsoluteTimeGetCurrent() - t0) * 1000)
+    }
+
+    static func recordOffset(write: Bool) {
+        guard enabled else { return }
+        offsetNotifs += 1
+        if write { offsetWrites += 1 }
+        lastScrollTime = CFAbsoluteTimeGetCurrent()
+    }
+
+    /// Display-link tick (macOS observer). Frame intervals only
+    /// count while scrolling (offset moved in the last 150 ms)
+    /// or playing, so idle vsync does not dilute the numbers.
+    static func frameTick(at time: Double) {
+        guard enabled else { return }
+        if !started {
+            started = true
+            lastFlush = time
+            lastCpuSeconds = cpuSeconds()
+            log("=== perf probe start playing=\(playing) ===")
+        }
+        if lastFrameTime > 0,
+           time - lastScrollTime < 0.15 || playing {
+            let ms = (time - lastFrameTime) * 1000
+            if ms < 250 {
+                frames += 1
+                frameTotalMs += ms
+                frameMaxMs = max(frameMaxMs, ms)
+                if ms > 25 { frameDropped += 1 }
+                let edges = [8.5, 12.5, 16.7, 20.0, 25.0, 33.4, 50.0]
+                var bucket = edges.count
+                for (i, edge) in edges.enumerated() where ms <= edge {
+                    bucket = i
+                    break
+                }
+                frameBuckets[bucket] += 1
+            }
+        }
+        lastFrameTime = time
+        if time - lastFlush >= 1.0 {
+            flush(at: time)
+        }
+    }
+
+    private static func flush(at time: Double) {
+        let wall = time - lastFlush
+        let cpu = cpuSeconds()
+        let cpuPct = wall > 0
+            ? (cpu - lastCpuSeconds) / wall * 100 : 0
+        lastFlush = time
+        lastCpuSeconds = cpu
+        let frameAvg = frames > 0
+            ? frameTotalMs / Double(frames) : 0
+        log("playing=\(playing ? 1 : 0) y=\(Int(scrollY))"
+            + " cpu=\(fmt(cpuPct))%"
+            + " frame n=\(frames) avg=\(fmt(frameAvg))"
+            + " max=\(fmt(frameMaxMs)) drop>25=\(frameDropped)"
+            + " hist=\(frameBuckets)"
+            + " | body \(body.summary)"
+            + " | draw \(draw.summary)"
+            + " | cursor \(cursor.summary)"
+            + " | offset notif=\(offsetNotifs) write=\(offsetWrites)")
+        body = Bucket(); draw = Bucket(); cursor = Bucket()
+        offsetNotifs = 0; offsetWrites = 0
+        frames = 0; frameTotalMs = 0; frameMaxMs = 0
+        frameDropped = 0
+        frameBuckets = [Int](repeating: 0, count: 8)
+    }
+
+    static func log(_ line: String) {
+        let url = URL(fileURLWithPath: NSHomeDirectory()
+            + "/Downloads/instpro-perf.log")
+        let text = line + "\n"
+        if let handle = try? FileHandle(forWritingTo: url) {
+            handle.seekToEndOfFile()
+            handle.write(Data(text.utf8))
+            try? handle.close()
+        } else {
+            try? text.write(to: url, atomically: true,
+                            encoding: .utf8)
+        }
+    }
+}
+
+/// Cache of typeset score labels. `context.draw(Text)` re-runs
+/// text layout for every label on every row draw; fret numbers,
+/// measure numbers, chord names and technique marks repeat
+/// constantly across systems, so resolving each distinct
+/// (text, font, color) once and redrawing the resolved glyphs
+/// removes most of that layout from the scroll path (row draw
+/// measured 2.5-5.5 ms, ~15 rows/s at fast scroll). Bounded:
+/// cleared wholesale past the cap (lyrics/section names are
+/// the unbounded inputs). Draw happens on the main thread;
+/// the lock only guards against future off-main rendering.
+enum ResolvedTextCache {
+    struct Key: Hashable {
+        var text: String
+        var size: Double
+        var weight: Font.Weight
+        var design: Font.Design
+        var italic: Bool
+        var colorKey: String
+    }
+
+    private static let lock = NSLock()
+    private nonisolated(unsafe) static var cache:
+        [Key: GraphicsContext.ResolvedText] = [:]
+    private static let cap = 1024
+
+    static func draw(context: inout GraphicsContext,
+                     text: String, size: CGFloat,
+                     weight: Font.Weight, design: Font.Design,
+                     italic: Bool, color: Color, colorKey: String,
+                     at point: CGPoint, anchor: UnitPoint) {
+        let key = Key(text: text, size: Double(size),
+                      weight: weight, design: design,
+                      italic: italic, colorKey: colorKey)
+        lock.lock()
+        let cached = cache[key]
+        lock.unlock()
+        if let cached {
+            context.draw(cached, at: point, anchor: anchor)
+            return
+        }
+        var label = Text(text)
+            .font(.system(size: size, weight: weight,
+                          design: design))
+            .foregroundColor(color)
+        if italic { label = label.italic() }
+        let resolved = context.resolve(label)
+        lock.lock()
+        if cache.count >= cap { cache.removeAll() }
+        cache[key] = resolved
+        lock.unlock()
+        context.draw(resolved, at: point, anchor: anchor)
+    }
+}
 
 /// Dark tab + staff canvas with chord names, repeat signs, section
 /// labels, selection and loop shading, plus a separate 60 fps
@@ -98,6 +314,8 @@ struct TabCanvasView: View {
 
     var body: some View {
         GeometryReader { geometry in
+            let perfT0 = PerfProbe.now()
+            PerfProbe.playing = playback.isPlaying
             // Guard against zero/NaN geometry on first layout pass
             // (source of "Invalid view geometry" console warnings).
             let width = geometry.size.width.isFinite
@@ -107,7 +325,28 @@ struct TabCanvasView: View {
                 store: store, availableWidth: width)
             let layout = resolved.layout
             let visible = visibleRange(layout: layout)
-            ScrollViewReader { proxy in
+            // Windowed rows: only systems near the viewport are
+            // instantiated (visible range is viewport + 1 system
+            // each side; add 2 more each side so the 120 pt
+            // offset quantization and fast flings cannot expose
+            // blank score). LazyVStack was tried first, but it
+            // retains every row it has ever instantiated: after
+            // scrolling a long score the view tree held ~87 row
+            // canvases (1.0 GB physical footprint measured on
+            // Shine On), and every display cycle traversed all
+            // of them (DisplayList preference reduction,
+            // accessibility graph, lazy placements) -- sampled
+            // main thread was ~40% SwiftUI graph render while
+            // scrolling, body+draw under 9%. A bounded window
+            // keeps per-frame graph cost independent of song
+            // length and scroll history (alphaTab model).
+            let windowFirst = max(0, visible.systems.lowerBound - 2)
+            let windowLast = min(max(0, layout.systems.count - 1),
+                                 visible.systems.upperBound + 2)
+            let windowSystems = layout.systems.filter {
+                $0.index >= windowFirst && $0.index <= windowLast
+            }
+            let content = ScrollViewReader { proxy in
             ScrollView(store.horizontalScroll ? [.horizontal] : [.vertical],
                        showsIndicators: true) {
                 if let track {
@@ -132,61 +371,77 @@ struct TabCanvasView: View {
                                 .offset(x: visible.tileOrigin.x,
                                         y: visible.tileOrigin.y)
                                 .allowsHitTesting(false)
+                                .accessibilityHidden(true)
                         } else {
-                            // Per-system virtualized rows (alphaTab/GP
-                            // model): LazyVStack only instantiates
-                            // rows near the viewport, each row is an
-                            // Equatable Canvas whose raster the
-                            // compositor translates while scrolling.
-                            // The previous single tile redrew ~7
-                            // systems synchronously on the main thread
-                            // every time scrolling crossed one system
-                            // boundary (~850 text/path ops), which
-                            // hitched manual scrolling on long scores
-                            // whether playing or not. Now crossing a
-                            // boundary creates at most one new row
-                            // (~1/7 the work), spread over the scroll.
-                            LazyVStack(spacing: 0) {
-                                ForEach(layout.systems, id: \.index) {
-                                    system in
-                                    ScoreCanvasView(
-                                        inputs: rowInputs(system: system),
-                                        track: track, layout: layout,
-                                        index: resolved.index,
-                                        measureStarts: store.measureStarts,
-                                        totalQuarters:
-                                            store.cachedTotalQuarters,
-                                        measureCount:
-                                            store.score.measureCount,
-                                        chordTimeline: store.chordTimeline,
-                                        feedback: store.feedback,
-                                        preferFlats: store.preferFlats,
-                                        keySignature: track.measures[safe:
-                                            system.firstMeasure]?
-                                            .keySignature ?? 0,
-                                        tileOrigin: CGPoint(
-                                            x: 0, y: system.y),
-                                        tileSize: CGSize(
-                                            width: layout.contentWidth,
-                                            height: system.height))
-                                        .equatable()
-                                        .allowsHitTesting(false)
-                                }
+                            // Per-system windowed rows (see
+                            // windowSystems above): each row is an
+                            // Equatable Canvas positioned at its
+                            // system offset; rows leaving the
+                            // window are destroyed, freeing their
+                            // rasters. Crossing a system boundary
+                            // creates at most one new row.
+                            ForEach(windowSystems, id: \.index) {
+                                system in
+                                ScoreCanvasView(
+                                    inputs: rowInputs(system: system),
+                                    track: track, layout: layout,
+                                    index: resolved.index,
+                                    measureStarts: store.measureStarts,
+                                    totalQuarters:
+                                        store.cachedTotalQuarters,
+                                    measureCount:
+                                        store.score.measureCount,
+                                    chordTimeline: store.chordTimeline,
+                                    feedback: store.feedback,
+                                    preferFlats: store.preferFlats,
+                                    keySignature: track.measures[safe:
+                                        system.firstMeasure]?
+                                        .keySignature ?? 0,
+                                    tileOrigin: CGPoint(
+                                        x: 0, y: system.y),
+                                    tileSize: CGSize(
+                                        width: layout.contentWidth,
+                                        height: system.height))
+                                    .equatable()
+                                    .offset(x: 0, y: system.y)
+                                    .allowsHitTesting(false)
+                                    .accessibilityHidden(true)
                             }
-                            .frame(width: max(1, layout.contentWidth),
-                                   alignment: .topLeading)
                         }
                         CursorOverlayView(store: store,
                                           playback: playback,
                                           layout: layout,
                                           stringCount: track.stringCount)
                     }
+                    // alignment is load-bearing: the ZStack's
+                    // intrinsic height is one row (windowed rows
+                    // are offset, offsets do not affect layout;
+                    // the cursor layer is empty when paused at
+                    // quarter 0), so the default center alignment
+                    // would park the rows at contentHeight/2 and
+                    // the viewport would show blank score.
                     .frame(width: max(1, layout.contentWidth),
-                           height: max(1, layout.contentHeight))
-                    .background(Theme.background)
+                           height: max(1, layout.contentHeight),
+                           alignment: .topLeading)
+                    // No full-height background layer here: it was
+                    // a contentWidth x contentHeight (~15k pt)
+                    // layer in every display cycle. The
+                    // ScrollView's own background (same color)
+                    // covers the viewport and overscroll.
                     .contentShape(Rectangle())
                     .accessibilityHint(language.t(.tipScoreCanvas))
-                    .focusable()
+                    // Deliberately NOT .focusable(): SwiftUI
+                    // installs an NSAutomaticFocusRing layer
+                    // sized to the whole scroll document
+                    // (measured 1302x15421 pt on Shine On) and
+                    // CoreAnimation copied that layer's image
+                    // on every transaction commit -- main
+                    // thread 100% in CA::Render::copy_image /
+                    // memmove, display link throttled to
+                    // ~2 Hz whenever the window was visible,
+                    // i.e. scrolling itself. Keyboard input
+                    // is handled by ContentView's global
+                    // key monitor, not by score focus.
                     // Single tap: select beat + preview, fired
                     // immediately (audit B12: one tap handler).
                     .onTapGesture { location in
@@ -323,6 +578,7 @@ struct TabCanvasView: View {
                 }
             }
             .onReceive(playback.$isPlaying) { playing in
+                PerfProbe.playing = playing
                 let wasPlayingBefore = wasPlaying
                 wasPlaying = playing
                 // Space pause returns the playhead to the start
@@ -390,6 +646,8 @@ struct TabCanvasView: View {
             .onChange(of: geometry.size) { size in
                 viewportSize = size
             }
+            PerfProbe.recordBody(since: perfT0)
+            return content
         }
     }
 
@@ -403,6 +661,8 @@ struct TabCanvasView: View {
         let quantized = CGPoint(
             x: max(0, (offset.x / 120).rounded() * 120),
             y: max(0, (offset.y / 120).rounded() * 120))
+        PerfProbe.scrollY = Double(offset.y)
+        PerfProbe.recordOffset(write: quantized != scrollOffset)
         if quantized != scrollOffset {
             scrollOffset = quantized
         }
@@ -564,7 +824,10 @@ struct TabCanvasView: View {
             transpose: store.transpose,
             capoSimulation: store.capoSimulation,
             issueIndexes: store.issueMeasureIndexes,
-            feedbackVersion: store.feedback.verdictVersion,
+            // Dirty-row marking: only verdicts inside the
+            // tile's measures can change this tile's drawing.
+            feedbackVersion: store.feedback.rowVerdictVersion(
+                measures: visible.measures),
             feedbackEnabled: store.feedback.isEnabled,
             tileOriginX: Double(visible.tileOrigin.x),
             tileOriginY: Double(visible.tileOrigin.y),
@@ -600,12 +863,23 @@ struct TabCanvasView: View {
             selectedRange: rangeInRow
                 ? store.selectedMeasureRange : nil,
             loopEnabled: loopInRow,
-            loopStartMeasure: store.loopStartMeasure,
-            loopEndMeasure: store.loopEndMeasure,
+            // Scoped like selection/range: unscoped loop bounds
+            // and the full-song issue set made every row's
+            // Equatable compare (and redraw on loop edits)
+            // song-sized instead of row-sized.
+            loopStartMeasure: loopInRow
+                ? store.loopStartMeasure : -1,
+            loopEndMeasure: loopInRow
+                ? store.loopEndMeasure : -1,
             transpose: store.transpose,
             capoSimulation: store.capoSimulation,
-            issueIndexes: store.issueMeasureIndexes,
-            feedbackVersion: store.feedback.verdictVersion,
+            issueIndexes: store.issueMeasureIndexes
+                .intersection(measures),
+            // Dirty-row marking (alphaTab firstChangedMasterBar
+            // model): a verdict in another row no longer
+            // redraws this row; only this row's measures count.
+            feedbackVersion: store.feedback.rowVerdictVersion(
+                measures: measures),
             feedbackEnabled: store.feedback.isEnabled,
             tileOriginX: 0,
             tileOriginY: system.y,
@@ -776,10 +1050,12 @@ struct ScoreCanvasView: View, Equatable {
         // translated by the tile origin, so the raster is bounded
         // by viewport + margin regardless of song length.
         Canvas { context, size in
+            let perfT0 = PerfProbe.now()
             var context = context
             context.translateBy(x: -tileOrigin.x, y: -tileOrigin.y)
             draw(context: context, size: size,
                  track: track, layout: layout)
+            PerfProbe.recordDraw(since: perfT0)
         }
         .frame(width: max(1, tileSize.width),
                height: max(1, tileSize.height))
@@ -801,10 +1077,11 @@ struct ScoreCanvasView: View, Equatable {
                 let pitch = track.tuning[index] + track.capo
                 let name = PitchName.name(pitchClass: pitch,
                                           preferFlats: flat)
-                context.draw(
-                    Text(name).font(.system(size: 11, design: .monospaced))
-                        .foregroundColor(Theme.secondaryText),
-                    at: CGPoint(x: layout.leftMargin - 36,
+                drawLabel(context: &context, name, size: 11,
+                          design: .monospaced,
+                          color: Theme.secondaryText,
+                          colorKey: "secondary",
+                          at: CGPoint(x: layout.leftMargin - 36,
                                 y: system.y + layout.staffTopPadding
                                     + CGFloat(index)
                                         * layout.stringSpacing),
@@ -818,45 +1095,47 @@ struct ScoreCanvasView: View, Equatable {
             // Staff lines
             if inputs.showStaff {
                 let staffTop = system.y + (inputs.showChords ? 44 : 26)
+                var staffPath = Path()
                 for line in 0..<5 {
                     let y = staffTop + CGFloat(line) * 7
-                    var path = Path()
-                    path.move(to: CGPoint(x: layout.leftMargin, y: y))
-                    path.addLine(to: CGPoint(
-                        x: layout.leftMargin + system.endX - layout.leftMargin, y: y))
-                    context.stroke(path, with: .color(Theme.staffLine),
-                                   lineWidth: 0.8)
+                    staffPath.move(to: CGPoint(
+                        x: layout.leftMargin, y: y))
+                    staffPath.addLine(to: CGPoint(
+                        x: system.endX, y: y))
                 }
+                context.stroke(staffPath,
+                               with: .color(Theme.staffLine),
+                               lineWidth: 0.8)
                 // Clef label
                 let clef = track.tuning.max().map { $0 < 50 } == true
                     ? "F" : "G"
-                context.draw(
-                    Text(clef).font(.system(size: 20, weight: .bold, design: .serif))
-                        .foregroundColor(Theme.secondaryText),
-                    at: CGPoint(x: layout.leftMargin - 16,
+                drawLabel(context: &context, clef, size: 20,
+                          weight: .bold, design: .serif,
+                          color: Theme.secondaryText,
+                          colorKey: "secondary",
+                          at: CGPoint(x: layout.leftMargin - 16,
                                 y: staffTop + 14), anchor: .center)
             }
-            // Tab lines
+            // Tab lines (one batched path, not a stroke per line)
+            var tabPath = Path()
             for line in 0..<stringCount {
                 let y = tabTop + CGFloat(line) * layout.stringSpacing
-                var path = Path()
-                path.move(to: CGPoint(x: layout.leftMargin, y: y))
-                path.addLine(to: CGPoint(x: layout.leftMargin + system.endX - layout.leftMargin,
-                                         y: y))
-                context.stroke(path, with: .color(Theme.tabLine),
-                               lineWidth: 0.8)
+                tabPath.move(to: CGPoint(x: layout.leftMargin, y: y))
+                tabPath.addLine(to: CGPoint(x: system.endX, y: y))
             }
+            context.stroke(tabPath, with: .color(Theme.tabLine),
+                           lineWidth: 0.8)
             if system.firstMeasure == 0 {
                 // GP-style vertical T/A/B in its own column between
                 // the tuning names and the staff lines.
                 let tabHeight = CGFloat(max(1, stringCount - 1))
                     * layout.stringSpacing
                 for (offset, letter) in ["T", "A", "B"].enumerated() {
-                    context.draw(
-                        Text(letter)
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundColor(Theme.secondaryText),
-                        at: CGPoint(
+                    drawLabel(context: &context, letter, size: 11,
+                              weight: .bold,
+                              color: Theme.secondaryText,
+                              colorKey: "secondary",
+                              at: CGPoint(
                             x: layout.leftMargin - 16,
                             y: tabTop + tabHeight
                                 * CGFloat(offset + 1) / 4),
@@ -972,21 +1251,21 @@ struct ScoreCanvasView: View, Equatable {
                 drawRepeat(context: &context,
                            x: placement.x + placement.width - 3,
                            top: tabTop, bottom: tabBottom, start: false)
-                context.draw(
-                    Text("×\(measure.repeatEndCount)")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundColor(Theme.accent),
-                    at: CGPoint(x: placement.x + placement.width - 14,
+                drawLabel(context: &context,
+                          "×\(measure.repeatEndCount)", size: 10,
+                          weight: .bold, color: Theme.accent,
+                          colorKey: "accent",
+                          at: CGPoint(x: placement.x + placement.width - 14,
                                 y: tabTop - 8), anchor: .trailing)
             }
             if measure.alternateEndings != 0 {
                 let label = (1...8).filter {
                     measure.alternateEndings & (1 << ($0 - 1)) != 0
                 }.map(String.init).joined(separator: ",") + "."
-                context.draw(
-                    Text(label).font(.system(size: 10, weight: .bold))
-                        .foregroundColor(Theme.accent),
-                    at: CGPoint(x: placement.x + 10, y: tabTop - 8),
+                drawLabel(context: &context, label, size: 10,
+                          weight: .bold, color: Theme.accent,
+                          colorKey: "accent",
+                          at: CGPoint(x: placement.x + 10, y: tabTop - 8),
                     anchor: .leading)
                 var bracket = Path()
                 bracket.move(to: CGPoint(x: placement.x + 2, y: tabTop - 16))
@@ -1004,18 +1283,18 @@ struct ScoreCanvasView: View, Equatable {
                 let maxChars = max(4, Int((placement.width - 44) / 7))
                 let label = section.count > maxChars
                     ? String(section.prefix(maxChars)) + "…" : section
-                context.draw(
-                    Text(label).font(.system(size: 12, weight: .bold))
-                        .foregroundColor(Theme.accent),
-                    at: CGPoint(x: placement.x + 36,
+                drawLabel(context: &context, label, size: 12,
+                          weight: .bold, color: Theme.accent,
+                          colorKey: "accent",
+                          at: CGPoint(x: placement.x + 36,
                                 y: systemY + 12),
                     anchor: .leading)
             }
-            context.draw(
-                Text("\(measureIndex + 1)")
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundColor(Theme.measureNumber),
-                at: CGPoint(x: placement.x + 2, y: systemY + 12),
+            drawLabel(context: &context, "\(measureIndex + 1)",
+                      size: 10, design: .monospaced,
+                      color: Theme.measureNumber,
+                      colorKey: "measureNumber",
+                      at: CGPoint(x: placement.x + 2, y: systemY + 12),
                 anchor: .leading)
 
             // Time signature at system start / on change. It sits
@@ -1030,12 +1309,12 @@ struct ScoreCanvasView: View, Equatable {
                 || previous?.timeSignatureNumerator != measure.timeSignatureNumerator
                 || previous?.timeSignatureDenominator != measure.timeSignatureDenominator {
                 let signature = "\(measure.timeSignatureNumerator)/\(measure.timeSignatureDenominator)"
-                context.draw(
-                    Text(signature)
-                        .font(.system(size: 11 * min(2.5, max(0.5, layout.stringSpacing / 15)), weight: .bold,
-                                      design: .serif))
-                        .foregroundColor(Theme.secondaryText),
-                    at: CGPoint(x: placement.x
+                drawLabel(context: &context, signature,
+                          size: 11 * min(2.5, max(0.5, layout.stringSpacing / 15)),
+                          weight: .bold, design: .serif,
+                          color: Theme.secondaryText,
+                          colorKey: "secondary",
+                          at: CGPoint(x: placement.x
                                     + (measure.repeatStart ? 18 : 6) * min(2.5, max(0.5, layout.stringSpacing / 15)),
                                 y: tabTop + CGFloat(stringCount - 1)
                                     * layout.stringSpacing / 2),
@@ -1067,11 +1346,11 @@ struct ScoreCanvasView: View, Equatable {
                         }
                         levels[level] = x + nameWidth
                         chordLevelRight[systemIndex] = levels
-                        context.draw(
-                            Text(transposed)
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundColor(Theme.chord),
-                            at: CGPoint(x: x,
+                        drawLabel(context: &context, transposed,
+                                  size: 13, weight: .semibold,
+                                  color: Theme.chord,
+                                  colorKey: "chord",
+                                  at: CGPoint(x: x,
                                         y: systemY + 30
                                             - CGFloat(level) * 15),
                             anchor: .leading)
@@ -1117,6 +1396,12 @@ struct ScoreCanvasView: View, Equatable {
                     let next = beatIndex + 1 < voice.count
                         ? neighbour(0, beatIndex + 1)
                         : neighbour(1, 0)
+                    // Raw next beat ignoring system breaks, so a
+                    // tie into the next row still gets a mark.
+                    let rawNext: Beat? = beatIndex + 1 < voice.count
+                        ? voice[beatIndex + 1]
+                        : track.measures[safe: measureIndex + 1]?
+                            .voices[safe: voiceIndex]?.first
                     drawBeat(context: &context, beat: beat, track: track,
                              x: position.x, slotWidth: position.width,
                              tabTop: tabTop,
@@ -1126,7 +1411,8 @@ struct ScoreCanvasView: View, Equatable {
                              voiceIndex: voiceIndex, beatIndex: beatIndex,
                              isPrimary: isPrimary,
                              prevBeat: prevBeat,
-                             nextBeat: next?.0, nextX: next?.1)
+                             nextBeat: next?.0, nextX: next?.1,
+                             rawNextBeat: rawNext)
                 }
                 // Beam groups for eighth-and-shorter primary beats
                 if isPrimary {
@@ -1158,6 +1444,24 @@ struct ScoreCanvasView: View, Equatable {
 
     }
 
+    /// Cached-label draw (see ResolvedTextCache). `colorKey`
+    /// must distinguish every distinct color/alpha combination
+    /// the caller can pass for the same text/font.
+    private func drawLabel(context: inout GraphicsContext,
+                           _ text: String, size: CGFloat,
+                           weight: Font.Weight = .regular,
+                           design: Font.Design = .default,
+                           italic: Bool = false,
+                           color: Color, colorKey: String,
+                           at point: CGPoint,
+                           anchor: UnitPoint = .center) {
+        ResolvedTextCache.draw(
+            context: &context, text: text, size: size,
+            weight: weight, design: design, italic: italic,
+            color: color, colorKey: colorKey,
+            at: point, anchor: anchor)
+    }
+
     private func drawRepeat(context: inout GraphicsContext, x: CGFloat,
                             top: CGFloat, bottom: CGFloat, start: Bool) {
         var path = Path()
@@ -1186,7 +1490,8 @@ struct ScoreCanvasView: View, Equatable {
                           flat: Bool, measureIndex: Int, voiceIndex: Int,
                           beatIndex: Int, isPrimary: Bool,
                           prevBeat: Beat?, nextBeat: Beat?,
-                          nextX: CGFloat?) {
+                          nextX: CGFloat?,
+                          rawNextBeat: Beat? = nil) {
         let alpha = isPrimary ? 1.0 : 0.55
         // Note-feedback state for this beat (nil when judging is off).
         let judgeVerdict = feedback.verdict(
@@ -1214,10 +1519,10 @@ struct ScoreCanvasView: View, Equatable {
             let maxChars = max(4, Int(min(220, slotWidth * 3) / 6))
             let label = text.count > maxChars
                 ? String(text.prefix(maxChars)) + "…" : text
-            context.draw(
-                Text(label).font(.system(size: 11))
-                    .foregroundColor(Theme.lyric.opacity(alpha)),
-                at: CGPoint(x: x, y: tabTop
+            drawLabel(context: &context, label, size: 11,
+                      color: Theme.lyric.opacity(alpha),
+                      colorKey: "lyric\(alpha)",
+                      at: CGPoint(x: x, y: tabTop
                     + CGFloat(track.stringCount - 1) * layout.stringSpacing + 28),
                 anchor: .leading)
         }
@@ -1307,20 +1612,24 @@ struct ScoreCanvasView: View, Equatable {
                judgeVerdict == nil || judgeVerdict == .pending {
                 noteColor = Theme.secondaryText
             }
-            context.draw(
-                Text(label)
-                    .font(.system(size: fretSize,
-                                  weight: noteBold ? .bold : .regular,
-                                  design: .monospaced))
-                    .foregroundColor(noteColor.opacity(alpha)),
-                at: CGPoint(x: x + width / 2, y: y),
+            drawLabel(context: &context, label, size: fretSize,
+                      weight: noteBold ? .bold : .regular,
+                      design: .monospaced,
+                      color: noteColor.opacity(alpha),
+                      colorKey: "fret\(isSelected)"
+                          + "\(String(describing: judgeVerdict))"
+                          + "\(note.techniques.contains(.ghostNote))"
+                          + "\(alpha)",
+                      at: CGPoint(x: x + width / 2, y: y),
                 anchor: .center)
             if inputs.showTechniques {
                 drawNoteTechniques(context: &context, note: note,
                                    beat: beat, x: x, labelWidth: width,
                                    y: y, slotWidth: slotWidth,
                                    layout: layout, nextBeat: nextBeat,
-                                   nextX: nextX, alpha: alpha)
+                                   nextX: nextX,
+                                   rawNextBeat: rawNextBeat,
+                                   alpha: alpha)
             }
         }
 
@@ -1328,11 +1637,12 @@ struct ScoreCanvasView: View, Equatable {
         if let judgeVerdict,
            case .correct(let timing, _, _) = judgeVerdict,
            timing != .onTime {
-            context.draw(
-                Text(timing == .early ? "←" : "→")
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundColor(Theme.judgeAmber),
-                at: CGPoint(x: x + 8, y: tabTop - 15), anchor: .center)
+            drawLabel(context: &context,
+                      timing == .early ? "←" : "→", size: 13,
+                      weight: .bold, color: Theme.judgeAmber,
+                      colorKey: "judgeAmber",
+                      at: CGPoint(x: x + 8, y: tabTop - 15),
+                      anchor: .center)
         }
 
         // Staff note heads
@@ -1359,11 +1669,13 @@ struct ScoreCanvasView: View, Equatable {
                        stemBaseY: tabTop + CGFloat(track.stringCount - 1)
                            * layout.stringSpacing + 8, alpha: alpha)
             if beat.tupletNotes > 0 {
-                context.draw(
-                    Text("\(beat.tupletNotes)")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundColor(Theme.secondaryText),
-                    at: CGPoint(x: x + 6, y: tabTop - 10), anchor: .center)
+                drawLabel(context: &context,
+                          "\(beat.tupletNotes)", size: 10,
+                          weight: .bold,
+                          color: Theme.secondaryText,
+                          colorKey: "secondary",
+                          at: CGPoint(x: x + 6, y: tabTop - 10),
+                          anchor: .center)
             }
         }
     }
@@ -1428,11 +1740,12 @@ struct ScoreCanvasView: View, Equatable {
         guard !labels.isEmpty else { return }
         // Tuplet numbers sit at x + 6 on the same lane; shift past.
         let labelX = x + (beat.tupletNotes > 0 ? 16 : 0)
-        context.draw(
-            Text(labels.joined(separator: " · "))
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundColor(Theme.secondaryText.opacity(alpha)),
-            at: CGPoint(x: labelX, y: tabTop - 14),
+        drawLabel(context: &context,
+                  labels.joined(separator: " · "), size: 10,
+                  weight: .semibold,
+                  color: Theme.secondaryText.opacity(alpha),
+                  colorKey: "secondary\(alpha)",
+                  at: CGPoint(x: labelX, y: tabTop - 14),
             anchor: .leading)
     }
 
@@ -1448,7 +1761,8 @@ struct ScoreCanvasView: View, Equatable {
         context: inout GraphicsContext, note: Note, beat: Beat,
         x: CGFloat, labelWidth: CGFloat, y: CGFloat,
         slotWidth: CGFloat, layout: TabLayout,
-        nextBeat: Beat?, nextX: CGFloat?, alpha: Double) {
+        nextBeat: Beat?, nextX: CGFloat?,
+        rawNextBeat: Beat? = nil, alpha: Double) {
         let techniques = note.techniques
         let occupiedAbove = beat.notes.contains {
             $0.string == note.string - 1
@@ -1466,11 +1780,12 @@ struct ScoreCanvasView: View, Equatable {
             articulations += ">"
         }
         if !articulations.isEmpty {
-            context.draw(
-                Text(articulations)
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundColor(Theme.noteText.opacity(alpha)),
-                at: CGPoint(x: laneX, y: markY), anchor: laneAnchor)
+            drawLabel(context: &context, articulations, size: 11,
+                      weight: .bold,
+                      color: Theme.noteText.opacity(alpha),
+                      colorKey: "noteText\(alpha)",
+                      at: CGPoint(x: laneX, y: markY),
+                      anchor: laneAnchor)
             laneX += occupiedAbove ? 12 : 14
         }
 
@@ -1517,20 +1832,34 @@ struct ScoreCanvasView: View, Equatable {
                 Path(CGRect(x: arrowX + 4, y: y - 15,
                             width: textWidth, height: 12)),
                 with: .color(Theme.background))
-            context.draw(
-                Text(amountText)
-                    .font(.system(size: 9.5, design: .monospaced))
-                    .foregroundColor(Theme.accent.opacity(alpha)),
-                at: CGPoint(x: arrowX + 6, y: y - 9),
+            drawLabel(context: &context, amountText, size: 9.5,
+                      design: .monospaced,
+                      color: Theme.accent.opacity(alpha),
+                      colorKey: "accent\(alpha)",
+                      at: CGPoint(x: arrowX + 6, y: y - 9),
                 anchor: .leading)
         }
 
+        let nextNote = nextBeat?.notes.first { $0.string == note.string }
+        // Tie marking lives on the destination note (GP type 2 /
+        // GPIF destination="true", alphaTab isTieDestination), so
+        // the arc is drawn from the origin: this note connects
+        // forward only when the next same-string note is a tie
+        // destination. Drawing from a destination note (the old
+        // behaviour) put the arc after (n) instead of into it.
+        let rawNextNote = rawNextBeat?.notes.first {
+            $0.string == note.string
+        }
+        // No fret equality requirement: some files store a
+        // placeholder fret on the destination (alphaTab inherits
+        // pitch from the origin), the tie link still exists.
+        let isTieOrigin = (nextNote ?? rawNextNote)?
+            .techniques.contains(.tie) == true
         let wantsConnector = techniques.contains(.slide)
             || techniques.contains(.hammerOn)
             || techniques.contains(.pullOff)
-            || techniques.contains(.tie)
+            || isTieOrigin
         guard wantsConnector else { return }
-        let nextNote = nextBeat?.notes.first { $0.string == note.string }
         let startX = x + labelWidth + (techniques.contains(.bend)
                                        ? 16 : 2)
         if let nextX, let nextNote, nextX - 2 > startX + 4 {
@@ -1564,13 +1893,13 @@ struct ScoreCanvasView: View, Equatable {
                     // direction follows the pitch change.
                     let isPull = techniques.contains(.pullOff)
                         || nextNote.fret < note.fret
-                    context.draw(
-                        Text(isPull ? "p" : "h")
-                            .font(.system(size: 11, design: .serif)
-                                .italic())
-                            .foregroundColor(
-                                Theme.secondaryText.opacity(alpha)),
-                        at: CGPoint(x: (startX + endX) / 2,
+                    drawLabel(context: &context,
+                              isPull ? "p" : "h", size: 11,
+                              design: .serif, italic: true,
+                              color: Theme.secondaryText
+                                  .opacity(alpha),
+                              colorKey: "secondary\(alpha)",
+                              at: CGPoint(x: (startX + endX) / 2,
                                     y: y - 8 - arcHeight),
                         anchor: .center)
                 }
@@ -1591,12 +1920,12 @@ struct ScoreCanvasView: View, Equatable {
             let fallbackX = occupiedAbove || !articulations.isEmpty
                 || techniques.contains(.vibrato)
                 ? x + labelWidth + 4 : centerX
-            context.draw(
-                Text(fallback)
-                    .font(.system(size: 11, weight: .semibold,
-                                  design: .serif).italic())
-                    .foregroundColor(Theme.accent.opacity(alpha)),
-                at: CGPoint(x: fallbackX, y: markY),
+            drawLabel(context: &context, fallback, size: 11,
+                      weight: .semibold, design: .serif,
+                      italic: true,
+                      color: Theme.accent.opacity(alpha),
+                      colorKey: "accent\(alpha)",
+                      at: CGPoint(x: fallbackX, y: markY),
                 anchor: fallbackX == centerX ? .center : .leading)
         }
     }
@@ -1744,10 +2073,11 @@ struct ScoreCanvasView: View, Equatable {
                    : spelled.alter < 0 ? "♭" : "♮")
                 : nil
             if let accidental {
-                context.draw(
-                    Text(accidental).font(.system(size: 12))
-                        .foregroundColor(Theme.noteText.opacity(alpha)),
-                    at: CGPoint(x: x - 9, y: y), anchor: .center)
+                drawLabel(context: &context, accidental, size: 12,
+                          color: Theme.noteText.opacity(alpha),
+                          colorKey: "noteText\(alpha)",
+                          at: CGPoint(x: x - 9, y: y),
+                          anchor: .center)
             }
             let filled = beat.duration != .whole && beat.duration != .half
             let head = Path(ellipseIn: CGRect(x: x - 4.5, y: y - 3.2,
@@ -1792,6 +2122,7 @@ struct CursorOverlayView: View {
             }
         }
         .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 
     @ViewBuilder
@@ -1857,6 +2188,14 @@ private struct ScrollOffsetObserverMac: NSViewRepresentable {
         return view
     }
 
+    static func dismantleNSView(_ nsView: NSView,
+                                coordinator: Coordinator) {
+        // CADisplayLink retains its target; without this the
+        // perf driver (and coordinator) would tick forever
+        // after the canvas is recreated.
+        coordinator.stopPerfDriver()
+    }
+
     func updateNSView(_ nsView: NSView, context: Context) {
         context.coordinator.onOffset = onOffset
         context.coordinator.onUserScroll = onUserScroll
@@ -1875,8 +2214,14 @@ private struct ScrollOffsetObserverMac: NSViewRepresentable {
         var onOffset: (CGPoint) -> Void
         var onUserScroll: () -> Void
         private(set) weak var clipView: NSClipView?
+        private weak var scrollView: NSScrollView?
         private var token: NSObjectProtocol?
         private var liveToken: NSObjectProtocol?
+        // PerfProbe driver state (only used when probe enabled).
+        private var displayLink: NSObject?
+        private var driverStart = 0.0
+        private var lastTick = 0.0
+        private var driverAnnounced = false
 
         init(onOffset: @escaping (CGPoint) -> Void,
              onUserScroll: @escaping () -> Void) {
@@ -1891,6 +2236,65 @@ private struct ScrollOffsetObserverMac: NSViewRepresentable {
             if let liveToken {
                 NotificationCenter.default.removeObserver(liveToken)
             }
+            if #available(macOS 14.0, *) {
+                (displayLink as? CADisplayLink)?.invalidate()
+            }
+        }
+
+        /// PerfProbe: display-link frame sampling + deterministic
+        /// auto-scroll (4 s down/up at 900 pt/s, then 2700 pt/s,
+        /// repeating) so scroll cost is measurable without GUI
+        /// input synthesis, which cannot reproduce trackpad
+        /// scrolling. Starts 2.5 s after attach.
+        private func startPerfDriver(on view: NSView) {
+            guard PerfProbe.enabled, displayLink == nil,
+                  #available(macOS 14.0, *) else { return }
+            driverStart = CFAbsoluteTimeGetCurrent() + 2.5
+            let link = view.displayLink(
+                target: self, selector: #selector(perfTick(_:)))
+            link.add(to: .main, forMode: .common)
+            displayLink = link
+        }
+
+        func stopPerfDriver() {
+            if #available(macOS 14.0, *) {
+                (displayLink as? CADisplayLink)?.invalidate()
+            }
+            displayLink = nil
+        }
+
+        @available(macOS 14.0, *)
+        @objc private func perfTick(_ link: CADisplayLink) {
+            let now = CFAbsoluteTimeGetCurrent()
+            PerfProbe.frameTick(at: now)
+            defer { lastTick = now }
+            guard now >= driverStart, lastTick > 0,
+                  let clip = clipView, let scrollView
+            else { return }
+            if !driverAnnounced {
+                driverAnnounced = true
+                // Like a manual scroll: disengage follow.
+                onUserScroll()
+                PerfProbe.log("=== auto-scroll driver start ===")
+            }
+            let phase = (now - driverStart)
+                .truncatingRemainder(dividingBy: 16)
+            let speed: Double
+            switch phase {
+            case ..<4: speed = 900
+            case ..<8: speed = -900
+            case ..<12: speed = 2700
+            default: speed = -2700
+            }
+            let dt = min(0.05, now - lastTick)
+            let docHeight = scrollView.documentView?.frame.height
+                ?? clip.bounds.height
+            let maxY = max(0, docHeight - clip.bounds.height)
+            let newY = min(maxY, max(0,
+                clip.bounds.origin.y + speed * dt))
+            clip.scroll(to: NSPoint(
+                x: clip.bounds.origin.x, y: newY))
+            scrollView.reflectScrolledClipView(clip)
         }
 
         func attach(to view: NSView, attempt: Int = 0) {
@@ -1902,7 +2306,7 @@ private struct ScrollOffsetObserverMac: NSViewRepresentable {
                 var ancestor = view.superview
                 while let current = ancestor {
                     if let scrollView = current as? NSScrollView {
-                        self.observe(scrollView)
+                        self.observe(scrollView, hostView: view)
                         return
                     }
                     ancestor = current.superview
@@ -1920,7 +2324,10 @@ private struct ScrollOffsetObserverMac: NSViewRepresentable {
             }
         }
 
-        private func observe(_ scrollView: NSScrollView) {
+        private func observe(_ scrollView: NSScrollView,
+                             hostView: NSView) {
+            self.scrollView = scrollView
+            startPerfDriver(on: hostView)
             let clip = scrollView.contentView
             guard clipView !== clip else {
                 onOffset(clip.bounds.origin)

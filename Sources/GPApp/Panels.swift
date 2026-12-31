@@ -1204,6 +1204,7 @@ struct PluginPanelSection: View {
 
 struct EditPanel: View {
     @ObservedObject var store: DocumentStore
+    @StateObject private var notePerf = NotePerformanceStore()
     @EnvironmentObject private var language: LanguageStore
     @State private var titleDraft: String = ""
     @State private var velocityDraft: Double = 95
@@ -1257,6 +1258,8 @@ struct EditPanel: View {
                     newScoreSection
                     noteSection
                     techniqueSection
+                    NotePerformanceSection(store: store,
+                                           perf: notePerf)
                     measureSection
                     keyboardSection
                     scoreInfoSection
@@ -2124,6 +2127,10 @@ struct TunerPopoverView: View {
     @ScaledMetric(relativeTo: .largeTitle) private var noteSize: CGFloat = 68
     @ScaledMetric(relativeTo: .title) private var signSize: CGFloat = 30
     @State private var displayedCents: Double = 0
+    /// Polyphonic (basic): chord-pitch detection per string,
+    /// below the single-note gauge. See PolyTunerModel.
+    @State private var polyMode = false
+    @StateObject private var poly = PolyTunerModel()
 
     /// Stabilized readout, rendered as-is: note name, cents and
     /// frequency all come from the same smoothed pitch, so they
@@ -2221,6 +2228,15 @@ struct TunerPopoverView: View {
             }
             stringChips(nearest: current?.nearest)
                 .opacity(fade)
+            Picker(language.t(.tuner), selection: $polyMode) {
+                Text(language.t(.tunerMono)).tag(false)
+                Text(language.t(.tunerPoly)).tag(true)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            if polyMode {
+                polyStringList
+            }
             if !live.isMonitoring {
                 Button(language.t(.startMonitor)) { live.start() }
                     .prominentAccentButton()
@@ -2233,6 +2249,16 @@ struct TunerPopoverView: View {
         .frame(width: 340)
         .background(Theme.controlBar)
         .onAppear { live.refreshDevices() }
+        .onChange(of: polyMode) { enabled in
+            if enabled {
+                poly.attach(live: live)
+            } else {
+                poly.detach(feedbackEnabled: store.feedback.isEnabled)
+            }
+        }
+        .onDisappear {
+            poly.detach(feedbackEnabled: store.feedback.isEnabled)
+        }
         .onChange(of: live.tunerReading) { _ in
             // Signal loss does NOT snap the needle to center:
             // the stabilizer holds, then fades, then clears;
@@ -2244,6 +2270,77 @@ struct TunerPopoverView: View {
                 displayedCents = max(
                     -50, min(50, Double(current.cents)))
             }
+        }
+    }
+
+    /// Per-string poly readout, low string first. Targets are
+    /// the selected track's open tuning (+capo); a row lights
+    /// when chord analysis hears that pitch. Exact cents are
+    /// shown only for the strongest (primary) pitch — chord
+    /// pitches are integer MIDI, so per-string cents would be
+    /// fabricated precision.
+    private var polyStringList: some View {
+        let track = store.selectedTrack
+        let targets: [Int] = {
+            if let track, !track.isPercussion,
+               !track.tuning.isEmpty {
+                return track.tuning.map { $0 + track.capo }
+            }
+            return [64, 59, 55, 50, 45, 40]
+        }()
+        let detectedCount = targets.filter {
+            poly.confidenceByMidi[$0] != nil
+        }.count
+        return VStack(alignment: .leading,
+                      spacing: LayoutGrid.tightGap) {
+            Text(language.t(.polyInTuneCount)
+                 + " \(detectedCount)/\(targets.count)")
+                .font(Theme.metadata.bold())
+                .foregroundColor(Theme.secondaryText)
+            ForEach(Array(targets.enumerated().reversed()),
+                    id: \.offset) { index, target in
+                let confidence = poly.confidenceByMidi[target]
+                HStack(spacing: LayoutGrid.gap) {
+                    Text("\(index + 1)")
+                        .font(Theme.controlLabelSmall
+                            .monospacedDigit())
+                        .foregroundColor(Theme.secondaryText)
+                        .frame(width: 16)
+                    Text(PitchName.name(
+                        pitch: target,
+                        preferFlats: store.preferFlats))
+                        .font(Theme.controlLabelSmall.bold())
+                        .foregroundColor(confidence != nil
+                                         ? Theme.playGreen
+                                         : Theme.text)
+                        .frame(width: 36, alignment: .leading)
+                    // Confidence bar (relative salience 0...1).
+                    GeometryReader { geometry in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(Theme.panelAlt)
+                            Capsule()
+                                .fill(Theme.playGreen)
+                                .frame(width: geometry.size.width
+                                       * (confidence ?? 0))
+                        }
+                    }
+                    .frame(height: 6)
+                    Text(poly.primaryCentsByMidi[target].map {
+                        "\($0 > 0 ? "+" : "")\(Int($0.rounded()))¢"
+                    } ?? (confidence != nil
+                          ? language.t(.polyDetected)
+                          : language.t(.polySilent)))
+                        .font(Theme.metadata.monospacedDigit())
+                        .foregroundColor(confidence != nil
+                                         ? Theme.playGreen
+                                         : Theme.secondaryText)
+                        .frame(width: 52, alignment: .trailing)
+                }
+            }
+            Text(language.t(.polyTunerHint))
+                .font(Theme.hint)
+                .foregroundColor(Theme.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -3607,14 +3704,51 @@ struct PracticePanel: View {
                                               onCommit: {
                                     store.scheduleRestartIfPlaying()
                                 })
-                            Slider(value: $store.speed, in: 0.3...1.5) { editing in
-                                if !editing {
+                            // Live speed: restart (debounced in
+                            // the store) while dragging, not
+                            // only on release, from the exact
+                            // current playhead.
+                            Slider(value: Binding(
+                                get: { store.speed },
+                                set: { value in
+                                    store.speed = value
+                                    store.playback
+                                        .syncCoarsePositionForRestart()
+                                    store.scheduleRestartIfPlaying()
+                                }), in: 0.3...1.5)
+                        }
+                        HStack(spacing: LayoutGrid.tightGap) {
+                            ForEach([0.5, 0.75, 1.0, 1.25],
+                                    id: \.self) { preset in
+                                Button("\(Int(preset * 100))%") {
+                                    store.speed = preset
+                                    store.playback
+                                        .syncCoarsePositionForRestart()
                                     store.scheduleRestartIfPlaying()
                                 }
+                                .buttonStyle(.bordered)
+                                .controlSize(.mini)
+                                .tint(abs(store.speed - preset) < 0.01
+                                      ? Theme.accentOrange
+                                      : Theme.secondaryText)
                             }
                         }
+                        Text(language.t(.liveSpeedHint))
+                            .font(Theme.hint)
+                            .foregroundColor(Theme.secondaryText)
                         Toggle(language.t(.fixedTempo),
                                isOn: $store.fixedTempo)
+                            .onChange(of: store.fixedTempo) { _ in
+                                store.playback
+                                    .syncCoarsePositionForRestart()
+                                store.scheduleRestartIfPlaying()
+                            }
+                            .hoverTip(language.bilingual(.fixedTempo)
+                                      + " · "
+                                      + language.t(.fixedTempoHint))
+                        Text(language.t(.fixedTempoHint))
+                            .font(Theme.hint)
+                            .foregroundColor(Theme.secondaryText)
                         Toggle(language.t(.speedTrainer),
                                isOn: $store.trainerEnabled)
                         if store.trainerEnabled {
@@ -3808,5 +3942,471 @@ struct PracticePanel: View {
             LivePanel(store: store, live: live)
         }
         .background(Theme.controlBar)
+    }
+}
+
+// MARK: - Top10 #3: command palette (Cmd+K)
+
+/// One runnable command in the palette. ContentView builds the
+/// list (it owns the sheet/panel state some commands touch);
+/// this file owns search + presentation only.
+struct PaletteCommand: Identifiable {
+    var id: String
+    var title: String
+    var subtitle: String = ""
+    var icon: String
+    var keywords: String = ""
+    var action: () -> Void
+}
+
+/// Pure search: every whitespace-separated query token must
+/// appear in title/subtitle/keywords (case-insensitive);
+/// title-prefix matches rank first, original order otherwise.
+/// Mirrored by Tools/check_top10_1_5.py.
+enum CommandPaletteFilter {
+    static func filtered(_ commands: [PaletteCommand],
+                         query: String) -> [PaletteCommand] {
+        let tokens = query.lowercased()
+            .split(whereSeparator: { $0.isWhitespace })
+            .map(String.init)
+        guard !tokens.isEmpty else { return commands }
+        let matched = commands.enumerated().filter { _, command in
+            let haystack = (command.title + " " + command.subtitle
+                            + " " + command.keywords).lowercased()
+            return tokens.allSatisfy { haystack.contains($0) }
+        }
+        return matched.sorted { lhs, rhs in
+            let leftPrefix = lhs.element.title.lowercased()
+                .hasPrefix(tokens[0])
+            let rightPrefix = rhs.element.title.lowercased()
+                .hasPrefix(tokens[0])
+            if leftPrefix != rightPrefix { return leftPrefix }
+            return lhs.offset < rhs.offset
+        }.map(\.element)
+    }
+}
+
+struct CommandPaletteView: View {
+    var commands: [PaletteCommand]
+    var onClose: () -> Void
+    @EnvironmentObject private var language: LanguageStore
+    @State private var query = ""
+    @State private var selection = 0
+    @FocusState private var searchFocused: Bool
+
+    private var filtered: [PaletteCommand] {
+        CommandPaletteFilter.filtered(commands, query: query)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: LayoutGrid.gap) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundColor(Theme.secondaryText)
+                TextField(language.t(.commandPaletteHint),
+                          text: $query)
+                    .textFieldStyle(.plain)
+                    .font(.title3)
+                    .foregroundColor(Theme.text)
+                    .focused($searchFocused)
+                    .onSubmit { runSelected() }
+                    .onExitCommand { onClose() }
+                Text("⌘K")
+                    .font(Theme.metadata.monospaced())
+                    .foregroundColor(Theme.secondaryText)
+            }
+            .padding(LayoutGrid.mediumGap)
+            Rectangle().fill(Theme.hairline).frame(height: 1)
+            if filtered.isEmpty {
+                Text(language.t(.commandPaletteEmpty))
+                    .font(Theme.controlLabelSmall)
+                    .foregroundColor(Theme.secondaryText)
+                    .frame(maxWidth: .infinity)
+                    .padding(LayoutGrid.mediumGap)
+            } else {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(spacing: 2) {
+                            ForEach(Array(filtered.enumerated()),
+                                    id: \.element.id) { index, command in
+                                row(command, selected: index == selection)
+                                    .id(command.id)
+                            }
+                        }
+                        .padding(LayoutGrid.gap)
+                    }
+                    .frame(maxHeight: 360)
+                    .onChange(of: selection) { index in
+                        if filtered.indices.contains(index) {
+                            proxy.scrollTo(filtered[index].id)
+                        }
+                    }
+                }
+            }
+        }
+        .frame(width: 520)
+        .background(Theme.controlBar)
+        .cornerRadius(Theme.panelRadius)
+        .overlay(RoundedRectangle(cornerRadius: Theme.panelRadius)
+            .stroke(Theme.hairline, lineWidth: 1))
+        .shadow(radius: 18)
+        .onAppear { searchFocused = true }
+        .onChange(of: query) { _ in selection = 0 }
+        .onMoveCommand { direction in
+            switch direction {
+            case .down:
+                selection = min(max(0, filtered.count - 1),
+                                selection + 1)
+            case .up:
+                selection = max(0, selection - 1)
+            default:
+                break
+            }
+        }
+        .onExitCommand { onClose() }
+    }
+
+    private func row(_ command: PaletteCommand,
+                     selected: Bool) -> some View {
+        Button {
+            command.action()
+            onClose()
+        } label: {
+            HStack(spacing: LayoutGrid.gap) {
+                Image(systemName: command.icon)
+                    .frame(width: 20)
+                    .foregroundColor(selected ? Theme.onAccent
+                                     : Theme.secondaryText)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(command.title)
+                        .font(Theme.controlLabelSmall)
+                        .foregroundColor(selected ? Theme.onAccent
+                                         : Theme.text)
+                        .lineLimit(1)
+                    if !command.subtitle.isEmpty {
+                        Text(command.subtitle)
+                            .font(Theme.metadata)
+                            .foregroundColor(selected
+                                             ? Theme.onAccent
+                                             : Theme.secondaryText)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer()
+            }
+            .padding(.horizontal, LayoutGrid.gap)
+            .padding(.vertical, 6)
+            .background(selected ? Theme.accentOrange
+                        : Color.clear)
+            .cornerRadius(Theme.controlRadius)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(command.title)
+    }
+
+    private func runSelected() {
+        guard filtered.indices.contains(selection) else { return }
+        filtered[selection].action()
+        onClose()
+    }
+}
+
+// MARK: - Top10 #4: polyphonic tuner (basic)
+
+/// Hold-and-decay state for chord (multi-pitch) detections:
+/// a string stays "detected" for `holdSeconds` after its last
+/// chord-pitch hit, so a strum does not flicker per hop.
+/// Mirrored by Tools/check_top10_1_5.py.
+struct PolyTunerState {
+    static let holdSeconds = 1.2
+    private(set) var confidenceByMidi: [Int: Double] = [:]
+    private var lastSeenByMidi: [Int: Date] = [:]
+    /// Fractional cents for the single strongest pitch, keyed
+    /// by its nearest MIDI note (chord pitches are integer
+    /// MIDI, so exact cents exist only for the primary).
+    private(set) var primaryCentsByMidi: [Int: Double] = [:]
+
+    mutating func ingest(chordPitches: [ChordPitch],
+                         primary: DetectedPitch?,
+                         now: Date) {
+        for pitch in chordPitches {
+            confidenceByMidi[pitch.midi] = min(
+                1, max(0, pitch.confidence))
+            lastSeenByMidi[pitch.midi] = now
+        }
+        if let primary {
+            let nearest = Int(primary.midi.rounded())
+            primaryCentsByMidi[nearest] =
+                (primary.midi - Double(nearest)) * 100
+            if confidenceByMidi[nearest] == nil {
+                confidenceByMidi[nearest] =
+                    min(1, max(0, primary.confidence))
+                lastSeenByMidi[nearest] = now
+            }
+        }
+        prune(now: now)
+    }
+
+    mutating func prune(now: Date) {
+        let stale = lastSeenByMidi.filter {
+            now.timeIntervalSince($0.value) > Self.holdSeconds
+        }.map(\.key)
+        for midi in stale {
+            confidenceByMidi[midi] = nil
+            lastSeenByMidi[midi] = nil
+            primaryCentsByMidi[midi] = nil
+        }
+    }
+}
+
+/// Bridges the live pitch tracker to the poly tuner UI.
+/// Chains onto `live.onPitchFrame` (note feedback keeps
+/// receiving every frame) and enables chord analysis only
+/// while attached; detach restores both.
+@MainActor
+final class PolyTunerModel: ObservableObject {
+    @Published private(set) var confidenceByMidi: [Int: Double] = [:]
+    @Published private(set) var primaryCentsByMidi: [Int: Double] = [:]
+    private var state = PolyTunerState()
+    private weak var live: LiveAudioController?
+    private var previousHandler: (@MainActor (PitchFrame) -> Void)?
+    private var attached = false
+    private var lastPublish = Date.distantPast
+
+    func attach(live: LiveAudioController) {
+        guard !attached else { return }
+        attached = true
+        self.live = live
+        previousHandler = live.onPitchFrame
+        live.pitchTracker.wantsChordAnalysis = true
+        live.onPitchFrame = { [weak self] frame in
+            self?.previousHandler?(frame)
+            self?.ingest(frame)
+        }
+    }
+
+    /// - Parameter feedbackEnabled: chord analysis stays on
+    ///   when play-along judging still needs it.
+    func detach(feedbackEnabled: Bool) {
+        guard attached else { return }
+        attached = false
+        live?.onPitchFrame = previousHandler
+        previousHandler = nil
+        live?.pitchTracker.wantsChordAnalysis = feedbackEnabled
+        live = nil
+        state = PolyTunerState()
+        confidenceByMidi = [:]
+        primaryCentsByMidi = [:]
+    }
+
+    private func ingest(_ frame: PitchFrame) {
+        state.ingest(chordPitches: frame.chordPitches,
+                     primary: frame.primary, now: Date())
+        // ~10 Hz publish: frames arrive every ~5 ms hop.
+        guard Date().timeIntervalSince(lastPublish) > 0.1
+        else { return }
+        lastPublish = Date()
+        if confidenceByMidi != state.confidenceByMidi {
+            confidenceByMidi = state.confidenceByMidi
+        }
+        if primaryCentsByMidi != state.primaryCentsByMidi {
+            primaryCentsByMidi = state.primaryCentsByMidi
+        }
+    }
+}
+
+// MARK: - Top10 #5: per-note performance parameters
+
+/// Extra per-note performance data beyond the score model
+/// (velocity/techniques already live on Note and affect
+/// playback). Stored on-device keyed by note UUID until the
+/// render/export path can carry them; ranges are clamped on
+/// every write. Mirrored by Tools/check_top10_1_5.py.
+struct NotePerformanceParams: Codable, Equatable {
+    /// -100...+100 ms onset shift.
+    var timingOffsetMs: Double = 0
+    /// 0.25...1.5 sounding-duration scale.
+    var durationScale: Double = 1
+    /// 0 soft / 1 normal / 2 hard pick attack.
+    var pickAttack: Int = 1
+
+    var isDefault: Bool { self == NotePerformanceParams() }
+
+    func clamped() -> NotePerformanceParams {
+        NotePerformanceParams(
+            timingOffsetMs: min(100, max(-100,
+                timingOffsetMs.isFinite ? timingOffsetMs : 0)),
+            durationScale: min(1.5, max(0.25,
+                durationScale.isFinite ? durationScale : 1)),
+            pickAttack: min(2, max(0, pickAttack)))
+    }
+}
+
+@MainActor
+final class NotePerformanceStore: ObservableObject {
+    private static let defaultsKey = "notePerformanceParams.v1"
+    @Published private(set) var byNoteID:
+        [String: NotePerformanceParams] = [:]
+
+    init() {
+        if let data = UserDefaults.standard
+            .data(forKey: Self.defaultsKey),
+           let decoded = try? JSONDecoder().decode(
+               [String: NotePerformanceParams].self, from: data) {
+            byNoteID = decoded.mapValues { $0.clamped() }
+        }
+    }
+
+    func params(for noteID: UUID) -> NotePerformanceParams {
+        byNoteID[noteID.uuidString] ?? NotePerformanceParams()
+    }
+
+    func set(_ params: NotePerformanceParams, for noteID: UUID,
+             persist: Bool = true) {
+        let clamped = params.clamped()
+        if clamped.isDefault {
+            byNoteID[noteID.uuidString] = nil
+        } else {
+            byNoteID[noteID.uuidString] = clamped
+        }
+        if persist { save() }
+    }
+
+    func reset(for noteID: UUID) {
+        byNoteID[noteID.uuidString] = nil
+        save()
+    }
+
+    func save() {
+        if let data = try? JSONEncoder().encode(byNoteID) {
+            UserDefaults.standard.set(data,
+                                      forKey: Self.defaultsKey)
+        }
+    }
+}
+
+/// Edit-panel section: dynamics presets + technique toggles
+/// (immediate playback effect via the score model) plus the
+/// stored timing/duration/attack parameters above.
+struct NotePerformanceSection: View {
+    @ObservedObject var store: DocumentStore
+    @ObservedObject var perf: NotePerformanceStore
+    @EnvironmentObject private var language: LanguageStore
+
+    var body: some View {
+        PanelSection(title: language.t(.notePerformance)) {
+            if let note = store.selectedNote {
+                dynamicsRow(note: note)
+                techniqueRow(note: note)
+                LabeledSlider(
+                    label: language.t(.timingOffset),
+                    value: binding(note.id, \.timingOffsetMs),
+                    range: -100...100, format: "%.0f",
+                    onCommit: { perf.save() })
+                LabeledSlider(
+                    label: language.t(.durationScale),
+                    value: binding(note.id, \.durationScale),
+                    range: 0.25...1.5, format: "%.2f",
+                    onCommit: { perf.save() })
+                Picker(language.t(.pickAttack),
+                       selection: Binding(
+                           get: { perf.params(for: note.id)
+                               .pickAttack },
+                           set: { value in
+                               var params = perf.params(for: note.id)
+                               params.pickAttack = value
+                               perf.set(params, for: note.id)
+                           })) {
+                    Text(language.t(.pickAttackSoft)).tag(0)
+                    Text(language.t(.pickAttackNormal)).tag(1)
+                    Text(language.t(.pickAttackHard)).tag(2)
+                }
+                .pickerStyle(.segmented)
+                Button(language.t(.resetNotePerf)) {
+                    perf.reset(for: note.id)
+                }
+                .disabled(perf.params(for: note.id).isDefault)
+            } else {
+                Text(language.t(.selectNoteHint))
+                    .font(Theme.hint)
+                    .foregroundColor(Theme.secondaryText)
+            }
+            Text(language.t(.notePerfHint))
+                .font(Theme.hint)
+                .foregroundColor(Theme.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func binding(
+        _ noteID: UUID,
+        _ keyPath: WritableKeyPath<NotePerformanceParams, Double>)
+        -> Binding<Double> {
+        Binding(
+            get: { perf.params(for: noteID)[keyPath: keyPath] },
+            set: { value in
+                var params = perf.params(for: noteID)
+                params[keyPath: keyPath] = value
+                // Persist on slider commit, not per drag tick.
+                perf.set(params, for: noteID, persist: false)
+            })
+    }
+
+    private func dynamicsRow(note: Note) -> some View {
+        VStack(alignment: .leading, spacing: LayoutGrid.tightGap) {
+            Text(language.t(.dynamicsLabel)
+                 + " · " + Dynamics.name(velocity: note.velocity)
+                 + " (\(note.velocity))")
+                .font(Theme.metadata.bold())
+                .foregroundColor(Theme.secondaryText)
+            HStack(spacing: LayoutGrid.tightGap) {
+                ForEach(Array(Dynamics.names.enumerated()),
+                        id: \.offset) { index, name in
+                    chip(label: name,
+                         active: note.velocity
+                             == Dynamics.velocities[index]) {
+                        store.setSelectedNoteVelocity(
+                            Dynamics.velocities[index])
+                    }
+                }
+            }
+        }
+    }
+
+    private func techniqueRow(note: Note) -> some View {
+        HStack(spacing: LayoutGrid.tightGap) {
+            ForEach([(Technique.accentuated, LKey.techAccent),
+                     (.ghostNote, .techGhost),
+                     (.staccato, .techStaccato),
+                     (.letRing, .techLetRing),
+                     (.palmMute, .techPalmMute)],
+                    id: \.1) { technique, key in
+                chip(label: language.t(key),
+                     active: note.techniques.contains(technique)) {
+                    store.toggleTechnique(technique)
+                }
+            }
+        }
+    }
+
+    private func chip(label: String, active: Bool,
+                      action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(label)
+                .font(Theme.controlLabelSmall.bold())
+                .foregroundColor(active ? Theme.onAccent
+                                 : Theme.text)
+                .frame(maxWidth: .infinity,
+                       minHeight: max(LayoutGrid.smallControl,
+                                      LayoutGrid.touchTarget))
+                .contentShape(Rectangle())
+                .background(active ? Theme.accentOrange
+                            : Theme.panelAlt)
+                .cornerRadius(Theme.controlRadius)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(active ? .isSelected : [])
     }
 }

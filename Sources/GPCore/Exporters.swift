@@ -685,3 +685,558 @@ public enum MusicXMLWriter {
             .replacingOccurrences(of: "\"", with: "&quot;")
     }
 }
+
+// MARK: - MusicXML import (Top10 #7, basic)
+//
+// Score-partwise MusicXML (.musicxml / .xml) and compressed
+// .mxl (zip with META-INF/container.xml). Basic scope: parts,
+// measures, voices, pitches/rests/chords, durations with dots
+// and tuplets, key/time signatures, tempo, repeats, TAB
+// string/fret, percussion clef/channel, chord symbols and
+// lyrics as beat text. Grace notes, ornaments, articulations
+// and layout are not imported yet. External entities are never
+// resolved (XXE-safe) and input size / element count are capped
+// like every other parser.
+
+public enum MusicXMLReader {
+    public static let maxInputBytes = 64 * 1024 * 1024
+    public static let extensions: Set<String> = [
+        "musicxml", "xml", "mxl",
+    ]
+
+    public static func isMusicXML(filename: String) -> Bool {
+        extensions.contains(
+            (filename as NSString).pathExtension.lowercased())
+    }
+
+    public static func parse(data: Data) throws -> Score {
+        guard data.count <= maxInputBytes else {
+            throw ScoreError.corrupted("musicxml-too-large")
+        }
+        let xmlData: Data
+        if data.count >= 2, data[0] == 0x50, data[1] == 0x4B {
+            xmlData = try unzipMusicXML(data)
+        } else {
+            xmlData = data
+        }
+        let builder = MusicXMLBuilder()
+        let parser = XMLParser(data: xmlData)
+        parser.delegate = builder
+        parser.shouldResolveExternalEntities = false
+        parser.shouldProcessNamespaces = false
+        guard parser.parse(), builder.sawScorePartwise else {
+            throw ScoreError.unrecognizedFormat
+        }
+        return try builder.buildScore()
+    }
+
+    public static func parse(xml: String) throws -> Score {
+        guard let data = xml.data(using: .utf8) else {
+            throw ScoreError.unrecognizedFormat
+        }
+        return try parse(data: data)
+    }
+
+    /// .mxl: container.xml names the root score file; fall back
+    /// to the first non-container .xml/.musicxml entry.
+    private static func unzipMusicXML(_ data: Data) throws -> Data {
+        let entries = try ZipArchive.entries(in: data)
+        var rootPath: String? = nil
+        if let container = entries.first(where: {
+            $0.name.lowercased() == "meta-inf/container.xml"
+        }), let text = String(data: container.data,
+                              encoding: .utf8) {
+            // full-path="..." on <rootfile>; attribute scan is
+            // enough for this one fixed-shape file.
+            if let range = text.range(of: "full-path=\"") {
+                let rest = text[range.upperBound...]
+                if let end = rest.firstIndex(of: "\"") {
+                    rootPath = String(rest[..<end])
+                }
+            }
+        }
+        if let rootPath,
+           let entry = entries.first(where: {
+               $0.name == rootPath
+           }) {
+            return entry.data
+        }
+        guard let entry = entries.first(where: { entry in
+            let name = entry.name.lowercased()
+            return (name.hasSuffix(".xml")
+                    || name.hasSuffix(".musicxml"))
+                && !name.hasSuffix("container.xml")
+        }) else {
+            throw ScoreError.corrupted("mxl-no-score")
+        }
+        return entry.data
+    }
+
+    /// MIDI pitch from a MusicXML step/alter/octave triple:
+    /// C4 = 60. Nil for an unknown step letter.
+    static func pitch(step: String, alter: Double,
+                      octave: Int) -> Int? {
+        let base: Int
+        switch step.uppercased() {
+        case "C": base = 0
+        case "D": base = 2
+        case "E": base = 4
+        case "F": base = 5
+        case "G": base = 7
+        case "A": base = 9
+        case "B": base = 11
+        default: return nil
+        }
+        let value = base + Int(alter.rounded()) + (octave + 1) * 12
+        return min(127, max(0, value))
+    }
+
+    /// Closest (duration, dots) for a length in quarter notes.
+    /// Tuplet lengths are un-scaled by the caller first.
+    static func duration(forQuarters quarters: Double)
+        -> (duration: NoteDuration, dots: Int) {
+        var best: (NoteDuration, Int) = (.quarter, 0)
+        var bestError = Double.greatestFiniteMagnitude
+        for duration in NoteDuration.allCases {
+            var value = duration.quarterNotes
+            var extra = value
+            for dots in 0...2 {
+                if dots > 0 {
+                    extra /= 2
+                    value += extra
+                }
+                let error = abs(value - quarters)
+                if error < bestError {
+                    bestError = error
+                    best = (duration, dots)
+                }
+            }
+        }
+        return best
+    }
+}
+
+private final class MusicXMLBuilder: NSObject, XMLParserDelegate {
+    private(set) var sawScorePartwise = false
+    private var elementCount = 0
+    private var stack: [String] = []
+    private var text = ""
+
+    private var title = ""
+    private var composer = ""
+    private var tempo: Double? = nil
+
+    private struct PartInfo {
+        var name = ""
+        var channel: Int? = nil // 1-based as written
+        var program: Int? = nil // 1-based as written
+    }
+    private var partOrder: [String] = []
+    private var partInfo: [String: PartInfo] = [:]
+    private var currentScorePartID: String? = nil
+    private var creatorType: String? = nil
+
+    private struct PartBuilder {
+        var measures: [Measure] = []
+        var divisions: Double = 1
+        var keySignature = 0
+        var numerator = 4
+        var denominator = 4
+        var percussionClef = false
+        var sawStringFret = false
+    }
+    private var parts: [String: PartBuilder] = [:]
+    private var currentPartID: String? = nil
+
+    // Current measure state.
+    private var voices: [Int: [Beat]] = [:]
+    private var repeatStart = false
+    private var repeatEndCount = 0
+    private var pendingChordName: String? = nil
+
+    // Current note state.
+    private var inNote = false
+    private var noteChord = false
+    private var noteRest = false
+    private var noteGrace = false
+    private var noteStep: String? = nil
+    private var noteAlter: Double = 0
+    private var noteOctave: Int? = nil
+    private var noteDurationUnits: Double? = nil
+    private var noteVoice = 1
+    private var noteDots = 0
+    private var noteTieStop = false
+    private var noteString: Int? = nil
+    private var noteFret: Int? = nil
+    private var noteType: String? = nil
+    private var tupletActual: Int? = nil
+    private var tupletNormal: Int? = nil
+    private var lyricText: String? = nil
+
+    // Harmony state.
+    private var harmonyRootStep: String? = nil
+    private var harmonyRootAlter: Double = 0
+    private var harmonyKind: String? = nil
+
+    func parser(_ parser: XMLParser,
+                didStartElement elementName: String,
+                namespaceURI: String?,
+                qualifiedName qName: String?,
+                attributes attributeDict: [String: String]) {
+        elementCount += 1
+        if elementCount > 2_000_000 {
+            parser.abortParsing()
+            return
+        }
+        stack.append(elementName)
+        text = ""
+        switch elementName {
+        case "score-partwise":
+            sawScorePartwise = true
+        case "score-part":
+            let id = attributeDict["id"] ?? "P\(partOrder.count + 1)"
+            currentScorePartID = id
+            if partInfo[id] == nil {
+                partInfo[id] = PartInfo()
+                partOrder.append(id)
+            }
+        case "creator":
+            creatorType = attributeDict["type"]
+        case "part":
+            let id = attributeDict["id"]
+                ?? "P\(parts.count + 1)"
+            currentPartID = id
+            if parts[id] == nil {
+                parts[id] = PartBuilder()
+                if partInfo[id] == nil {
+                    partInfo[id] = PartInfo()
+                    partOrder.append(id)
+                }
+            }
+        case "measure":
+            voices = [:]
+            repeatStart = false
+            repeatEndCount = 0
+            pendingChordName = nil
+        case "note":
+            inNote = true
+            noteChord = false
+            noteRest = false
+            noteGrace = false
+            noteStep = nil
+            noteAlter = 0
+            noteOctave = nil
+            noteDurationUnits = nil
+            noteVoice = 1
+            noteDots = 0
+            noteTieStop = false
+            noteString = nil
+            noteFret = nil
+            noteType = nil
+            tupletActual = nil
+            tupletNormal = nil
+            lyricText = nil
+        case "chord" where inNote:
+            noteChord = true
+        case "rest" where inNote:
+            noteRest = true
+        case "grace" where inNote:
+            noteGrace = true
+        case "dot" where inNote:
+            noteDots += 1
+        case "tie" where inNote:
+            if attributeDict["type"] == "stop" {
+                noteTieStop = true
+            }
+        case "sound":
+            if tempo == nil,
+               let value = attributeDict["tempo"],
+               let bpm = Double(value), bpm > 0 {
+                tempo = bpm
+            }
+        case "repeat":
+            if attributeDict["direction"] == "forward" {
+                repeatStart = true
+            } else if attributeDict["direction"] == "backward" {
+                repeatEndCount = Int(attributeDict["times"] ?? "")
+                    ?? 2
+            }
+        case "harmony":
+            harmonyRootStep = nil
+            harmonyRootAlter = 0
+            harmonyKind = nil
+        default:
+            break
+        }
+    }
+
+    func parser(_ parser: XMLParser, foundCharacters string: String) {
+        text += string
+    }
+
+    func parser(_ parser: XMLParser,
+                didEndElement elementName: String,
+                namespaceURI: String?,
+                qualifiedName qName: String?) {
+        let value = text.trimmingCharacters(
+            in: .whitespacesAndNewlines)
+        let parent = stack.dropLast().last ?? ""
+        defer {
+            if !stack.isEmpty { stack.removeLast() }
+            text = ""
+        }
+        switch elementName {
+        case "work-title", "movement-title":
+            if title.isEmpty { title = value }
+        case "creator":
+            if creatorType == "composer" || composer.isEmpty {
+                composer = value
+            }
+            creatorType = nil
+        case "part-name":
+            if let id = currentScorePartID {
+                partInfo[id]?.name = value
+            }
+        case "midi-channel":
+            if let id = currentScorePartID {
+                partInfo[id]?.channel = Int(value)
+            }
+        case "midi-program":
+            if let id = currentScorePartID {
+                partInfo[id]?.program = Int(value)
+            }
+        case "score-part":
+            currentScorePartID = nil
+        case "per-minute":
+            if tempo == nil, let bpm = Double(value), bpm > 0 {
+                tempo = bpm
+            }
+        case "divisions":
+            if let id = currentPartID, let parsed = Double(value),
+               parsed > 0 {
+                parts[id]?.divisions = parsed
+            }
+        case "fifths":
+            if let id = currentPartID, let parsed = Int(value) {
+                parts[id]?.keySignature = min(7, max(-7, parsed))
+            }
+        case "beats" where parent == "time":
+            if let id = currentPartID, let parsed = Int(value) {
+                parts[id]?.numerator = parsed
+            }
+        case "beat-type":
+            if let id = currentPartID, let parsed = Int(value) {
+                parts[id]?.denominator = parsed
+            }
+        case "sign" where parent == "clef":
+            if value == "percussion", let id = currentPartID {
+                parts[id]?.percussionClef = true
+            }
+        case "root-step":
+            harmonyRootStep = value
+        case "root-alter":
+            harmonyRootAlter = Double(value) ?? 0
+        case "kind":
+            harmonyKind = value
+        case "harmony":
+            if let root = harmonyRootStep {
+                pendingChordName = root
+                    + (harmonyRootAlter > 0 ? "#"
+                       : harmonyRootAlter < 0 ? "b" : "")
+                    + Self.chordSuffix(kind: harmonyKind ?? "")
+            }
+        case "step", "display-step":
+            if inNote { noteStep = value }
+        case "alter":
+            if inNote { noteAlter = Double(value) ?? 0 }
+        case "octave", "display-octave":
+            if inNote { noteOctave = Int(value) }
+        case "duration" where inNote:
+            noteDurationUnits = Double(value)
+        case "voice" where inNote:
+            noteVoice = max(1, Int(value) ?? 1)
+        case "type" where inNote:
+            noteType = value
+        case "string" where inNote:
+            noteString = Int(value)
+        case "fret" where inNote:
+            noteFret = Int(value)
+        case "actual-notes" where inNote:
+            tupletActual = Int(value)
+        case "normal-notes" where inNote:
+            tupletNormal = Int(value)
+        case "text" where parent == "lyric":
+            lyricText = value
+        case "note":
+            finishNote()
+            inNote = false
+        case "measure":
+            finishMeasure()
+        case "part":
+            currentPartID = nil
+        default:
+            break
+        }
+    }
+
+    private static func chordSuffix(kind: String) -> String {
+        switch kind {
+        case "minor": return "m"
+        case "dominant": return "7"
+        case "major-seventh": return "maj7"
+        case "minor-seventh": return "m7"
+        case "diminished": return "dim"
+        case "augmented": return "aug"
+        case "suspended-fourth": return "sus4"
+        case "suspended-second": return "sus2"
+        case "power": return "5"
+        case "major-sixth": return "6"
+        case "minor-sixth": return "m6"
+        case "dominant-ninth": return "9"
+        default: return ""
+        }
+    }
+
+    private func finishNote() {
+        guard let partID = currentPartID,
+              let part = parts[partID], !noteGrace else { return }
+        let quarters: Double
+        if let units = noteDurationUnits, part.divisions > 0 {
+            quarters = units / part.divisions
+        } else {
+            quarters = Self.quarters(forType: noteType)
+        }
+        guard quarters > 0 else { return }
+        var baseQuarters = quarters
+        var tupletNotes = 0
+        var tupletInTimeOf = 0
+        if let actual = tupletActual, let normal = tupletNormal,
+           actual > 0, normal > 0, actual != normal {
+            // Written duration already includes the tuplet
+            // scaling; un-scale to find the written note value.
+            baseQuarters = quarters * Double(actual)
+                / Double(normal)
+            tupletNotes = actual
+            tupletInTimeOf = normal
+        }
+        let matched = MusicXMLReader.duration(
+            forQuarters: baseQuarters)
+        let voiceIndex = min(ScoreLimits.maxVoicesPerMeasure - 1,
+                             noteVoice - 1)
+        if noteChord, var voiceBeats = voices[voiceIndex],
+           var last = voiceBeats.last,
+           !last.isRest, !noteRest,
+           let note = makeNote(partID: partID) {
+            last.notes.append(note)
+            voiceBeats[voiceBeats.count - 1] = last
+            voices[voiceIndex] = voiceBeats
+            return
+        }
+        var beat = Beat(
+            duration: matched.duration,
+            dots: max(matched.dots, min(2, noteDots)),
+            tupletNotes: tupletNotes,
+            tupletInTimeOf: tupletInTimeOf,
+            isRest: noteRest,
+            notes: noteRest ? []
+                : [makeNote(partID: partID)].compactMap { $0 },
+            text: lyricText,
+            chordName: pendingChordName)
+        if beat.notes.isEmpty { beat.isRest = true }
+        pendingChordName = nil
+        voices[voiceIndex, default: []].append(beat)
+    }
+
+    private func makeNote(partID: String) -> Note? {
+        var techniques: Technique = []
+        if noteTieStop { techniques.insert(.tie) }
+        if let string = noteString, let fret = noteFret {
+            parts[partID]?.sawStringFret = true
+            return Note(string: string, fret: fret,
+                        techniques: techniques)
+        }
+        guard let step = noteStep, let octave = noteOctave,
+              let pitch = MusicXMLReader.pitch(
+                  step: step, alter: noteAlter,
+                  octave: octave) else { return nil }
+        return Note(string: 1, fret: 0, techniques: techniques,
+                    explicitPitch: pitch)
+    }
+
+    private static func quarters(forType type: String?) -> Double {
+        switch type {
+        case "whole", "breve", "long": return 4
+        case "half": return 2
+        case "eighth": return 0.5
+        case "16th": return 0.25
+        case "32nd": return 0.125
+        case "64th": return 0.0625
+        default: return 1
+        }
+    }
+
+    private func finishMeasure() {
+        guard let partID = currentPartID,
+              let part = parts[partID] else { return }
+        let voiceCount = (voices.keys.max() ?? 0) + 1
+        var ordered: [[Beat]] = []
+        for index in 0..<voiceCount {
+            ordered.append(voices[index] ?? [])
+        }
+        if ordered.isEmpty { ordered = [[]] }
+        let measure = Measure(
+            numerator: part.numerator,
+            denominator: part.denominator,
+            voices: ordered,
+            repeatStart: repeatStart,
+            repeatEndCount: repeatEndCount,
+            keySignature: part.keySignature)
+        parts[partID]?.measures.append(measure)
+        voices = [:]
+    }
+
+    func buildScore() throws -> Score {
+        let ids = partOrder.filter { parts[$0] != nil }
+        guard !ids.isEmpty else {
+            throw ScoreError.corrupted("musicxml-no-parts")
+        }
+        let measureCount = ids.map {
+            parts[$0]?.measures.count ?? 0
+        }.max() ?? 0
+        var tracks: [Track] = []
+        for (index, id) in ids.enumerated() {
+            guard let part = parts[id] else { continue }
+            let info = partInfo[id] ?? PartInfo()
+            let channel = (info.channel ?? (index + 1)) - 1
+            let isPercussion = part.percussionClef
+                || channel == 9
+            var measures = part.measures
+            // Pad to the longest part so measure indexes line
+            // up across tracks (measureStarts reads track 0).
+            while measures.count < measureCount {
+                measures.append(Measure(
+                    numerator: part.numerator,
+                    denominator: part.denominator,
+                    voices: [[Beat(duration: .whole,
+                                   isRest: true)]],
+                    keySignature: part.keySignature))
+            }
+            tracks.append(Track(
+                name: info.name.isEmpty
+                    ? "Part \(index + 1)" : info.name,
+                midiProgram: (info.program ?? 1) - 1,
+                midiChannel: channel,
+                isPercussion: isPercussion,
+                measures: measures,
+                isFretted: isPercussion ? false
+                    : (part.sawStringFret ? true : nil)))
+        }
+        let bpm = ScoreLimits.bpm(tempo ?? 120)
+        var score = Score(
+            title: title, composer: composer, tempo: bpm,
+            tempoMap: [TempoPoint(quarter: 0, bpm: bpm)],
+            tracks: tracks, sourceFormat: "MusicXML")
+        if score.title.isEmpty { score.title = "MusicXML" }
+        return score
+    }
+}

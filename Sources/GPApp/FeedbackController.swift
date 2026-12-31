@@ -184,6 +184,80 @@ final class FeedbackController: ObservableObject {
     /// Bumped whenever verdicts change so the score canvas redraws
     /// even when headline stats happen to stay equal.
     @Published private(set) var verdictVersion = 0
+    /// Dirty-row marking (alphaTab's firstChangedMasterBar
+    /// model): verdict changes also bump only the measures they
+    /// touched, so a score row's Equatable inputs change only
+    /// when its own measures' verdicts (or the next-event
+    /// highlight entering/leaving it) changed. Session-wide
+    /// resets bump the global generation instead, dirtying
+    /// every row exactly once.
+    private var verdictMeasureVersions: [Int: Int] = [:]
+    private var verdictGlobalGeneration = 0
+    private var eventMeasures: [String: Set<Int>] = [:]
+    private var lastNextMeasure: Int?
+
+    /// Row-scoped verdict version for the score canvas. Only
+    /// ever increases for a given range (per-measure counters
+    /// and the global generation only grow), so equality means
+    /// "nothing in these measures changed".
+    func rowVerdictVersion(measures: ClosedRange<Int>) -> Int {
+        var version = verdictGlobalGeneration &* 1_000_003
+        for measure in measures {
+            version &+= verdictMeasureVersions[measure] ?? 0
+        }
+        return version
+    }
+
+    /// Record a verdict change. `measures` nil = session-wide
+    /// (start/finish/reset/loop wrap): every row is dirty.
+    /// Otherwise only those measures, plus the previous and
+    /// new next-event measures (the highlight moves even when
+    /// the verdict that moved it was in another row).
+    private func markVerdictsDirty(measures: Set<Int>?) {
+        verdictVersion += 1
+        let nextMeasure = nextEvent?.placements.first?
+            .measureIndex
+        if var dirty = measures {
+            if let lastNextMeasure { dirty.insert(lastNextMeasure) }
+            if let nextMeasure { dirty.insert(nextMeasure) }
+            for measure in dirty {
+                verdictMeasureVersions[measure, default: 0] += 1
+            }
+        } else {
+            verdictGlobalGeneration += 1
+        }
+        lastNextMeasure = nextMeasure
+    }
+
+    /// Last calibration-wizard result, persisted so the panel
+    /// can show when/what was calibrated (per device name).
+    @Published private(set) var lastCalibration:
+        CalibrationRecord?
+
+    struct CalibrationRecord: Codable, Equatable {
+        var date: Date
+        var latencyMs: Double
+        var peakDbFS: Double?
+        var deviceName: String
+    }
+
+    /// Apply the wizard's latency result to the judge
+    /// compensation (the manual slider stays as the override)
+    /// and remember the calibration.
+    func applyCalibration(latencyMs: Double,
+                          peakDbFS: Double?,
+                          deviceName: String) {
+        let clamped = min(120, max(0, latencyMs))
+        latencyCompensationMs = clamped
+        let record = CalibrationRecord(
+            date: Date(), latencyMs: clamped,
+            peakDbFS: peakDbFS, deviceName: deviceName)
+        lastCalibration = record
+        if let data = try? JSONEncoder().encode(record) {
+            UserDefaults.standard.set(
+                data, forKey: "feedbackCalibration")
+        }
+    }
 
     private weak var store: DocumentStore?
     private weak var live: LiveAudioController?
@@ -221,6 +295,11 @@ final class FeedbackController: ObservableObject {
            let decoded = try? JSONDecoder().decode(
                [String: FeedbackBestScore].self, from: data) {
             bestScores = decoded
+        }
+        if let data = defaults.data(forKey: "feedbackCalibration"),
+           let decoded = try? JSONDecoder().decode(
+               CalibrationRecord.self, from: data) {
+            lastCalibration = decoded
         }
     }
 
@@ -264,12 +343,20 @@ final class FeedbackController: ObservableObject {
     }
 
     func playbackFinished() {
+        // Punch gate closes when the transport stops, whether
+        // judging is on or not.
+        live?.updateTakeTransport(
+            quarter: store?.playback.currentQuarter ?? 0,
+            isPlaying: false)
         guard sessionActive else { return }
         engine.finalizeAll(upToQuarter: sessionEndQuarter)
         finishSession()
     }
 
     func playbackStopped() {
+        live?.updateTakeTransport(
+            quarter: store?.playback.currentQuarter ?? 0,
+            isPlaying: false)
         guard sessionActive else { return }
         cancelWaiting(resume: false)
         engine.finalizeAll(
@@ -287,7 +374,8 @@ final class FeedbackController: ObservableObject {
         if flash != nil { flash = nil }
         detected.clearMidi()
         refreshBest()
-        verdictVersion += 1
+        eventMeasures = [:]
+        markVerdictsDirty(measures: nil)
     }
 
     private func startSession(fromQuarter start: Double,
@@ -321,10 +409,15 @@ final class FeedbackController: ObservableObject {
             }
         engine.reset(events: events)
         placementIndex = [:]
+        eventMeasures = [:]
         for event in events {
             for placement in event.placements {
                 placementIndex[placement] = event.id
             }
+            // Tied events can span a barline: dirty every
+            // measure they touch.
+            eventMeasures[event.id] = Set(
+                event.placements.map(\.measureIndex))
         }
         if totalEvents != events.count {
             totalEvents = events.count
@@ -333,7 +426,7 @@ final class FeedbackController: ObservableObject {
         refreshBest()
         if flash != nil { flash = nil }
         publishStats()
-        verdictVersion += 1
+        markVerdictsDirty(measures: nil)
         updateExpectedHint(atQuarter: start)
     }
 
@@ -341,7 +434,7 @@ final class FeedbackController: ObservableObject {
         sessionActive = false
         cancelWaiting(resume: false)
         publishStats()
-        verdictVersion += 1
+        markVerdictsDirty(measures: nil)
         let finalStats = engine.stats
         guard finalStats.judged >= 4, let store else { return }
         var isNewBest = false
@@ -407,6 +500,11 @@ final class FeedbackController: ObservableObject {
     // MARK: Playhead handling (30 Hz)
 
     func handlePlayhead(_ quarter: Double) {
+        // Take punch-in/out follows the transport even when
+        // judging is disabled.
+        live?.updateTakeTransport(
+            quarter: quarter,
+            isPlaying: store?.playback.isPlaying ?? false)
         guard isEnabled, sessionActive, let store else {
             lastQuarter = quarter
             return
@@ -426,7 +524,7 @@ final class FeedbackController: ObservableObject {
         if store.playback.isPlaying, quarter < lastQuarter - 1 {
             engine.resetRange(from: quarter, to: sessionEndQuarter)
             publishStats()
-            verdictVersion += 1
+            markVerdictsDirty(measures: nil)
         }
         lastQuarter = quarter
         guard store.playback.isPlaying, !store.playback.isInCountIn
@@ -440,7 +538,8 @@ final class FeedbackController: ObservableObject {
             isWaiting = true
             store.pauseForFeedbackWait()
             updateExpectedHint(atQuarter: quarter)
-            verdictVersion += 1
+            markVerdictsDirty(
+                measures: eventMeasures[blocking.id] ?? [])
             return
         }
         let changed = engine.advance(
@@ -453,7 +552,8 @@ final class FeedbackController: ObservableObject {
                 }
             }
             publishStats()
-            verdictVersion += 1
+            markVerdictsDirty(measures: Set(
+                changed.flatMap { eventMeasures[$0] ?? [] }))
         }
         updateExpectedHint(atQuarter: quarter)
     }
@@ -495,9 +595,10 @@ final class FeedbackController: ObservableObject {
         switch result {
         case .none:
             break
-        case .matched:
+        case .matched(let eventID):
             // Per-string colouring while a chord accumulates.
-            verdictVersion += 1
+            markVerdictsDirty(
+                measures: eventMeasures[eventID] ?? [])
         case .completed(let eventID):
             if case .correct(let timing, _, let partial)
                 = engine.verdict(for: eventID) {
@@ -506,14 +607,16 @@ final class FeedbackController: ObservableObject {
                     date: Date())
             }
             publishStats()
-            verdictVersion += 1
+            markVerdictsDirty(
+                measures: eventMeasures[eventID] ?? [])
             if isWaiting, eventID == waitingEventID {
                 cancelWaiting(resume: true)
             }
             updateExpectedHint(atQuarter: quarter)
-        case .wrongPitch(let midi, _):
+        case .wrongPitch(let midi, let eventID):
             flash = FeedbackFlash(kind: .wrong(midi), date: Date())
-            verdictVersion += 1
+            markVerdictsDirty(
+                measures: eventMeasures[eventID] ?? [])
         }
     }
 
@@ -525,7 +628,8 @@ final class FeedbackController: ObservableObject {
         engine.skip(eventID: waitingEventID)
         flash = FeedbackFlash(kind: .missed, date: Date())
         publishStats()
-        verdictVersion += 1
+        markVerdictsDirty(
+            measures: eventMeasures[waitingEventID] ?? [])
         cancelWaiting(resume: true)
     }
 

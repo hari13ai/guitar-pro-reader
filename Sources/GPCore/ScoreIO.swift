@@ -294,7 +294,7 @@ enum GpifWriter {
             element += "<RightFingering>\(fingerLetters[right])</RightFingering>"
         }
         if note.techniques.contains(.tie) {
-            element += "<Tie><Destination/></Tie>"
+            element += "<Tie destination=\"true\"><Destination/></Tie>"
         }
         if note.techniques.contains(.bend) {
             let peak = Int((note.bendSemitones * 50).rounded())
